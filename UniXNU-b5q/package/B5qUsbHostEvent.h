@@ -14,7 +14,8 @@ struct Interrupter {uint32_t iman,erstsz;uint64_t erst,erdp;};
 
 struct Failure {
     uint64_t trbs[3][2]{},context=0,slot[2]{},ep0[2]{};
-    unsigned trbMask=0;bool contextRead=false;
+    uint64_t hubContext=0,hubSlot[2]{};
+    unsigned trbMask=0,ttHub=0;bool contextRead=false,hubRead=false;
 };
 template<class Read>
 Failure failure(const Event &event,uint64_t dcbaa,unsigned stride,Read read){
@@ -33,6 +34,13 @@ Failure failure(const Event &event,uint64_t dcbaa,unsigned stride,Read read){
        out.context>UINT64_MAX-stride-16u)return out;
     out.contextRead=read(out.context,out.slot[0])&&read(out.context+8u,out.slot[1])&&
         read(out.context+stride,out.ep0[0])&&read(out.context+stride+8u,out.ep0[1]);
+    if(out.contextRead){
+        out.ttHub=uint32_t(out.slot[1])&255u; // Output Slot Context DWORD2
+        if(out.ttHub&&out.ttHub!=event.slot&&dcbaa<=UINT64_MAX-uint64_t(out.ttHub)*8u&&
+           read(dcbaa+uint64_t(out.ttHub)*8u,out.hubContext)&&out.hubContext&&
+           !(out.hubContext&63u)&&out.hubContext<=UINT64_MAX-16u)
+            out.hubRead=read(out.hubContext,out.hubSlot[0])&&read(out.hubContext+8u,out.hubSlot[1]);
+    }
     return out;
 }
 

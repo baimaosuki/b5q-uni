@@ -26,7 +26,7 @@ STACK, STOP = MEM + 0x3F000, MEM + 0xF00
 
 
 class Machine:
-    def __init__(self, raw, overrides, uid=0, mode=0o100644, gid=0, stat_rc=0):
+    def __init__(self, raw, overrides, uid=0, mode=0o100644, gid=0, stat_rc=0, plist_format=plistlib.FMT_XML):
         self.u = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
         self.raw, self.image = raw, Image(raw)
         for s in self.image.segments:
@@ -37,7 +37,7 @@ class Machine:
         self.u.mem_map(MEM, 0x40000)
         self.objects, self.events, self.next_object = {}, [], MEM + 0x100
         self.uid, self.gid, self.mode, self.stat_rc = uid, gid, mode, stat_rc
-        self.data = plistlib.dumps(overrides)
+        self.data = plistlib.dumps(overrides, fmt=plist_format)
         self.object(overrides)
         self.q(0x100086D68, TRUE)
         self.q(0x100086D78, BOOL)
@@ -192,6 +192,15 @@ def main():
     raw = fat[offset:offset + size]
     removable = plistlib.loads(a.rootless.read_bytes())["RemovableServices"]
     cases = []
+    # Review24 publishes an empty, nonzero binary UID501 override dictionary.
+    # Exercise the actual native reader/UID assignment with both serializers.
+    for fmt in (plistlib.FMT_XML, plistlib.FMT_BINARY):
+        m = Machine(raw, {}, plist_format=fmt)
+        loaded = m.load("/private/var/db/com.apple.xpc.launchd/disabled.501.plist")
+        assert loaded and 0 < len(m.data) <= 16384
+        m.uid_domain(loaded)
+        assert not m.gate(loaded, "com.apple.Finder", 0, False, removable, flags=0x280)
+        cases.append(dict(case="empty GUI dictionary", format=str(fmt), bytes=len(m.data), accepted=True))
     for path in ("disabled.plist", "disabled.501.plist"):
         for uid, mode, gid, rc, accepted in ((0, 0o100644, 0, 0, True),
                                           (501, 0o100644, 0, 0, False),

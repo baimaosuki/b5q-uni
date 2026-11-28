@@ -1127,6 +1127,9 @@ void captureHostFailures(unsigned source){
         IOLog("qcom-dwc3: host-failure-context slot=%u ctx=%llx read=%u slotdw=%08x:%08x:%08x:%08x ep0=%08x:%08x:%08x:%08x\n",
             event.slot,fault.context,fault.contextRead,uint32_t(fault.slot[0]),uint32_t(fault.slot[0]>>32),uint32_t(fault.slot[1]),uint32_t(fault.slot[1]>>32),
             uint32_t(fault.ep0[0]),uint32_t(fault.ep0[0]>>32),uint32_t(fault.ep0[1]),uint32_t(fault.ep0[1]>>32));
+        IOLog("qcom-dwc3: host-failure-tt child=%u ttHub=%u ctx=%llx read=%u slotdw=%08x:%08x:%08x:%08x GFLADJ=%08x\n",
+            event.slot,fault.ttHub,fault.hubContext,fault.hubRead,uint32_t(fault.hubSlot[0]),uint32_t(fault.hubSlot[0]>>32),
+            uint32_t(fault.hubSlot[1]),uint32_t(fault.hubSlot[1]>>32),gGlobals.va?gGlobals.va[0x630/4]:0u);
     };
     B5qUsbHostEvent::pending(ir.erst&~63ULL,ir.erstsz,ir.erdp,16,read,observe);
     B5qUsbHostEvent::latest(ir.erst&~63ULL,ir.erstsz,ir.erdp,16,read,observe);
@@ -1139,9 +1142,9 @@ void dmaDiagnostics(const char *reason){
     const uint64_t dcbaa=uint64_t(op[0x30/4])|(uint64_t(op[0x34/4])<<32);
     const uint64_t crcr=uint64_t(op[0x18/4])|(uint64_t(op[0x1c/4])<<32);
     const uint32_t hcs2=gXhciRegs.va[8/4];
-    IOLog("qcom-dwc3: host-dma-global reason=%s HCSPARAMS2=%x scratchpads=%u GCTL=%x GUCTL=%x GUCTL1=%x GUCTL2=%x GSBUSCFG0=%x GSBUSCFG1=%x GUSB2PHYCFG=%x GUSB3PIPECTL=%x\n",
+    IOLog("qcom-dwc3: host-dma-global reason=%s HCSPARAMS2=%x scratchpads=%u GCTL=%x GUCTL=%x GUCTL1=%x GUCTL2=%x GUCTL3=%x GSBUSCFG0=%x GSBUSCFG1=%x GUSB2PHYCFG=%x GUSB3PIPECTL=%x\n",
         reason,hcs2,((hcs2>>27)&31)|(((hcs2>>21)&31)<<5),gGlobals.va[0x110/4],gGlobals.va[0x12c/4],
-        gGlobals.va[0x11c/4],gGlobals.va[0x60c/4],gGlobals.va[0x100/4],gGlobals.va[0x104/4],gGlobals.va[0x200/4],gGlobals.va[0x2c0/4]);
+        gGlobals.va[0x11c/4],gGlobals.va[0x19c/4],gGlobals.va[0x60c/4],gGlobals.va[0x100/4],gGlobals.va[0x104/4],gGlobals.va[0x200/4],gGlobals.va[0x2c0/4]);
     IOLog("qcom-dwc3: host-dma-port reason=%s PORTSC1=%x PORTPMSC1=%x PORTSC2=%x PORTPMSC2=%x QSCRATCH=%x QMP=%x DCBAAP=%llx CRCR=%llx HCSPARAMS1=%x\n",
         reason,op[0x400/4],op[0x404/4],op[0x410/4],op[0x414/4],gScratch.va?gScratch.va[8/4]:0,
         native_usb_stats[33],dcbaa,crcr,gXhciRegs.va[1]);
@@ -1182,8 +1185,9 @@ void dmaDiagnostics(const char *reason){
             });
         if(!ok)IOLog("qcom-dwc3: host-td reason=%s base=%llx unavailable\n",reason,base);
     }
-    IOLog("qcom-dwc3: host-frame reason=%s GCTL=%x GUCTL=%x GUCTL1=%x GUCTL2=%x GFLADJ=%x GUSB2PHYCFG=%x\n",
-        reason,gGlobals.va[0x110/4],gGlobals.va[0x12c/4],gGlobals.va[0x11c/4],gGlobals.va[0x60c/4],gGlobals.va[0x630/4],gGlobals.va[0x200/4]);
+    // Samsung core.h names 0xc19c GUCTL2 and 0xc60c GUCTL3.
+    IOLog("qcom-dwc3: host-frame reason=%s GCTL=%x GUCTL=%x GUCTL1=%x GUCTL2=%x GUCTL3=%x GFLADJ=%x GUSB2PHYCFG=%x\n",
+        reason,gGlobals.va[0x110/4],gGlobals.va[0x12c/4],gGlobals.va[0x11c/4],gGlobals.va[0x19c/4],gGlobals.va[0x60c/4],gGlobals.va[0x630/4],gGlobals.va[0x200/4]);
     const unsigned csz=((gXhciRegs.va[0x10/4]>>2)&1u)?64u:32u;
     B5qUsbHostEvent::Slot1 ctx{};
     if(B5qUsbHostEvent::slot1(dcbaa&~63ULL,csz,

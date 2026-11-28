@@ -2131,6 +2131,19 @@ extern volatile int32_t native_buttons_stats[10];
 extern "C" {
 extern volatile uint32_t native_adreno_bo_memory[8],native_adreno_bo_owners[24][4],native_adreno_bo_sizes[6][2];
 extern volatile uint32_t native_adreno_import_memory[4],native_adreno_import_owners[24][4];
+extern volatile uint64_t native_adreno_import_diag[10];
+extern volatile uint32_t native_adreno_map_fail[7][2];
+}
+static void gpuImportMapDiagnostics() {
+    IOLog("B5qGpu: mem-import calls=%llu refused=%llu last_status=%x stage=%llu bytes=%llu first_status=%x first_stage=%llu first_bytes=%llu\n",
+        native_adreno_import_diag[0],native_adreno_import_diag[1],unsigned(native_adreno_import_diag[2]),
+        native_adreno_import_diag[3],native_adreno_import_diag[4],unsigned(native_adreno_import_diag[6]),
+        native_adreno_import_diag[7],native_adreno_import_diag[8]);
+    IOLog("B5qGpu: mem-map failures=%x:%u,%x:%u,%x:%u,%x:%u,%x:%u spans=%u objects=%u iova_page=%x handle=%x\n",
+        native_adreno_map_fail[0][0],native_adreno_map_fail[0][1],native_adreno_map_fail[1][0],native_adreno_map_fail[1][1],
+        native_adreno_map_fail[2][0],native_adreno_map_fail[2][1],native_adreno_map_fail[3][0],native_adreno_map_fail[3][1],
+        native_adreno_map_fail[4][0],native_adreno_map_fail[4][1],native_adreno_map_fail[5][0],native_adreno_map_fail[5][1],
+        native_adreno_map_fail[6][0],native_adreno_map_fail[6][1]);
 }
 static void gpuMemoryRow(char *out,size_t bytes) {
     struct Owner {uint32_t pid=0,kib=0;};Owner bo[3]{},imp[2]{};
@@ -2212,7 +2225,7 @@ void heartbeat() {
             const unsigned gpuLevel=native_gpu_dcvs[1];
             IOLog("B5qGpu: dcvs busy_pct=%u level=%u mhz=%u transitions=%u errors=%u\n",native_gpu_dcvs[4],gpuLevel,
                 gpuLevel<=kGpuTop?kGpuMHz[gpuLevel]:0,native_gpu_dcvs[2],native_gpu_dcvs[3]);
-            char memory[512];gpuMemoryRow(memory,sizeof(memory));IOLog("%s\n",memory);
+            char memory[512];gpuMemoryRow(memory,sizeof(memory));IOLog("%s\n",memory);gpuImportMapDiagnostics();
             char thermal[256]={},level[256]={},clock[256]={};
             sheng_thermal_row(0,thermal,sizeof(thermal));sheng_thermal_level_row(level,sizeof(level));sheng_board_clock_row(clock,sizeof(clock));
             IOLog("B5qThermal: %s | %s\n",thermal,level);IOLog("B5qClock: %s\n",clock);

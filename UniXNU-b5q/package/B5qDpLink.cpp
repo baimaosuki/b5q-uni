@@ -56,6 +56,7 @@ struct Hardware {
  bool opened=false,mxOwned=false,fault=false,cablePresent=false;
  bool dpBusy=false;uint32_t dispPowerSnapshot=0,gccAhbBefore=0,gccAhbAfter=0,gccXoBefore=0,gccXoAfter=0;
  bool dispPowerRead=false;
+ unsigned accessFailed=0;uint32_t accessLast=0;
  unsigned wantedReverse=0;uint64_t sampled=0;
  QcomRpmhResource mx{};
  uint64_t nowUs(){return ::nowUs();}
@@ -102,6 +103,24 @@ struct Hardware {
  void clockSnapshot(){
   IOLog("B5qDP: hw-clocks gcc27004=%08x->%08x gcc27018=%08x->%08x disp9000=%08x read=%u\n",
     gccAhbBefore,gccAhbAfter,gccXoBefore,gccXoAfter,dispPowerSnapshot,dispPowerRead);
+  if(dispPowerRead)IOLog("B5qDP: access-clock failed=%x last=%08x disp82e8=%08x cfg82ec=%08x disp80a4=%08x dispa020=%08x dispc004=%08x\n",
+    accessFailed,accessLast,disp.va[0x82e8/4],disp.va[0x82ec/4],disp.va[0x80a4/4],disp.va[0xa020/4],disp.va[0xc004/4]);
+ }
+ bool enableAccessAhb(){
+  // Stock disp_cc_mdss_ahb_clk_src is shared with the primary display.
+  // Preserve its rate, parent, divider and hardware-control mode. Linux
+  // clk_rcg2_force_enable only sets CMD_ROOT_EN when ROOT_OFF is observed.
+  accessFailed=0;accessLast=disp.va[0x82e8/4];
+  if(accessLast&(1u<<31)){
+   disp.va[0x82e8/4]=accessLast|2u;barrier();
+   for(unsigned us=0;us<1000;us+=10){accessLast=disp.va[0x82e8/4];if(!(accessLast&(1u<<31)))break;IODelay(10);}
+   if(accessLast&(1u<<31)){accessFailed=0x82e8;return false;}
+  }
+  B5qDp::Clock<Hardware> clock(*this);
+  const bool ok=clock.branch(0x80a4);accessFailed=clock.failed;accessLast=clock.last;
+  // 0xa020 is MDSS AHB1/INT2, not DP0's access dependency. The real DP0
+  // clock list does not name non-GDSC AHB 0xc004 either: observe it only.
+  return ok;
  }
  bool enableDispGcc(){
   // Stock gcc-kalama.ko: both use BRANCH_HALT_DELAY (2), not
@@ -115,7 +134,7 @@ struct Hardware {
   return (gccAhbAfter&1u)&&(gccXoAfter&1u);
  }
  bool open(bool reverse){
-  dispPowerSnapshot=0;dispPowerRead=false;gccAhbBefore=gccAhbAfter=gccXoBefore=gccXoAfter=0;
+  dispPowerSnapshot=0;dispPowerRead=false;accessFailed=0;accessLast=0;gccAhbBefore=gccAhbAfter=gccXoBefore=gccXoAfter=0;
   fault=false;wantedReverse=reverse;sampled=nowUs();cablePresent=true;
   dpBusy=false;
   trace("map");
@@ -135,8 +154,7 @@ struct Hardware {
   dispPowerSnapshot=disp.va[0x9000/4];dispPowerRead=true;
   if(!(gcc.va[0x50018/4]&(1u<<31))||!(gcc.va[0x39004/4]&(1u<<31))||
      !(dispPowerSnapshot&(1u<<31)))return openFailure("gdsc");
-  B5qDp::Clock<Hardware> accessClock(*this);
-  if(!accessClock.branch(0x80a4)||!accessClock.branch(0xa020))return openFailure("disp-ahb-clock");
+  if(!enableAccessAhb())return openFailure("disp-ahb-clock");
   trace("dpu-inspect");
   B5qDp::DpuResources resources;resources.inspect([&](unsigned off){return dpu.va[off/4];});
   dpBusy=resources.dpBusy;if(dpBusy)return openFailure("dpu-busy");

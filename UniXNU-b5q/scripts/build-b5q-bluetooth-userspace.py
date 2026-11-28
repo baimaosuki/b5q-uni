@@ -5,9 +5,14 @@ from pathlib import Path
 from b5q_wcn_firmware import stage
 from b5q_codesign import set_platform
 from b5q_bt_le_mask import patch_macos27_bluetoothd_file
+from b5q_bt_persistence import prepare_component
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('output',type=Path);p.add_argument('target',choices=['macos27']);p.add_argument('--os-root',type=Path,required=True);p.add_argument('--component',type=Path,required=True);a=p.parse_args()
 out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
-subprocess.run([sys.executable,str(a.component/'tools/build-userland.py'),str(out/'userland'),
+component=prepare_component(a.component,Path(__file__).resolve().parents[1]/'package',out/'component')
+# Original Apple input is private to the build; no key material or credentials.
+import shutil
+shutil.copyfile(a.os_root/'usr/sbin/bluetoothd',component/'tools/b5q-original-bluetoothd')
+subprocess.run([sys.executable,str(component/'tools/build-userland.py'),str(out/'userland'),
     '--bluetoothd',str(a.os_root/'usr/sbin/bluetoothd'),'--os',a.target],check=True)
 firmware=stage('bluetooth',out/'firmware/qca')
 report=json.loads((out/'userland/report.json').read_text())
@@ -36,6 +41,7 @@ report['files']['bin/bluetoothd'].update(cdhash=actual[1],sha256=hashlib.sha256(
     code_directory_platform=27,code_pages_valid=platform['page_hashes_valid'])
 report['bluetoothd_code_directory']=platform
 report['b5q_le_event_mask_patch']=le_mask_report
+report['b5q_persistent_root_keys']=json.loads((component/'b5q-source-inputs.json').read_text())
 (out/'userland/report.json').write_text(json.dumps(report,indent=2)+'\n')
 marker=dict(native_input_sha256=report['native_input_sha256'],files={n:v['sha256']for n,v in report['files'].items()})
 (out/'userland/bin/QcaBluetooth.runtime').write_text(json.dumps(marker,sort_keys=True)+'\n')

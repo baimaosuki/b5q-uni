@@ -55,18 +55,22 @@ with tempfile.TemporaryDirectory(prefix='b5q-payload-accept-')as td:
  for n in ['_b5q_launchd_policy_blob','_sm8550_gcc_trigger32','_sheng_cpu_idle_mach','_native_ram_block_volume_seed']:
   assert n in symbols,n
  assert '__ZTV22NativeAdrenoGmuService'in symbols
- helper,=ci.rglob('mmio-helper.json');helper_proof=json.loads(helper.read_text());assert helper_proof['passed']
- rebuilt={'NativeAdrenoGmuService.o','B5qGpu.o'}
- assert set(helper_proof['recompiled_members'])==rebuilt
- assert helper_proof['board_source_sha256']==sha(R/'UniXNU-b5q/package/B5qGpu.cpp')
- assert helper_proof['members_before'].keys()==helper_proof['members_after'].keys()
- archive,=ci.rglob('libAdreno740.a')
- ar=R/'tools/llvm21/usr/lib/llvm-21/bin/llvm-ar'
- ar_env=dict(os.environ,LD_LIBRARY_PATH=str(R/'tools/llvm21/usr/lib/x86_64-linux-gnu'))
- actual_members={name:hashlib.sha256(subprocess.check_output([str(ar),'p',str(archive),name],env=ar_env)).hexdigest()for name in helper_proof['members_after']}
- assert actual_members==helper_proof['members_after'],'Returned GPU archive members differ from replacement receipt'
- helper_object,=ci.rglob('NativeAdrenoGmuService.o');assert sha(helper_object)==actual_members['NativeAdrenoGmuService.o']
- assert all(v==helper_proof['members_after'][n]for n,v in helper_proof['members_before'].items()if n not in rebuilt)
+ if list(ci.rglob('mmio-helper.json')):
+  helper,=ci.rglob('mmio-helper.json');helper_proof=json.loads(helper.read_text());assert helper_proof['passed']
+  rebuilt={'NativeAdrenoGmuService.o','B5qGpu.o'}
+  assert set(helper_proof['recompiled_members'])==rebuilt
+  assert helper_proof['board_source_sha256']==sha(R/'UniXNU-b5q/package/B5qGpu.cpp')
+  assert helper_proof['members_before'].keys()==helper_proof['members_after'].keys()
+  archive,=ci.rglob('libAdreno740.a')
+  ar=R/'tools/llvm21/usr/lib/llvm-21/bin/llvm-ar'
+  ar_env=dict(os.environ,LD_LIBRARY_PATH=str(R/'tools/llvm21/usr/lib/x86_64-linux-gnu'))
+  actual_members={name:hashlib.sha256(subprocess.check_output([str(ar),'p',str(archive),name],env=ar_env)).hexdigest()for name in helper_proof['members_after']}
+  assert actual_members==helper_proof['members_after'],'Returned GPU archive members differ from replacement receipt'
+  helper_object,=ci.rglob('NativeAdrenoGmuService.o');assert sha(helper_object)==actual_members['NativeAdrenoGmuService.o']
+  assert all(v==helper_proof['members_after'][n]for n,v in helper_proof['members_before'].items()if n not in rebuilt)
+ else:
+  full_gpu=load(R/'artifacts/b5q-review18-release/full-gpu-proof.py')
+  full_gpu.verify(ci,a.out)
  for marker in [b'B5qLaunchd: stage=before-launchd',b'B5qKeyStorePlatformGrant',b'b5q-wifi-ready',b'host DMA64=',b'B5qTouch: HID mode=']:
   assert marker in raw,marker
  policy=load(R/'UniXNU-b5q/scripts/update-b5q-launchd-seed.py')
@@ -87,7 +91,7 @@ with tempfile.TemporaryDirectory(prefix='b5q-payload-accept-')as td:
  with seed.open('wb')as f:
   f.truncate(logical)
   for off,data in regions:f.seek(off);f.write(data)
- run('APFS-existing-policy-account-trust',sys.executable,R/'scripts/b5q-install/verify-apfs-init-readback.py','--image',seed,'--trust-cache',assets/'kernel.macho.trustcache','--out',a.out/'apfs.json')
+ run('APFS-existing-policy-account-trust',sys.executable,R/'scripts/b5q-install/verify-apfs-init-readback.py','--image',seed,'--trust-cache',assets/'kernel.macho.trustcache','--qualified-seed',assets/'scratch-data.img','--seed-metadata',ci/'runtime/data-seed.json','--out',a.out/'apfs.json')
  run('reserved-RAM-actual-map-options',sys.executable,R/'scripts/b5q-install/check-returned-cache.py','--ci',ci,'--out',a.out/'NormalWB.json')
  run('linked-PAC',sys.executable,R/'scripts/b5q-install/check-stage-linked-PAC.py','--kernel',kernel,'--out',a.out/'linked-PAC.json')
  run('actual-new-core-callbacks-zeroMMIO',sys.executable,R/'scripts/b5q-install/check-stage-returned-objects.py','--ci',ci,'--out',a.out/'board-objects')

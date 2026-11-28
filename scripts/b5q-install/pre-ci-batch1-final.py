@@ -55,7 +55,7 @@ for labels in seed.policies().values():
     encoded = seed.merge(plistlib.dumps({'com.apple.endpointsecurity.endpointsecurityd': True}), labels)
     assert encoded.startswith(b'bplist00') and plistlib.loads(encoded) == (dict(labels) if isinstance(labels,dict) else dict.fromkeys(labels,True))
     assert not set(labels) & {'com.apple.WindowServer', 'com.apple.loginwindow', 'com.apple.Dock.agent', 'com.apple.Finder', 'com.apple.endpointsecurity.endpointsecurityd'}
-    assert {'com.apple.geod', 'com.apple.ReportCrashService', 'com.apple.wallpaper.extension.aerials'} <= set(labels)
+    assert not ({'com.apple.geod', 'com.apple.ReportCrashService', 'com.apple.wallpaper.extension.aerials'} & set(labels))
 workflow = yaml.safe_load((ROOT / '.github/workflows/b5q-batch1-final.yml').read_text())
 commands = '\n'.join(s.get('run', '') for s in workflow['jobs']['incremental']['steps'])
 assert '--baseline v33' in commands and '45041019820' in commands

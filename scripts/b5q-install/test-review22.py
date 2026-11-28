@@ -101,11 +101,11 @@ int main(){for(unsigned i=0;i<6;i++){native_adreno_bo_sizes[i][0]=i+1;native_adr
  a=t/'one/seed';b=t/'two/seed';b5q_identity.write_seed(a);b5q_identity.write_seed(b);assert a.read_bytes()==b.read_bytes() and a.stat().st_mode&0o777==0o600
  a.write_text('deadbeefdeadbeef\n');b5q_identity.write_seed(a);assert a.read_bytes()==b.read_bytes()
  assert len(b5q_identity.UNIQUE_CHIP_ID)==16 and int(b5q_identity.UNIQUE_CHIP_ID,16)>0
- policy=importlib.util.spec_from_file_location('r22policy',R/'UniXNU-b5q/scripts/update-b5q-launchd-seed.py');m=importlib.util.module_from_spec(policy);policy.loader.exec_module(m);pol=m.policies();assert list(map(len,pol.values()))==[59,25]and pol['disabled.plist']['com.apple.softwareupdated']is False and pol['disabled.plist']['com.openssh.sshd']is False
- assert all(p['com.apple.SoftwareUpdateNotificationManager']is True for p in pol.values())
+ policy=importlib.util.spec_from_file_location('r22policy',R/'UniXNU-b5q/scripts/update-b5q-launchd-seed.py');m=importlib.util.module_from_spec(policy);policy.loader.exec_module(m);pol=m.policies();assert list(map(len,pol.values()))==[3,0]and pol['disabled.plist']['com.apple.softwareupdated']is False and pol['disabled.plist']['com.openssh.sshd']is False
+ assert all('com.apple.SoftwareUpdateNotificationManager'not in p for p in pol.values())
  assert 'gpu-bundle-system=1'in(P/'B5qBootPolicy.c').read_text()
  runtime=(tree/'scripts/build-boot-runtime.py').read_text();assert runtime.index("board_policy =")<runtime.index('hashes = addon_hashes(addon, work / \'signed-addon\'')
- checks.append(dict(name='stable21-platform-policy59-25-softwareupdate-XPC-enabled-runtime-hook-before-seal',passed=True))
+ checks.append(dict(name='stable21-platform-policy3-0-softwareupdate-XPC-enabled-runtime-hook-before-seal',passed=True))
  # Compile the entire changed .mm translation unit with the actual SDK/PAC ABI.
  headers=W/'vulkan-headers';headers.mkdir(exist_ok=True)
  for name in ['vulkan','vk_video']:

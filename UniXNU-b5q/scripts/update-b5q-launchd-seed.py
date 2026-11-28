@@ -42,10 +42,15 @@ def policies():
 
 
 def historical_policies():
-    # The SHA-pinned58/25 seed predates both wallpaper enable and the explicit
-    # sshd/update-notifier policy. Its old metadata is never the runtime policy.
-    return {name: sorted((set(values) - {"com.openssh.sshd", "com.apple.SoftwareUpdateNotificationManager"}) |
-                         {"com.apple.wallpaper.agent"}) for name, values in policies().items()}
+    # Immutable metadata of the already-issued MIGRATED_SEED_HASH. Never derive
+    # historical qualification from today's independently selected policy.
+    path = Path(__file__).with_name("b5q-launchd-history58-25.json")
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != "d7a2c1bde0e0a74cde7177c1dcf8559ffd5409234cf8b1c083da18a2a38408db":
+        raise ValueError("Issued Data seed policy metadata changed")
+    policy = json.loads(raw)
+    assert list(map(len, policy.values())) == [58, 25]
+    return policy
 
 
 def merge(original, disabled):
@@ -99,7 +104,7 @@ def main():
     if reusable:
         shutil.copyfile(seed, out / "data.dbr")
         (out / "data-seed.json").write_text(json.dumps(metadata, indent=2) + "\n")
-        print("Reused SHA256-pinned, APFS-verified qualified 58/25 Data seed unchanged; pre-launchd applies current59/25 policy")
+        print("Reused SHA256-pinned, APFS-verified qualified 58/25 Data seed unchanged; pre-launchd applies current board policy")
         return
     with tempfile.TemporaryDirectory(prefix="b5q-launchd-seed-") as temp:
         temp = Path(temp).resolve()

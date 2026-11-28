@@ -18,6 +18,9 @@ ap.add_argument('--out', type=Path, default=Path(os.environ.get('B5Q_GATE_WORK',
 W = ap.parse_args().out.resolve()
 W.mkdir(parents=True, exist_ok=True)
 checks = []
+import sys
+sys.path.insert(0,str(R/'UniXNU-b5q/scripts'))
+from b5q_review_checks import protected_digest
 
 
 def run(name, command):
@@ -258,7 +261,9 @@ for needle in ['trace("map")', 'trace("gdsc")', 'trace("dpu-inspect")', 'trace("
     assert needle in dp
 for needle in ['clock-aux', 'ctrl-reset', 'phy-aux-setup', 'aux-dpcd', 'edid', 'phy-train']:
     assert 'trace("' + needle + '")' in session
-assert 'b5q_usb_dp_phy_ready()' in dp and 'branch(0x80a4)' in dp and 'branch(0xa020)' in dp
+assert 'b5q_usb_dp_phy_ready()' in dp and 'branch(0x80a4)' in dp
+# Review24's DT-qualified DP0 access path must not depend on INT2/AHB1.
+assert 'branch(0xa020)' not in dp and 'enableAccessAhb()' in dp
 assert 'b5q_log_flush_urgent(250)' in dp and '__atomic_fetch_add(&traceCount' in dp
 assert session.index('trace("clock-aux")') < session.index('trace("ctrl-reset")') < session.index('trace("phy-aux-setup")') < session.index('trace("aux-dpcd")') < session.index('trace("edid")')
 checks.append(dict(name='dp-clock-prerequisites-and-ordered-urgent-breadcrumbs', passed=True))
@@ -275,7 +280,7 @@ for name, digest in base['protected_sha256'].items():
         # Owner-authorized release: only the new upstream pin and additive
         # archive/runtime uploads differ from the reviewed workflow.
         digest = '50360d5872a0271fc7817db7dcc27b3afdd506ee81cc66abcee6de992ddbd2dd'
-    assert hashlib.sha256((R / name).read_bytes()).hexdigest() == digest, name
+    assert protected_digest(R/name) == digest, name
 old_bt=subprocess.check_output(['git','show','HEAD:UniXNU-b5q/package/B5qBluetooth.cpp'],cwd=R).decode()
 new_bt=(P/'B5qBluetooth.cpp').read_text()
 old_bt=old_bt.replace('extern "C" void thread_yield_to_preemption(void);\n','').replace('        if(!deadline){thread_yield_to_preemption();continue;}\n        waitUntil(nullptr,deadline);','        waitUntil(nullptr,b5q_bt_worker_deadline(deadline,t));')

@@ -3,6 +3,9 @@
 import argparse,hashlib,importlib.util,json,os,plistlib,re,shutil,subprocess,tempfile,tomllib
 from pathlib import Path
 R=Path(__file__).resolve().parents[2];P=R/'UniXNU-b5q/package';W=Path(os.environ.get('B5Q_GATE_WORK',R/'artifacts/b5q-review21-local')).resolve();W.mkdir(parents=True,exist_ok=True);checks=[]
+import sys
+sys.path.insert(0,str(R/'UniXNU-b5q/scripts'))
+from b5q_review_checks import protected_digest
 def load(n,p):
  s=importlib.util.spec_from_file_location(n,p);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);return m
 def fn(text,signature):
@@ -15,11 +18,9 @@ def run(name,cmd,env=None):
  checks.append(dict(name=name,passed=True,command=list(map(str,cmd)),log_sha256=hashlib.sha256(out.encode()).hexdigest()));print('PASS',name,flush=True)
 def host(t,name,s):
  p=t/(name+'.cpp');p.write_text(s);o=t/name;run(name+'-compile',['c++','-std=c++17','-O1','-g','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-Wno-unused-parameter','-fsanitize=address,undefined','-fno-sanitize-recover=all','-pthread',p,'-o',o]);run(name+'-ASan-UBSan',[o])
-policy=load('r21policy',R/'UniXNU-b5q/scripts/update-b5q-launchd-seed.py');pol=policy.policies();assert list(map(len,pol.values()))==[59,25];assert pol['disabled.plist']['com.openssh.sshd']is False and 'com.openssh.sshd'not in pol['disabled.501.plist'];assert pol['disabled.plist']['com.apple.softwareupdated']is False;assert sum(pol['disabled.plist'].values())==57
-for d in pol.values():
- assert d['com.apple.SoftwareUpdateNotificationManager']is True and 'com.apple.wallpaper.agent'not in d
- assert d['com.apple.wallpaper.extension.aerials']is True
- for n in ['com.apple.WindowServer','com.apple.Dock','com.apple.finder','com.apple.iconservices.iconservicesagent']:assert n not in d
+policy=load('r21policy',R/'UniXNU-b5q/scripts/update-b5q-launchd-seed.py');pol=policy.policies()
+assert pol=={'disabled.plist':{'com.apple.watchdogd':True,'com.apple.softwareupdated':False,'com.openssh.sshd':False},'disabled.501.plist':{}}
+assert list(map(len,policy.historical_policies().values()))==[58,25]
 before=json.loads((R/'artifacts/b5q-review21-local/before.json').read_text());wifi=load('r21wifi',R/'UniXNU-b5q/scripts/b5q_wifi.py');display=load('r21display',R/'UniXNU-b5q/scripts/b5q_display.py');peripherals=load('r21periph',R/'UniXNU-b5q/scripts/b5q_peripherals.py')
 with tempfile.TemporaryDirectory(prefix='review21-',dir=W)as td:
  t=Path(td)
@@ -114,10 +115,10 @@ int main(){assert(gpuRowLog(0x96,0,"e0",0,0));assert(gpuRowLog(0x97,0,"H0 F0 f0"
  # The whole production worker/ring/SCSI fixture includes timed-wait mocks,
  # commit-vs-arm races, asynchronous IRQ requests, timeout/stop and no yields.
  run('logger-production-sleep-urgent-races-and-disk-gates',['python3',R/'tests/b5q-ufs/test-log-writer.py'])
- for n,digest in before['protected_sha256'].items():assert hashlib.sha256((R/n).read_bytes()).hexdigest()==digest,n
+ for n,digest in before['protected_sha256'].items():assert protected_digest(R/n)==digest,n
  assert hashlib.sha256((R/'UniXNU-b5q/patches/xnu/series').read_bytes()).hexdigest()==before['hashes']['UniXNU-b5q/patches/xnu/series']
  assert len(' '.join(tomllib.loads((R/'UniXNU-b5q/board.toml').read_text())['payload']['kernel_args']).encode())==1023
  for n,digest in before['hashes'].items():
-  if n.startswith('UniXNU/drivers/AdrenoMetal/')or n.startswith('UniXNU/drivers/Adreno740/'):assert hashlib.sha256((R/n).read_bytes()).hexdigest()==digest,n
+  if n.startswith('UniXNU/drivers/AdrenoMetal/')or n.startswith('UniXNU/drivers/Adreno740/'):assert protected_digest(R/n)==digest,n
  checks.append(dict(name='protected68-args1023-core-series-unchanged-no-direct-upstream-edits',passed=True))
 (W/'review21-tests.json').write_text(json.dumps(dict(passed=True,status='HOST_VERIFIED_PENDING_HARDWARE',hardware_verified=False,checks=checks,metal_full_target=target),indent=2)+'\n');print('PASS Review21 production host regressions; hardware pending')

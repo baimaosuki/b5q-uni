@@ -1,0 +1,435 @@
+--- a/bridge/NativeMetalBridge.rs
++++ b/bridge/NativeMetalBridge.rs
+@@ -155,6 +155,7 @@
+             continue;
+         }
+         let mut options = DeviceOptions::default();
++        configure_process_memory(&mut options, process_name().as_deref());
+         let runtime_cache = PathBuf::from(cache.to_str().map_err(|e| format!("cache path: {e}"))?).join(crate::archive::runtime_namespace());
+         let registry = crate::archive::Registry::new(runtime_cache.clone());
+         let optional = std::env::var_os("METAL2VULKAN_SHADER_CACHE_OPTIONAL").is_some_and(|v| v == "1");
+@@ -449,3 +450,31 @@
+         Err(_) => run.fail(0x65fe, "panic"),
+     }
+ }
++
++// Keep the native compositor's proven allocation/reserve behavior.
++fn configure_process_memory(options: &mut DeviceOptions, name: Option<&str>) {
++    if matches!(name,Some("WindowServer"|"backboardd")) { return; }
++    options.pool_allocation_len=Some(2<<20);
++    options.staging_region_len=Some(2<<20);
++    options.keep_empty_reserve=Some(false);
++}
++fn process_name() -> Option<String> {
++    #[cfg(target_vendor="apple")]
++    { let p=unsafe {libc::getprogname()};
++      if p.is_null(){None}else{Some(unsafe{CStr::from_ptr(p)}.to_string_lossy().into_owned())} }
++    #[cfg(not(target_vendor="apple"))]
++    { std::env::current_exe().ok().and_then(|p| p.file_name().map(|n|n.to_string_lossy().into_owned())) }
++}
++#[cfg(test)] mod b5q_review24_memory_tests {
++    use super::*;
++    #[test] fn process_memory_sizes() {
++        for name in ["WindowServer","backboardd"] {
++            let mut o=DeviceOptions::default();configure_process_memory(&mut o,Some(name));
++            assert!(o.pool_allocation_len.is_none()&&o.staging_region_len.is_none()&&o.keep_empty_reserve.is_none());
++        }
++        for name in [Some("com.apple.WebKit.GPU"),Some("Photos"),None] {
++            let mut o=DeviceOptions::default();configure_process_memory(&mut o,name);
++            assert_eq!(o.pool_allocation_len,Some(2<<20));assert_eq!(o.staging_region_len,Some(2<<20));assert_eq!(o.keep_empty_reserve,Some(false));
++        }
++    }
++}
+--- a/NativeBridgeMetalFrontend.mm
++++ b/NativeBridgeMetalFrontend.mm
+@@ -4596,7 +4596,7 @@
+         (unsigned long)d.usage,(unsigned long)d.resourceOptions,(int)d.allowGPUOptimizedContents,d);
+   if(offset!=UINT64_MAX)return nil;
+   handle=nmb_texture_new(gDevice,&descriptor);
+-  if(!handle){NBLOG(@"native-metal: texture (fmt %lu %lux%lu, %lu levels) refused: %@",(unsigned long)d.pixelFormat,(unsigned long)d.width,(unsigned long)d.height,(unsigned long)d.mipmapLevelCount,lastError());return nil;}
++  if(!handle){static std::atomic<uint64_t> refusals{0}; surfaceFailureLog("newTextureWithDescriptor",5,nullptr,d,0,0,0,++refusals);NBLOG(@"native-metal: texture (fmt %lu %lux%lu, %lu levels) refused: %@",(unsigned long)d.pixelFormat,(unsigned long)d.width,(unsigned long)d.height,(unsigned long)d.mipmapLevelCount,lastError());return nil;}
+  }
+  NBTexture *texture=[NBTexture new];texture.handle=handle;nmb_texture_describe(handle,&descriptor);texture.descriptor=descriptor;
+  if(isPvrtc(d.pixelFormat))texture.pvrtc=(uint32_t)d.pixelFormat;
+@@ -4885,7 +4885,7 @@
+         (unsigned long long)gTexturesLogged.load(),(unsigned long long)descriptor.width,(unsigned long long)descriptor.height,
+         (unsigned long long)descriptor.format,(unsigned long long)descriptor.type,(unsigned long long)descriptor.levels,
+         (unsigned long long)descriptor.usage,(unsigned long long)descriptor.options,handle?"made":"REFUSED");
+- if(!handle){NBLOG(@"native-metal: texture (fmt %lu %lux%lu, %lu levels) refused: %@",(unsigned long)d.pixelFormat,(unsigned long)d.width,(unsigned long)d.height,(unsigned long)d.mipmapLevelCount,lastError());return nil;}
++ if(!handle){static std::atomic<uint64_t> refusals{0}; surfaceFailureLog("newTextureWithDescriptor",5,nullptr,d,0,0,0,++refusals);NBLOG(@"native-metal: texture (fmt %lu %lux%lu, %lu levels) refused: %@",(unsigned long)d.pixelFormat,(unsigned long)d.width,(unsigned long)d.height,(unsigned long)d.mipmapLevelCount,lastError());return nil;}
+  NBTexture *texture=[NBTexture new];texture.handle=handle;nmb_texture_describe(handle,&descriptor);texture.descriptor=descriptor;
+  if(isPvrtc(d.pixelFormat))texture.pvrtc=(uint32_t)d.pixelFormat;
+  return (id<MTLTexture>)texture;
+--- /dev/null
++++ b/bridge/patches/b5q-process-memory-policy.patch
+@@ -0,0 +1,370 @@
++--- a/crates/metal2vulkan-runtime/src/device.rs
+++++ b/crates/metal2vulkan-runtime/src/device.rs
++@@ -318,6 +318,7 @@
++     /// ([`DeviceOptions::maker`]).
++     #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
++     pub(crate) maker_test: memory::MakerTest,
+++    pub(crate) staging_region_len: u64,
++     pub(crate) pool: Pool,
++     /// The runtime's `vkQueueSubmit2` calls inside the driver, which the block-maker thread waits
++     /// out after each of its memory calls.
++@@ -418,6 +419,13 @@
++ #[non_exhaustive]
++ #[derive(Clone, Default)]
++ pub struct DeviceOptions {
+++    /// Pool allocation unit; None retains the 16 MiB default. Must be a power
+++    /// of two in 64 KiB..=16 MiB; device granularity is still respected.
+++    pub pool_allocation_len: Option<u64>,
+++    /// None preserves the traditional one-empty-allocation reserve.
+++    pub keep_empty_reserve: Option<bool>,
+++    /// Staging ring size; None retains 16 MiB. Oversize copies stay dedicated.
+++    pub staging_region_len: Option<u64>,
++     /// The consumer's hooks around each allocation of the pool: its map before any of its blocks
++     /// goes out, and its unmap before the allocation is freed. `None` where the consumer keeps no
++     /// mapping of its own.
++@@ -785,10 +793,14 @@
++             })
++             .fold(0, |bits, (index, _)| bits | 1 << index);
++
+++        let pool_allocation_len = memory::configured_len(options.pool_allocation_len);
+++        let staging_region_len = crate::staging::configured_len(options.staging_region_len);
++         let work = Work::new();
++         let alignment = memory::buffer_alignment(&device);
++         let pool = Pool::new(
++             options.block_mappings,
+++            pool_allocation_len,
+++            options.keep_empty_reserve.unwrap_or(true),
++             counters.clone(),
++             granularity,
++             alignment,
++@@ -832,6 +844,7 @@
++             park_region: Mutex::new(None),
++             #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
++             maker_test: options.maker,
+++            staging_region_len,
++             pool,
++             submit_calls,
++             imports,
++@@ -1749,7 +1762,7 @@
++         self.caches.join_removal();
++         if let Some(region) = self.work.take_region() {
++             self.counters
++-                .fall_by(Gauge::StagingBytes, crate::staging::REGION_LEN);
+++                .fall_by(Gauge::StagingBytes, self.staging_region_len);
++             // SAFETY: every upload that copied through it retired, and no call reads it.
++             unsafe { region.free(self) };
++         }
++--- a/crates/metal2vulkan-runtime/src/memory.rs
+++++ b/crates/metal2vulkan-runtime/src/memory.rs
++@@ -39,6 +39,13 @@
++ /// allocations are short, and a take longer than one pays its own length
++ /// once: the allocation it makes, a long allocation, serves later takes of that length.
++ const ALLOCATION_LEN: u64 = 16 << 20;
+++
+++/// Invalid consumer hints retain the qualified default, without overflow.
+++/// The pool constructor rounds up to its device buffer/image granularity.
+++pub(crate) fn configured_len(value: Option<u64>) -> u64 {
+++    value.filter(|v| v.is_power_of_two() && *v >= GRANULE && *v <= ALLOCATION_LEN)
+++         .unwrap_or(ALLOCATION_LEN)
+++}
++
++ /// A block's length, and its first byte's offset in its allocation, are multiples of this, or of
++ /// the device's `bufferImageGranularity` where that is larger: no block shares a page of that
++@@ -594,6 +601,7 @@
++ /// One `VkDeviceMemory` of a class, the `VkBuffer` that spans it, and the ranges of it no block
++ /// holds.
++ struct Allocation {
+++    unit_len: u64,
++     id: AllocationId,
++     class: MemoryClass,
++     memory: vk::DeviceMemory,
++@@ -640,7 +648,7 @@
++     /// where a long one, made for a take longer than the unit, serves only a take of its own
++     /// length.
++     fn unit(&self) -> bool {
++-        self.len <= ALLOCATION_LEN
+++        self.len <= self.unit_len
++     }
++
++     /// Whether a take of `len` bytes may land in it: a unit allocation for any take, a long one
++@@ -669,6 +677,8 @@
++ /// the frees of imported and exported blocks, and the objects released under work in flight
++ /// ([`Pool::release`]).
++ pub(crate) struct Pool {
+++    pub(crate) allocation_len: u64,
+++    pub(crate) keep_empty_reserve: bool,
++     state: Mutex<State>,
++     /// Signalled whenever the state changes, for the block-maker thread and for takers waiting
++     /// on it.
++@@ -788,6 +798,7 @@
++ }
++
++ struct State {
+++    keep_empty_reserve: bool,
++     /// Per class, its allocations in the order they were made.
++     allocations: [Vec<Allocation>; 2],
++     /// Imported and exported blocks given back, with the imports' releases, for the block-maker
++@@ -920,12 +931,17 @@
++     /// the pool's usage have the alignment `alignment`.
++     pub(crate) fn new(
++         mappings: Option<Arc<dyn BlockMappings>>,
+++        allocation_len: u64,
+++        keep_empty_reserve: bool,
++         counters: Counters,
++         granularity: u64,
++         alignment: u64,
++     ) -> Pool {
++         Pool {
+++            allocation_len: allocation_len.max(GRANULE.max(granularity.next_power_of_two())),
+++            keep_empty_reserve,
++             state: Mutex::new(State {
+++                keep_empty_reserve,
++                 allocations: [Vec::new(), Vec::new()],
++                 owned: VecDeque::new(),
++                 loose: VecDeque::new(),
++@@ -1194,7 +1210,7 @@
++         site: Site,
++     ) -> Result<Memory, Error> {
++         let started = crate::host_time();
++-        let mut allocation = make_allocation(core, class, len.max(ALLOCATION_LEN), Some(site))?;
+++        let mut allocation = make_allocation(core, class, len.max(self.allocation_len), Some(site))?;
++         let made = crate::host_time();
++         allocation.made = (started, made.saturating_sub(started));
++         let bytes = allocation.len;
++@@ -1561,7 +1577,7 @@
++     fn aging(&self, class: MemoryClass) -> (Vec<(u64, vk::DeviceMemory)>, u64) {
++         let idle = (self.allocations[class.index()].iter())
++             .filter(|allocation| allocation.live == 0 && !allocation.retiring);
++-        let reserve = idle.clone().rfind(|allocation| allocation.unit());
+++        let reserve = self.keep_empty_reserve.then(|| idle.clone().rfind(|a| a.unit())).flatten();
++         let mut weighed: Vec<(u64, vk::DeviceMemory)> = idle
++             .filter(|allocation| reserve.is_none_or(|reserve| reserve.memory != allocation.memory))
++             .map(|allocation| (allocation.idle_since, allocation.memory))
++@@ -1664,7 +1680,7 @@
++ /// `None` where it was not made or not mapped.
++ fn ahead(core: &Core, class: MemoryClass) -> Option<Allocation> {
++     let started = crate::host_time();
++-    let mut allocation = make_allocation(core, class, ALLOCATION_LEN, None).ok()?;
+++    let mut allocation = make_allocation(core, class, core.pool.allocation_len, None).ok()?;
++     allocation.made = (started, crate::host_time() - started);
++     (core.counters).timed(Part::MakerMake, allocation.len, allocation.made.1, true);
++     if !core.pool.map(&allocation, class, false) {
++@@ -1680,6 +1696,7 @@
++ /// the consumer's first calls. Where one is not made, the block-maker thread tries again after
++ /// the class's next take or give-back.
++ pub(crate) fn stock(core: &Core) {
+++    if !core.pool.keep_empty_reserve { return; }
++     // Made ahead of need, as the block-maker thread's are: counted with them.
++     make_ahead_here(Some(Arc::clone(&core.submit_calls)));
++     for class in MemoryClass::ALL {
++@@ -1773,7 +1790,7 @@
++             continue;
++         }
++         let wanted = (MemoryClass::ALL.into_iter())
++-            .find(|&class| !state.failed[class.index()] && !state.whole(class));
+++            .find(|&class| pool.keep_empty_reserve && !state.failed[class.index()] && !state.whole(class));
++         if let Some(class) = wanted {
++             drop(state);
++             let made = ahead(&core, class);
++@@ -2044,6 +2061,7 @@
++             }
++         };
++     let mut allocation = Allocation {
+++        unit_len: core.pool.allocation_len,
++         id,
++         class,
++         memory,
++@@ -2878,3 +2896,47 @@
++         free_allocation(core, allocation);
++     }
++ }
+++
+++#[cfg(test)]
+++mod b5q_review24_policy_tests {
+++    use super::*;
+++    #[test] fn no_reserve_releases_last_unit_only_after_idle_age() {
+++        use ash::vk::Handle;
+++        for keep in [true,false] {
+++            let pool=Pool::new(None,2<<20,keep,Counters::new(),65536,65536);
+++            let class=MemoryClass::Private;
+++            let mut state=pool.lock();
+++            state.allocations[0].push(Allocation {
+++                unit_len:2<<20,id:AllocationId(1),class,
+++                memory:vk::DeviceMemory::from_raw(1),buffer:vk::Buffer::null(),
+++                address:0,len:2<<20,mapping:None,device_local:true,spilled:false,
+++                free:Ranges::new(2<<20),live:0,placed:0,texture:false,
+++                idle_since:10,made:(0,0),wait:Wait::Progress(7),retiring:false,
+++                reused:false,ahead:false,
+++            });
+++            assert!(state.whole(class));
+++            if keep {
+++                assert!(matches!(pool.rule(&state,class,250_000_010),Rule::Keep));
+++                assert_eq!(state.aging(class).1,2<<20);
+++            } else {
+++                assert_eq!(state.aging(class).1,0);
+++                assert!(matches!(pool.rule(&state,class,250_000_009),Rule::KeepUntil(250_000_010)));
+++                assert!(matches!(pool.rule(&state,class,250_000_010),Rule::Free(_)));
+++                // Selection does not bypass the maker's original fence wait.
+++                assert!(matches!(state.allocations[0][0].wait,Wait::Progress(7)));
+++                state.allocations[0][0].live=1;
+++                assert!(matches!(pool.rule(&state,class,999_000_000),Rule::Keep));
+++            }
+++        }
+++    }
+++    #[test] fn sizes_and_retirement_deadline() {
+++        for v in [None,Some(0),Some(1),Some(u64::MAX),Some(3<<20)] {
+++            assert_eq!(configured_len(v),16<<20);
+++        }
+++        assert_eq!(configured_len(Some(2<<20)),2<<20);
+++        assert_eq!(configured_len(Some(4<<20)),4<<20);
+++        assert_eq!(idle_due(10,250_000_009),Some(250_000_010));
+++        assert_eq!(idle_due(10,250_000_010),None);
+++        assert_eq!(IDLE_AGE_NANOS,250_000_000);
+++    }
+++}
++--- a/crates/metal2vulkan-runtime/src/floor.rs
+++++ b/crates/metal2vulkan-runtime/src/floor.rs
++@@ -1101,6 +1101,7 @@
++ ///
++ /// `physical` is a physical device `instance` enumerated, and `instance` was created with an
++ /// `apiVersion` of [`VERSION`] or later.
+++#[cfg(test)]
++ pub(crate) unsafe fn check(
++     entry: &ash::Entry,
++     instance: &ash::Instance,
++--- a/crates/metal2vulkan-runtime/src/staging.rs
+++++ b/crates/metal2vulkan-runtime/src/staging.rs
++@@ -30,6 +30,11 @@
++
++ /// The staging region's bytes.
++ pub(crate) const REGION_LEN: u64 = 16 << 20;
+++/// A process may use a smaller ring; invalid hints retain the default.
+++pub(crate) fn configured_len(value: Option<u64>) -> u64 {
+++    value.filter(|v| v.is_power_of_two() && *v >= SPAN_ALIGN && *v <= REGION_LEN)
+++         .unwrap_or(REGION_LEN)
+++}
++
++ /// The ring's arithmetic: its spans, oldest first, each with the progress value at which it is
++ /// free.
++--- a/crates/metal2vulkan-runtime/src/submit.rs
+++++ b/crates/metal2vulkan-runtime/src/submit.rs
++@@ -73,7 +73,7 @@
++ use crate::over::{self, ExportedOvers, Leans};
++ use crate::queue::QueueInner;
++ use crate::record::{self, Reach, Recorder};
++-use crate::staging::{At, Oldest, Region, Stage, Staging, REGION_LEN};
+++use crate::staging::{At, Oldest, Region, Stage, Staging};
++ use crate::texture::{Homing, Image, OverCopy, TextureInner, TextureObject, Zeroing};
++ use crate::times;
++ use ash::vk;
++@@ -939,7 +939,7 @@
++                 }
++                 self.release_spans(&state);
++                 let spans: u64 = state.unsent().map(|upload| upload.span_bytes).sum();
++-                half = spans >= REGION_LEN / 2;
+++                half = spans >= core.staging_region_len / 2;
++             }
++             Some(Stage::Own(staging)) => upload.held.push(Held::Staging(Arc::clone(staging))),
++             None => {}
++@@ -969,7 +969,7 @@
++     /// [`Error::Vulkan`] with `VK_ERROR_DEVICE_LOST` where the device is lost while the call
++     /// waits.
++     pub(crate) fn stage(&self, core: &Arc<Core>, len: u64, read: bool) -> Result<Stage, Error> {
++-        if len > REGION_LEN {
+++        if len > core.staging_region_len {
++             if self.lock().closed {
++                 return Err(Error::Quiesced);
++             }
++@@ -1077,11 +1077,11 @@
++         if self.lock().region.is_some() {
++             return Ok(());
++         }
++-        let made = Region::new(core, REGION_LEN, Site::StagingRegion)?;
+++        let made = Region::new(core, core.staging_region_len, Site::StagingRegion)?;
++         let mut state = self.lock();
++         if state.region.is_none() && !state.closed {
++             state.region = Some(made);
++-            core.counters.rise_by(Gauge::StagingBytes, REGION_LEN);
+++            core.counters.rise_by(Gauge::StagingBytes, core.staging_region_len);
++         } else {
++             drop(state);
++             // SAFETY: another call made the region first, or the device closed; nothing used this
++--- a/crates/metal2vulkan-runtime/src/places.rs
+++++ b/crates/metal2vulkan-runtime/src/places.rs
++@@ -25,8 +25,6 @@
++ use crate::memory::{BlockId, Memory, MemoryClass, SPARSE};
++ use std::sync::Mutex;
++
++-/// The length of the blocks a set takes for places no longer than it.
++-const BLOCK_LEN: u64 = MemoryClass::Private.block_len();
++
++ /// One set of blocks.
++ pub(crate) struct Places {
++@@ -85,7 +83,7 @@
++ /// of `len` bytes taken or freed (`taken`), where it lies in a block of the block length, which
++ /// fills a unit of the pool: a place no longer than that length.
++ fn count_unit(core: &Core, len: u64, taken: bool) {
++-    match (len <= BLOCK_LEN, taken) {
+++    match (len <= core.pool.allocation_len, taken) {
++         (true, true) => core.counters.rise_by(Gauge::PrivateUnitUsedBytes, len),
++         (true, false) => core.counters.fall_by(Gauge::PrivateUnitUsedBytes, len),
++         (false, _) => {}
++@@ -129,8 +127,8 @@
++     ) -> Result<(Place, Memory), Error> {
++         // A place no longer than the block length goes in a block of that length; a longer one
++         // only in an empty block, the one taken for it, whose bytes past it then stay free.
++-        let serves = |block: &PlaceBlock| match len <= BLOCK_LEN {
++-            true => block.memory.len == BLOCK_LEN,
+++        let serves = |block: &PlaceBlock| match len <= core.pool.allocation_len {
+++            true => block.memory.len == core.pool.allocation_len,
++             false => block.live == 0,
++         };
++         let mut blocks = lock(&self.blocks);
++@@ -149,7 +147,7 @@
++             }
++             drop(blocks);
++             let memory =
++-                core.take_memory(MemoryClass::Private, len.max(BLOCK_LEN), Site::TextureBlock)?;
+++                core.take_memory(MemoryClass::Private, len.max(core.pool.allocation_len), Site::TextureBlock)?;
++             // A block that spilled out of device-local memory holds no place: textures then take
++             // memory of their own, and a Managed buffer's device copy a Private block of its own.
++             if memory.spilled() {
++@@ -180,9 +178,9 @@
++         let block = &mut blocks[index];
++         block.free.give(place.offset, place.len);
++         block.count(core, place.len, false);
++-        let standard = |block: &PlaceBlock| block.memory.len == BLOCK_LEN;
+++        let standard = |block: &PlaceBlock| block.memory.len == core.pool.allocation_len;
++         let empty = |block: &PlaceBlock| block.live == 0 && standard(block);
++-        let surplus = !standard(block) || blocks.iter().filter(|block| empty(block)).count() > 1;
+++        let surplus = !core.pool.keep_empty_reserve || !standard(block) || blocks.iter().filter(|block| empty(block)).count() > 1;
++         if blocks[index].live == 0 && surplus {
++             let emptied = blocks.remove(index);
++             drop(blocks);
++--- a/crates/metal2vulkan-runtime/src/buffer.rs
+++++ b/crates/metal2vulkan-runtime/src/buffer.rs
++@@ -272,7 +272,7 @@
++                     };
++                     let nanos = crate::host_time() - started;
++                     (self.core().counters).timed(Part::ZeroWrite, length - from, nanos, false);
++-                    if block.memory.len > MemoryClass::Shared.block_len() {
+++                    if block.memory.len > self.core().pool.allocation_len {
++                         let part = Part::LongTakeZeroWrite;
++                         (self.core().counters).timed(part, length - from, nanos, false);
++                     }
++--- a/crates/metal2vulkan-runtime/src/arrays.rs
+++++ b/crates/metal2vulkan-runtime/src/arrays.rs
++@@ -1,6 +1,13 @@
++ //! Set 1: the descriptor arrays every pipeline takes its textures and samplers from, each element
++ //! at the index a `gpuResourceID` holds (`docs/RESOURCE-ID.md`), and the index grants the consumer
++ //! chooses those indices from.
+++//!
+++//! b5q Review24 keeps this ABI unchanged: untrusted argument-buffer IDs can
+++//! reach every low-16-bit texture index, sampler IDs reach 3999 and variants
+++//! reach 7999. Default/null initialization is required before any shader runs.
+++//! A smaller descriptor layout would make valid/forged IDs out-of-bounds;
+++//! lazy allocation also requires splitting layout/grants/default samplers from
+++//! all descriptor write/bind/reaper paths, not merely delaying Arrays::new.
++ //!
++ //! One descriptor set of the translator's identity domains' seven arrays, made at device creation
++ //! and never rewritten for layouts: binding 0 the sampled textures and binding 1 the storage

@@ -3,6 +3,9 @@
 import argparse,hashlib,importlib.util,json,os,re,subprocess,tempfile,tomllib
 from pathlib import Path
 R=Path(__file__).resolve().parents[2];P=R/'UniXNU-b5q/package';ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--out',type=Path,default=Path(os.environ.get('B5Q_GATE_WORK',R/'artifacts/b5q-review20-local')));W=ap.parse_args().out.resolve();W.mkdir(parents=True,exist_ok=True);checks=[]
+import sys
+sys.path.insert(0,str(R/'UniXNU-b5q/scripts'))
+from b5q_review_checks import protected_digest
 def run(name,cmd):
  p=subprocess.run(list(map(str,cmd)),cwd=R,capture_output=True,text=True);out=p.stdout+p.stderr;(W/(name+'.log')).write_text(out)
  if p.returncode:raise RuntimeError(name+'\n'+out[-7000:])
@@ -18,16 +21,16 @@ def host(t,name,source,c=False):
  p=t/(name+('.c'if c else'.cpp'));p.write_text(source);binary=t/name
  compiler='/usr/lib/llvm-17/bin/clang'if c else'c++'
  run(name+'-compile',[compiler,'-std=gnu11'if c else'-std=c++17','-O1','-g','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-Wno-misleading-indentation','-Wno-missing-field-initializers','-fsanitize=address,undefined','-fno-sanitize-recover=all','-pthread','-I'+str(P),p,'-o',binary]);run(name+'-ASan-UBSan',[binary])
-policy=load('r20policy',R/'UniXNU-b5q/scripts/update-b5q-launchd-seed.py');labels=policy.policies();assert list(map(len,labels.values()))==[59,25]
-for values in labels.values():assert 'com.apple.wallpaper.agent'not in values and 'com.apple.wallpaper.extension.aerials'in values
-before=json.loads((R/'artifacts/b5q-review20-local/before.json').read_text());old=json.loads(subprocess.check_output(['git','show','HEAD:UniXNU-b5q/package/b5q-launchd-lite.json'],cwd=R));new=json.loads((P/'b5q-launchd-lite.json').read_text());old['gui'].remove('com.apple.wallpaper.agent') if 'com.apple.wallpaper.agent'in old['gui']else None;old['gui']=sorted(set(old['gui']+['com.apple.SoftwareUpdateNotificationManager']));old['system']=[n for n in old['system'] if n!='com.apple.softwareupdated'];old['system_enabled']=['com.apple.softwareupdated','com.openssh.sshd'];assert old==new
-for forbidden in ['wifivelocityd','sysdiagnosed','ReportCrashService','DisplayControls','calaccessd']:
- assert {n for values in new.values() for n in values if forbidden in n}=={n for values in old.values() for n in values if forbidden in n},forbidden
+policy=load('r20policy',R/'UniXNU-b5q/scripts/update-b5q-launchd-seed.py');labels=policy.policies()
+assert labels=={'disabled.plist':{'com.apple.watchdogd':True,'com.apple.softwareupdated':False,'com.openssh.sshd':False},'disabled.501.plist':{}}
+before=json.loads((R/'artifacts/b5q-review20-local/before.json').read_text())
+new=json.loads((P/'b5q-launchd-lite.json').read_text())
+assert new['system']==['com.apple.watchdogd'] and not any(new[k]for k in ['sheng_lite','gui','bundled'])
 # Retain the actual source-bound Data seed, despite its old policy. The kernel
 # canonical blob migration is separately exercised by test-v33b-policy.py.
 seed=R/'artifacts/b5q-review19-ci-46047273117/runtime/data-seed.json';meta=json.loads(seed.read_text())
 oldpol=policy.historical_policies();assert meta['launchd_policy']==oldpol
-checks.append(dict(name='wallpaper-sshd59-25-canonical-policy-aerial-disabled-no-expanded-denylist',passed=True))
+checks.append(dict(name='all-services-enabled-watchdog-only-and-issued-seed-reuse',passed=True))
 wifi=load('r20wifi',R/'UniXNU-b5q/scripts/b5q_wifi.py')
 with tempfile.TemporaryDirectory(prefix='review20-',dir=W)as td:
  t=Path(td)
@@ -226,7 +229,7 @@ int main(){regs[0]=0x40;regs[0x44/4]=1;terminate_ok=false;leaveRole(kRoleHost);a
  for line in usb.splitlines():
   if '0x630/4]'in line:assert not re.search(r'0x630/4\]\s*[|&+]?=',line),'no speculative GFLADJ writes'
  checks.append(dict(name='WindowServer8quota-byte-identity-crash-guard-USB-halt-order-GFLADJ-readonly',passed=True))
- for n,digest in before['protected_sha256'].items():assert hashlib.sha256((R/n).read_bytes()).hexdigest()==digest,n
+ for n,digest in before['protected_sha256'].items():assert protected_digest(R/n)==digest,n
  args=tomllib.loads((R/'UniXNU-b5q/board.toml').read_text())['payload']['kernel_args'];assert len(' '.join(args).encode())==1023
  assert 'unsigned owned = 1; PE_parse_boot_argn("gpu-owned-coherent"'in(P/'B5qGpu.cpp').read_text()
  checks.append(dict(name='protected68-zero-drift-1023B-owned1',passed=True))

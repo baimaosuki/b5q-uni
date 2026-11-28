@@ -2,7 +2,14 @@
 #include <stddef.h>
 #include "B5qLaunchdPolicyData.h"
 // Replaced atomically before launchd starts, on RAM and existing UFS Data.
-// Canonical board-owned override lists deliberately exclude iconservices.
+// Review24: only watchdogd is disabled. UID501 is an empty binary plist.
+#ifdef __cplusplus
+#define B5Q_POLICY_ASSERT static_assert
+#else
+#define B5Q_POLICY_ASSERT _Static_assert
+#endif
+B5Q_POLICY_ASSERT(sizeof(b5q_policy_0)>0 && sizeof(b5q_policy_0)<=16384,"system policy size");
+B5Q_POLICY_ASSERT(sizeof(b5q_policy_1)>0 && sizeof(b5q_policy_1)<=16384,"empty GUI policy remains a complete plist");
 int b5q_launchd_policy_blob(unsigned index,const char **name,const unsigned char **data,size_t *bytes){
  if(!name||!data||!bytes)return 0;
  if(index==0){*name="disabled.plist";*data=b5q_policy_0;*bytes=sizeof(b5q_policy_0);return 1;}

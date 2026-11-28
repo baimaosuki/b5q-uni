@@ -6,6 +6,9 @@ R=Path(__file__).resolve().parents[2];P=R/'UniXNU-b5q/package'
 W=Path(os.environ.get('B5Q_GATE_WORK',R/'artifacts/b5q-review23-local')).resolve();W.mkdir(parents=True,exist_ok=True)
 sys.path.insert(0,str(R/'UniXNU-b5q/scripts'));import b5q_display
 checks=[]
+import sys
+sys.path.insert(0,str(R/'UniXNU-b5q/scripts'))
+from b5q_review_checks import protected_digest
 def fn(text,signature):
  a=text.index(signature);b=text.index('{',a)+1;depth=1
  while depth:depth+=(text[b]=='{')-(text[b]=='}');b+=1
@@ -43,7 +46,7 @@ board=(P/'B5qDpLink.cpp').read_text();usb=(P/'QcomDwc3.cpp').read_text()
 with tempfile.TemporaryDirectory(prefix='review23-',dir=W)as td:
  t=Path(td)
  # Execute the actual Hardware::open, including its real power-domain gates.
- members='''uint32_t dispPowerSnapshot=0,gccAhbBefore=0,gccAhbAfter=0,gccXoBefore=0,gccXoAfter=0;bool dispPowerRead=false,fault=false,cablePresent=false,dpBusy=false,opened=false;unsigned wantedReverse=0;uint64_t sampled=0;Window dp,phy,disp,gcc,dpu,sel,en;Pins pins;
+ members='''unsigned accessFailed=0;uint32_t accessLast=0;uint32_t dispPowerSnapshot=0,gccAhbBefore=0,gccAhbAfter=0,gccXoBefore=0,gccXoAfter=0;bool dispPowerRead=false,fault=false,cablePresent=false,dpBusy=false,opened=false;unsigned wantedReverse=0;uint64_t sampled=0;Window dp,phy,disp,gcc,dpu,sel,en;Pins pins;
  uint64_t nowUs(){return 1;}void trace(const char*){}bool openFailure(const char*){return false;}void clockSnapshot(){}uint32_t read(B5qDp::Block,unsigned){return 0;}void write(B5qDp::Block,unsigned,uint32_t){}void delay(unsigned){}
 '''
  host(t,'DP-real-open-delay-HWCTL-fail-closed',r'''
@@ -59,7 +62,7 @@ struct Window{std::vector<uint32_t> mem;uint32_t *va;Window():mem(0x84000/4),va(
 struct Pins{unsigned inMismatch=0;template<class T>bool begin(T&,bool){return true;}};
 namespace B5qDp {struct DpuResources{bool dpBusy=false;template<class Read>void inspect(Read){++inspections;}};}
 struct Hardware{
-'''+members+fn(board,' bool enableDispGcc()')+'\n'+fn(board,' bool open(bool reverse)')+r'''
+'''+members+fn(board,' bool enableDispGcc()')+'\n'+fn(board,' bool enableAccessAhb()')+'\n'+fn(board,' bool open(bool reverse)')+r'''
 };
 int main(){Hardware io;io.gcc.va[0x50018/4]=io.gcc.va[0x39004/4]=0x80000000;
 io.gcc.va[0x27004/4]=0x80000002;io.gcc.va[0x27018/4]=0x80000000;
@@ -148,7 +151,7 @@ assert 'if(strcmp(getprogname(),"Photos"))return;'in fn(metal,'static void obser
 assert 'method_copyArgumentType' in metal and '@throw;'in fn(metal,'static void photosPixelFormat(')
 # Keep compositor XR10 false; pinned runtime does not view ExtendedRange images.
 assert 'if(!strcmp(name,"supportsExtendedXR10Formats") && (!strstr(getprogname(),"Poster") || !strcmp(getprogname(),"PosterBoard")))value=0;'in metal
-runtime=R/'artifacts/b5q-review22-local/metal2vulkan'
+runtime=b5q_display.prepare_runtime(tree,R/'artifacts/b5q-review22-local/metal2vulkan',W/'review24-runtime')
 assert subprocess.check_output(['git','-C',runtime,'rev-parse','HEAD'],text=True).strip()=='87a869f7fc4b73265d4812c40d8cccb6a83c7b17'
 assert 'FormatEmulation::ExtendedRange'not in fn((runtime/'crates/metal2vulkan-runtime/src/texture.rs').read_text(),'fn viewed(')
 # Full production Rust bridge, pinned runtime, retained Cargo caches and actual fixtures.
@@ -171,7 +174,7 @@ for name in ['NativeBridgeMetalFrontend.mm','NativeAdrenoMetalPlugin.mm','bridge
 # No capabilities or pixel results are inferred from target compilation on Linux.
 checks.append(dict(name='Mac-IOSurface-host-test-source-compilation',passed=True,runtime_execution='NOT_EXECUTED_LINUX_HOST',qualification='four actual Mac host regression TUs target-compiled; no pixel-render success claim'))
 protected=json.loads((R/'UniXNU-b5q/reports/review22-source-audit.json').read_text())['protected_sha256']
-assert all(hashlib.sha256((R/p).read_bytes()).hexdigest()==sha for p,sha in protected.items())
+assert all(protected_digest(R/p)==sha for p,sha in protected.items())
 assert len(' '.join(tomllib.loads((R/'UniXNU-b5q/board.toml').read_text())['payload']['kernel_args']).encode())==1023
 checks.append(dict(name='protected70-and-1023-byte-args',passed=True,source_id=stamp))
 (W/'review23-tests.json').write_text(json.dumps(dict(passed=True,hardware_verified=False,status='HOST_VERIFIED_PENDING_HARDWARE',checks=checks),indent=2)+'\n')
