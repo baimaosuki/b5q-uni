@@ -1,0 +1,20 @@
+--- a/NativeLegacyDisplay.cpp
++++ b/NativeLegacyDisplay.cpp
+@@ -1099,7 +1099,7 @@
+             if(!putPoint(chromaticity,"Red",41943,21627) || !putPoint(chromaticity,"Green",19661,39322) ||
+                !putPoint(chromaticity,"Blue",9830,3932) || !putNumber(white,"Gamma",144179))break;
+             if(!attributes->setObject("SupportsPQEOTF",kOSBooleanFalse) || !attributes->setObject("ProductAttributes",product) ||
+-               !attributes->setObject("Chromaticity",chromaticity) || !attributes->setObject("DefaultColorSpaceIsSRGB",kOSBooleanFalse) ||
++               !attributes->setObject("Chromaticity",chromaticity) || !attributes->setObject("DefaultColorSpaceIsSRGB",kOSBooleanTrue) ||
+                !attributes->setObject("DefaultWhitePoint",white) || !attributes->setObject("SupportsStandby",kOSBooleanTrue) ||
+                !putNumber(attributes,"ContinuousFrequencySupport",3) ||
+                !putNumber(attributes,"NativeFormatHorizontalPixels",width) || !putNumber(attributes,"NativeFormatVerticalPixels",height) ||
+@@ -1163,7 +1163,7 @@
+         if(displayRotation){widthMm=156;heightMm=64;}
+         edid[21]=(uint8_t)((widthMm+5)/10>255?255:(widthMm+5)/10);edid[22]=(uint8_t)((heightMm+5)/10>255?255:(heightMm+5)/10);
+         edid[23]=120;                          // gamma 2.2
+-        edid[24]=0x02;                         // RGB 4:4:4; the preferred timing is the native mode
++        edid[24]=0x06;                         // sRGB default, RGB 4:4:4; preferred native timing
+         static const uint8_t srgb[10]={0xee,0x91,0xa3,0x54,0x4c,0x99,0x26,0x0f,0x50,0x54};
+         memcpy(edid+25,srgb,10);
+         for(unsigned i=38;i<54;++i)edid[i]=0x01;   // no standard timings

@@ -4,10 +4,31 @@ from pathlib import Path
 DEVICE=Path(os.environ.get('UNIXNU_DEVICE',Path(__file__).resolve().parents[1])).resolve()
 def prepare(tree):
     tree=Path(tree);rows=[]
-    components=[('GopFramebuffer',['b5q-review18-gop.patch']),('AdrenoMetal',[
+    # Register the board-only KMD fix in the official Mesa identity, before
+    # runtime reuse is evaluated. Existing source caches receive only this
+    # recorded incremental patch; no reset/recheckout or upstream edits.
+    pins_path=tree/'scripts/data/adreno-compiler-inputs.json'
+    if pins_path.is_file():
+        patch=DEVICE/'patches/tools/b5q-review25-turnip-import.patch'
+        target=tree/'patches/mesa/b5q-review25-turnip-import.patch'
+        target.parent.mkdir(parents=True,exist_ok=True)
+        if target.exists() and target.read_bytes()!=patch.read_bytes():
+            raise ValueError('Review25 Mesa patch changed in prepared tree; use a new source-qualified tree')
+        shutil.copyfile(patch,target)
+        pins=json.loads(pins_path.read_text());entry='patches/mesa/'+target.name
+        if entry not in pins['patches']:
+            pins['patches'].append(entry);pins_path.write_text(json.dumps(pins,indent=2)+'\n')
+        mesa=tree/'.cache/mesa-work'
+        if (mesa/'.git').exists():
+            reverse=subprocess.run(['git','apply','--reverse','--check',str(target.resolve())],cwd=mesa,capture_output=True)
+            if reverse.returncode:
+                subprocess.run(['git','apply','--check',str(target.resolve())],cwd=mesa,check=True)
+                subprocess.run(['git','apply',str(target.resolve())],cwd=mesa,check=True)
+        rows.append(dict(component='Mesa/Turnip',patch_sha256=hashlib.sha256(patch.read_bytes()).hexdigest(),rebuild_required=True))
+    components=[('GopFramebuffer',['b5q-review18-gop.patch','b5q-review25-gop-srgb.patch']),('AdrenoMetal',[
         'b5q-review18-presenter.patch','b5q-review21-metal-family-cache.patch',
         'b5q-review22-metal-memory.patch','b5q-review23-metal-diagnostics.patch',
-        'b5q-review24-metal-memory-slim.patch'])]
+        'b5q-review24-metal-memory-slim.patch','b5q-review25-metal-capabilities.patch'])]
     for component,names in components:
         path=tree/'drivers'/component;patches=[DEVICE/'patches/tools'/n for n in names]
         # A later patch can change an earlier patch's reverse-check context.
@@ -38,6 +59,11 @@ def prepare(tree):
         for patch in patches[prefix:]:
             subprocess.run(['git','apply',str(patch)],cwd=path,check=True)
         rows.extend(dict(component=component,patch_sha256=hashlib.sha256(p.read_bytes()).hexdigest())for p in patches)
+    # The upstream Metal addon stamp hashes *.patch under its component.
+    # Bind the separately built Turnip KMD into that identity too, so --reuse
+    # cannot retain an addon containing an older Vulkan library.
+    shutil.copyfile(DEVICE/'patches/tools/b5q-review25-turnip-import.patch',
+                    tree/'drivers/AdrenoMetal/bridge/b5q-turnip-import-input.patch')
     # The runtime patch is part of the Metal component identity; also wire the
     # official builder's exact patch-state verification when its script exists.
     builder=tree/'scripts/build-adreno-metal-bridge.py'

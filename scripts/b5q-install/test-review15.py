@@ -197,19 +197,29 @@ int main(){
     # Prove that diagnostic caches do not change the physical programming trace.
     prefix = prefix.replace('#include <map>', '#include <map>\n#include <tuple>')
     prefix = prefix.replace('std::map<std::pair<Block,unsigned>,uint32_t> regs;',
-                            'std::vector<std::tuple<unsigned,unsigned,uint32_t>> trace;\n std::map<std::pair<Block,unsigned>,uint32_t> regs;')
+                            'std::vector<std::tuple<unsigned,unsigned,uint32_t>> mmioTrace;\n std::map<std::pair<Block,unsigned>,uint32_t> regs;')
     prefix = prefix.replace('void write(Block b,unsigned off,uint32_t value){',
-                            'void write(Block b,unsigned off,uint32_t value){trace.emplace_back(unsigned(b),off,value);')
+                            'void write(Block b,unsigned off,uint32_t value){mmioTrace.emplace_back(unsigned(b),off,value);')
     trace_main = r'''
 int main(){for(unsigned fault=0;fault<5;fault++){
  Io io;if(fault==1)io.clockFault=true;if(fault==2)io.nackAt=1;if(fault==3)io.corruptEdid=true;if(fault==4)io.pllFault=true;
  Session<Io>s(io);bool ok=s.discover(4,false);if(ok)ok=s.train();if(ok)ok=s.video();s.stop();
  printf("case=%u ok=%u error=%u us=%llu\n",fault,ok,unsigned(s.error),(unsigned long long)io.now);
- for(auto row:io.trace)printf("%u %x %x\n",std::get<0>(row),std::get<1>(row),std::get<2>(row));
+ for(auto row:io.mmioTrace)printf("%u %x %x\n",std::get<0>(row),std::get<1>(row),std::get<2>(row));
 }}
 '''
     baseline = temp / 'baseline-session.h'
-    baseline.write_bytes(subprocess.check_output(['git', 'show', 'HEAD:UniXNU-b5q/package/B5qDpSession.h'], cwd=R))
+    # Compare diagnostics against the same current ownership policy. Review25
+    # deliberately removed unsafe AUX-only Link/PHY accesses; HEAD is no longer
+    # a valid reference for the programming sequence. Keep a causal comparison:
+    # DPCD becomes local scratch and trace is disabled in the reference only.
+    reference=(P/'B5qDpSession.h').read_text()
+    reference=reference.replace('edid[1024]{},dpcd[16]{}','edid[1024]{}')
+    reference=reference.replace('bool discover(unsigned routeLanes,bool flipped){',
+                                 'bool discover(unsigned routeLanes,bool flipped){ uint8_t dpcd[16]{};')
+    reference=reference.replace('void trace(const char *name){mark(io,name,0);}',
+                                 'void trace(const char *){}')
+    baseline.write_text(reference)
     before = model(temp, 'dp-session-before', prefix.replace('#include "B5qDpSession.h"', '#include "' + str(baseline) + '"') + trace_main)
     after = model(temp, 'dp-session-after', prefix + trace_main)
     assert before == after, 'Diagnostic caches changed DP hardware programming'
@@ -239,7 +249,11 @@ for marker in ['pdic-defer', 'pdic-start', 'pdic-irq', 'pdic-raw id=%02x', 'pdic
 link = (P / 'B5qDpLink.cpp').read_text()
 for marker in ['stage=pool-ready', 'stage=hw-open', 'B5qDP: discover', 'train_err=', 'phy_last=', 'stage=scanout', 'B5qDP: feature b5q-dp=', 'B5qDP: port phase=']:
     assert marker in link
-for name in ['B5qDpPhy.h', 'B5qDpClock.h', 'B5qDpDpu.h', 'B5qDpDisplay.cpp', 'B5qWcnPower.cpp',
+# Review25 adds branch ownership, preserving all RCG/branch programming helpers.
+old_clock=subprocess.check_output(['git','show','HEAD:UniXNU-b5q/package/B5qDpClock.h'],cwd=R).decode()
+for signature in [' bool update(', ' bool branch(', ' bool disableBranch(']:
+    assert function(old_clock,signature)==function((P/'B5qDpClock.h').read_text(),signature)
+for name in ['B5qDpPhy.h', 'B5qDpDpu.h', 'B5qDpDisplay.cpp', 'B5qWcnPower.cpp',
              'B5qBtFifo.c']:
     assert (P / name).read_bytes() == subprocess.check_output(['git', 'show', 'HEAD:UniXNU-b5q/package/' + name], cwd=R), name
 # Review17's H4 diagnostics are allowed; preserve its actual UART/IBS executor.

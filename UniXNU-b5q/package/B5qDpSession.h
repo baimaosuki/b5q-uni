@@ -17,6 +17,7 @@ template<class Io>struct Session {
  Modes modes{};Mode selected{};LinkCaps caps{};uint8_t edid[1024]{},dpcd[16]{};
  unsigned discoverStep=0;
  unsigned edidBytes=0,rate=0,lanes=0,attempts=0;bool reverse=false,clocksOwned=false,auxOn=false,sinkPowered=false,trained=false,streaming=false;
+ bool auxClocksOwned=false,linkClocksOwned=false,phyLinkOwned=false,linkRegistersOwned=false,rateOwned=false;
  // Review16: diagnostics only; these never feed a register choice.
  uint32_t lastRate=0,lastLanes=0,clockLast=0;uint8_t trainStatus[6]{};unsigned videoStage=0;
  uint32_t auxFailRegs[10]{};bool haveAuxFailRegs=false;
@@ -42,24 +43,43 @@ template<class Io>struct Session {
   bool dpcd(bool read,uint32_t address,uint8_t *p,unsigned n){return connected()&&s.aux.dpcd(read,address,p,n);}
   bool phy(unsigned rate,unsigned lanes){
    if(!connected())return false;
-   s.controller.stop();if(!s.clock.stopLink())return false;s.phy.disable();
-   return s.io.prepareRate(rate)&&s.phy.configure(rate,lanes,s.reverse)&&s.phy.enable()&&s.clock.link()&&s.controller.source(lanes);
+   if(!s.stopLink())return false;
+   s.rateOwned=true;if(!s.io.prepareRate(rate))return false;
+   s.phyLinkOwned=true;
+   if(!s.phy.configure(rate,lanes,s.reverse)||!s.phy.enable())return false;
+   s.linkClocksOwned=true;
+   if(!s.clock.link())return false;
+   s.linkRegistersOwned=true;return s.controller.source(lanes);
   }
   bool levels(unsigned voltage,unsigned pre,unsigned rate){return connected()&&s.phy.levels(voltage,pre,rate,s.io.read(Block::Ahb,0));}
-  bool pattern(unsigned p){return p==0?s.controller.pattern(0):connected()&&s.controller.pattern(p);}
+  bool pattern(unsigned p){return s.linkRegistersOwned?(p==0?s.controller.pattern(0):connected()&&s.controller.pattern(p)):p==0;}
  };
+ bool stopLink(){
+  if(linkRegistersOwned){trace("stop-link-controller");controller.stop();linkRegistersOwned=false;}
+  if(linkClocksOwned){
+   trace("stop-link-clocks");if(!clock.stopLink(true))return false;
+   linkClocksOwned=false;
+  }
+  // Samsung dp_ctrl_off checks power_on before touching the link PHY.
+  // auxSetup alone never grants ownership of the shared combo link power.
+  if(phyLinkOwned){trace("stop-link-phy");phy.disable();phyLinkOwned=false;}
+  return true;
+ }
  bool stop(){
   bool powerOk=true,clockOk=true;
-  if(auxOn)controller.stop();
-  if(sinkPowered){if(io.connected())powerOk=sinkPower(false);sinkPowered=false;}
-  if(clocksOwned)clockOk=clock.stopLink();
-  if(auxOn){
-   phy.disable();
+  if(linkRegistersOwned){trace("stop-controller");controller.stop();linkRegistersOwned=false;}
+  if(sinkPowered){trace("stop-sink-power");if(io.connected())powerOk=sinkPower(false);sinkPowered=false;}
+  clockOk=stopLink();
+  // On a failed clock halt, retain AUX and the PLL vote for a safe retry.
+  if(!clockOk){trained=streaming=false;return false;}
+  if(auxOn){trace("stop-aux-control");
    io.write(Block::Aux,0x30,io.read(Block::Aux,0x30)&~1u);
+   auxOn=false;
   }
-  if(clocksOwned)clockOk=clock.stopAux()&&clockOk;
-  if(clockOk)powerOk=io.finishRates()&&powerOk;
-  if(clockOk)auxOn=clocksOwned=false;
+  if(auxClocksOwned){trace("stop-aux-clocks");clockOk=clock.stopAux();if(clockOk)auxClocksOwned=false;}
+  if(clockOk&&rateOwned){trace("stop-rate-vote");powerOk=io.finishRates()&&powerOk;if(powerOk)rateOwned=false;}
+  clocksOwned=auxClocksOwned||linkClocksOwned;
+  trace("stop-done");
   trained=streaming=false;selected={};rate=lanes=0;return powerOk&&clockOk;
  }
  void captureAuxFailure(){
@@ -73,7 +93,8 @@ template<class Io>struct Session {
  }
  bool fail(LinkError why){
   error=why;clockLast=clock.last;
-  if(auxOn)captureAuxFailure();
+  if(auxOn){trace("aux-failure-capture");captureAuxFailure();trace("aux-failure-captured");}
+  trace("failure-stop");
   stop();return false;
  }
  bool discover(unsigned routeLanes,bool flipped){
@@ -82,12 +103,13 @@ template<class Io>struct Session {
   modes={};caps={};edidBytes=0;attempts=0;error=LinkError::None;trainError=TrainError::None;reverse=flipped;
   if(!io.connected())return fail(LinkError::Detached);
   if(routeLanes!=2&&routeLanes!=4)return fail(LinkError::Caps);
-  trace("clock-aux");discoverStep=1;clocksOwned=true;if(!clock.aux())return fail(LinkError::Clock);
+  trace("clock-aux");discoverStep=1;clocksOwned=auxClocksOwned=true;if(!clock.aux())return fail(LinkError::Clock);
   trace("ctrl-reset");controller.reset();trace("phy-aux-setup");phy.auxSetup();
   const uint32_t old=io.read(Block::Aux,0x30);
   io.write(Block::Aux,0x30,old|2);io.delay(1000);io.write(Block::Aux,0x30,(old&~2u)|1);
   io.write(Block::Aux,0x3c,0xffff);io.write(Block::Aux,0x40,0xffff);auxOn=true;aux.segmentUsed=false;
-  trace("aux-dpcd");discoverStep=2;if(!aux.dpcd(true,0,dpcd,16)||!caps.parse(dpcd,routeLanes))return fail(LinkError::Caps);
+  trace("aux-dpcd");discoverStep=2;const bool dpcdOk=aux.dpcd(true,0,dpcd,16);trace("aux-dpcd-return");
+  if(!dpcdOk||!caps.parse(dpcd,routeLanes))return fail(LinkError::Caps);
   discoverStep=3;if(!sinkPower(true))return fail(LinkError::Power);sinkPowered=true;
   trace("edid");discoverStep=4;if(!aux.edidBlock(0,edid))return fail(LinkError::Edid);
   const unsigned blocks=unsigned(edid[126])+1;

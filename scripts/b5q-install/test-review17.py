@@ -247,7 +247,11 @@ int main(){B5qBtH4Sink sink{line,now};B5qBtH4Tap t;b5q_bt_h4_tap_init(&t,&sink,n
 
 # Review18 explicitly adds clock prerequisites and breadcrumbs to Link/Session;
 # their protocol, ABI and MMIO sequencing are covered by Review18 + all26 DP groups.
-for name in ['B5qDpBoard.h', 'B5qDpPhy.h', 'B5qDpClock.h', 'B5qDpDisplay.cpp']:
+# Review25 tracks enabled branches; retain the underlying MMIO helper identity.
+old_clock=subprocess.check_output(['git','show','HEAD:UniXNU-b5q/package/B5qDpClock.h'],cwd=R).decode()
+for signature in [' bool update(', ' bool branch(', ' bool disableBranch(']:
+    assert function(old_clock,signature)==function((P/'B5qDpClock.h').read_text(),signature)
+for name in ['B5qDpBoard.h', 'B5qDpPhy.h', 'B5qDpDisplay.cpp']:
     assert (P / name).read_bytes() == subprocess.check_output(['git', 'show', 'HEAD:UniXNU-b5q/package/' + name], cwd=R)
 assert len(list((R / 'tests/b5q-ufs').glob('test-dp-*.py'))) == 26
 checks.append(dict(name='dp-untouched-26-groups-and-adsp-skipped-redline', passed=True))

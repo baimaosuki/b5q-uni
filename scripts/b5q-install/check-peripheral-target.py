@@ -9,6 +9,7 @@ p.add_argument('--compiler',type=Path,default=Path(os.environ.get('B5Q_TARGET_CX
 p.add_argument('--sdk',type=Path,default=Path(os.environ.get('B5Q_KERNEL_SDK',DEFAULT/'macos-sdk/MacOSX26.5.sdk')))
 p.add_argument('--objects-out',type=Path)
 p.add_argument('--sources',help='Comma separated board sources; verify only changed translation units')
+p.add_argument('--display-tree',type=Path,help='Isolated prepared UniXNU tree for display compilation; preserves the source checkout')
 p.add_argument('--native-recount',action='store_true',help='Compile CPU/thermal with real recount import; final new-core linkage remains a separate check')
 p.add_argument('--reference',type=Path,default=ROOT/'artifacts/b5q-esp-runtime-v18/esp.img');a=p.parse_args()
 sys.path.insert(0,str(ROOT/'UniXNU-b5q/scripts'));sys.path.insert(0,str(ROOT/'sources/UniXNU/kits/XnuPrelink'))
@@ -95,11 +96,12 @@ with tempfile.TemporaryDirectory(prefix='b5q-native-input-check-')as t:
  if a.sources and any(n in a.sources.split(',') for n in ['NativeLegacyDisplay.cpp','NativeGOPPresenter.cpp']):
   import importlib.util
   from b5q_display import prepare as prepare_display
-  prepare_display(ROOT/'UniXNU')
+  display_tree=(a.display_tree or ROOT/'UniXNU').resolve()
+  prepare_display(display_tree)
   abi_env=dict(os.environ,UNIXNU_XNU_ARCH='arm64e',UNIXNU_IOS_VERSION='27.0',UNIXNU_IPSW_BUILD='26C5035r',UNIXNU_XNU_TARGET='macosx',UNIXNU_OS_PROFILE=str(ROOT/'UniXNU/profiles/os/macos-27.3-26C5035r/profile.toml'),PYTHONPATH=str(ROOT/'UniXNU/scripts'))
   subprocess.run([sys.executable,str(ROOT/'UniXNU-b5q/scripts/build-b5q-gop-27.py'),'--abi-header-only'],env=abi_env,check=True)
-  flags+=['-I',str(ROOT/'UniXNU-b5q/build/native-legacy-display'),'-I',str(ROOT/'UniXNU/drivers/GopFramebuffer')]
-  sources += [ROOT/'UniXNU/drivers/GopFramebuffer'/n for n in ['NativeLegacyDisplay.cpp','NativeGOPPresenter.cpp']]
+  flags+=['-I',str(ROOT/'UniXNU-b5q/build/native-legacy-display'),'-I',str(display_tree/'drivers/GopFramebuffer')]
+  sources += [display_tree/'drivers/GopFramebuffer'/n for n in ['NativeLegacyDisplay.cpp','NativeGOPPresenter.cpp']]
  if a.sources:
   selected=set(a.sources.split(','));sources=[s for s in sources if s.name in selected]
   assert {s.name for s in sources}==selected,('Unknown/uncompiled source request',selected-{s.name for s in sources})

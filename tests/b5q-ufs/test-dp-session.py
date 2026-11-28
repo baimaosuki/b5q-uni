@@ -19,7 +19,20 @@ struct Io {
  uint64_t now=0,detachAt=~0ULL;unsigned segment=0,offset=0,rx=0,starts=0,rate=0;
  unsigned nackAt=0,dropAbove=0,slowUs=0,auxControl=0,powerAccesses=0;uint32_t auxState=0;
  uint8_t power=0xa2,revision=0x14;
- bool pending=false,online=true,clockFault=false,haltFault=false,pllFault=false,videoFault=false,eqOnly=false,corruptEdid=false,auxClosed=false;
+ bool pending=false,online=true,clockFault=false,haltFault=false,pllFault=false,videoFault=false,eqOnly=false,corruptEdid=false,auxClosed=false,auxOnly=false;
+ std::vector<const char*> traces;unsigned finishes=0;
+ void trace(const char *step){traces.push_back(step);}
+ void allowed(Block b,unsigned off,bool writing=false,uint32_t value=0){
+  if(!auxOnly)return;
+  // A real MMIO whitelist, for reads as well as writes. In particular a
+  // diagnostic or failure path may not speculatively read Link or Pixel.
+  if(b==Block::Ahb){assert(off==0||off==0x10||off==0x20);return;}
+  if(b==Block::Aux){assert(off>=0x30&&off<=0x58&&!(off&3));return;}
+  if(b==Block::DispCc){assert(off==0x81bc||off==0x81c0||off==0x8058);return;}
+  if(b==Block::Phy){assert(off==0xe4||off==0x18||(off>=0x20&&off<=0x58&&!(off&3)));assert(!writing||off!=0x18||value!=2);return;}
+  if(b==Block::Pll){assert(off==0xdc);return;}
+  assert(false&&"AUX-only touched an unowned domain");
+ }
  Io(){
   edid.resize(256);const uint8_t magic[]={0,255,255,255,255,255,255,0};memcpy(edid.data(),magic,8);
   edid[18]=1;edid[19]=4;edid[20]=128;edid[126]=1;
@@ -28,10 +41,11 @@ struct Io {
  }
  bool connected(){return online&&now<detachAt;}
  bool prepareRate(unsigned rate){assert(rate==6||rate==10||rate==20||rate==30);return true;}
- bool finishRates(){return true;}
+ bool finishRates(){assert(!auxOnly);++finishes;return true;}
  uint64_t nowUs(){return now;}void delay(unsigned us){now+=us;}
  static bool branch(unsigned off){return off==0x8058||off==0x8050||off==0x8048||off==0x8040;}
  uint32_t read(Block b,unsigned off){
+  allowed(b,off);
   if(b==Block::Ahb&&off==0)return auxClosed?0xdead0000u:0x10020003;
   if(b==Block::Ahb&&off==0x20)return pending?(nackAt==starts?auxNack:auxDone):0;
   if(b==Block::Aux&&off==0x30)return auxControl;
@@ -46,6 +60,7 @@ struct Io {
   return regs[{b,off}];
  }
  void write(Block b,unsigned off,uint32_t value){
+  allowed(b,off,true,value);
   regs[{b,off}]=value;
   if(b==Block::DispCc&&branch(off)){
    // Parent rate/PLL must not be changed while an old link clock is live.
@@ -102,9 +117,12 @@ int main(){unsigned cases=0;
   assert(s.train()&&s.selected.width==1920&&s.rate==10&&s.attempts>=3);assert(s.stop());cases++;
  }
  for(unsigned failure=1;failure<=35;failure++){
-  Io io;io.nackAt=failure;Session<Io>s(io);bool ok=s.discover(4,false);
+  Io io;io.auxOnly=true;io.nackAt=failure;Session<Io>s(io);bool ok=s.discover(4,false);
   assert(!ok&&!s.trained&&!s.streaming&&!s.auxOn&&!s.clocksOwned);assert(s.error==LinkError::Caps||s.error==LinkError::Edid||s.error==LinkError::Power);cases++;
  }
+ {Io io;io.auxOnly=true;Session<Io>s(io);assert(s.discover(4,false));
+  assert(s.auxClocksOwned&&!s.linkClocksOwned&&!s.phyLinkOwned&&!s.linkRegistersOwned);
+  assert(s.stop()&&!s.clocksOwned&&!io.finishes);cases++;}
  {Io io;io.corruptEdid=true;Session<Io>s(io);assert(!s.discover(4,false)&&s.error==LinkError::Edid&&!s.auxOn);cases++;}
  {Io io;io.nackAt=1;Session<Io>s(io);assert(!s.discover(4,false)&&s.error==LinkError::Caps);
   assert(s.haveAuxFailRegs&&s.auxFailRegs[0]==0x10020003&&s.auxFailRegs[9]==3);

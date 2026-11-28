@@ -1,0 +1,189 @@
+--- a/src/freedreno/vulkan/tu_knl_darwin.cc
++++ b/src/freedreno/vulkan/tu_knl_darwin.cc
+@@ -385,15 +385,39 @@
+ }
+ 
+ /* Takes [at, at + size) out of a hole that contains it; what is left on either side stays free. */
+-static void
++static bool
+ darwin_va_carve(struct darwin_va *va, struct darwin_va_hole *hole, uint64_t at, uint64_t size)
+ {
+    const uint64_t begin = hole->start, end = hole->start + hole->size;
+-   darwin_va_del(va, hole);
+-   darwin_va_add(va, begin, at - begin);
+-   darwin_va_add(va, at + size, end - (at + size));
+-   ++va->allocs;
+-   va->used += size;
++   struct darwin_va_hole *right = NULL;
++   if (at > begin && at + size < end) {
++      right = (struct darwin_va_hole *)calloc(1, sizeof(*right));
++      if (!right)
++         return false; /* original hole is still intact */
++   }
++   rb_tree_remove(&va->address, &hole->by_address);
++   rb_tree_remove(&va->size, &hole->by_size);
++   --va->holes;
++   if (at > begin) {
++      hole->start = begin; hole->size = at - begin;
++   } else if (at + size < end) {
++      hole->start = at + size; hole->size = end - (at + size);
++   } else {
++      free(hole); hole = NULL;
++   }
++   if (hole) {
++      rb_tree_insert(&va->address, &hole->by_address, darwin_va_cmp_address);
++      rb_tree_insert(&va->size, &hole->by_size, darwin_va_cmp_size);
++      ++va->holes;
++   }
++   if (right) {
++      right->start = at + size; right->size = end - (at + size);
++      rb_tree_insert(&va->address, &right->by_address, darwin_va_cmp_address);
++      rb_tree_insert(&va->size, &right->by_size, darwin_va_cmp_size);
++      ++va->holes;
++   }
++   ++va->allocs; va->used += size;
++   return true;
+ }
+ 
+ /* From the smallest hole that fits (best fit); a high allocation takes the end of it. 0 when nothing fits. */
+@@ -415,8 +439,7 @@
+          fits = at >= hole->start && at <= end && end - at >= size;
+       }
+       if (fits) {
+-         darwin_va_carve(va, hole, at, size);
+-         return at;
++         return darwin_va_carve(va, hole, at, size) ? at : 0;
+       }
+       struct rb_node *next = rb_node_next(&hole->by_size);
+       hole = next ? rb_node_data(struct darwin_va_hole, next, by_size) : NULL;
+@@ -431,8 +454,7 @@
+    struct darwin_va_hole *hole = darwin_va_hole_at_or_below(va, address);
+    if (!size || !hole || address - hole->start >= hole->size || hole->start + hole->size - address < size)
+       return false;
+-   darwin_va_carve(va, hole, address, size);
+-   return true;
++   return darwin_va_carve(va, hole, address, size);
+ }
+ 
+ /* Returns a range and merges it with the free holes that touch it. A range that overlaps a free hole is a double free: refused. */
+@@ -450,17 +472,31 @@
+       return;
+    }
+    uint64_t begin = address, end = address + size;
++   struct darwin_va_hole *reuse = NULL;
+    if (below && below->start + below->size == address) {
+-      begin = below->start;
+-      darwin_va_del(va, below);
+-      ++va->merges;
+-   }
+-   if (above && above->start == end) {
+-      end = above->start + above->size;
+-      darwin_va_del(va, above);
+-      ++va->merges;
+-   }
+-   darwin_va_add(va, begin, end - begin);
++      begin = below->start; reuse = below;
++   } else if (above && above->start == end) {
++      reuse = above;
++   } else {
++      // A failed metadata allocation must leave the existing tree unchanged.
++      if (!darwin_va_add(va, begin, size)) {
++         mesa_loge("NativeAdreno import: stage=va-free-metadata retaining range");
++         return;
++      }
++   }
++   if (reuse) {
++      rb_tree_remove(&va->address, &reuse->by_address);
++      rb_tree_remove(&va->size, &reuse->by_size); --va->holes;
++      if (reuse == below) ++va->merges;
++      if (above && above->start == end) {
++         end = above->start + above->size;
++         if (above != reuse) darwin_va_del(va, above);
++         ++va->merges;
++      }
++      reuse->start = begin; reuse->size = end - begin;
++      rb_tree_insert(&va->address, &reuse->by_address, darwin_va_cmp_address);
++      rb_tree_insert(&va->size, &reuse->by_size, darwin_va_cmp_size); ++va->holes;
++   }
+    ++va->frees;
+    va->used -= size;
+ }
+@@ -474,8 +510,11 @@
+    pthread_mutex_lock(&darwin_process_va_lock);
+    if (!va->seeded) {
+       /* The first device of the process: the whole range is free. */
++      if (!darwin_va_add(va, dev->physical_device->va_start, dev->physical_device->va_size)) {
++         pthread_mutex_unlock(&darwin_process_va_lock);
++         return vk_errorf(dev, VK_ERROR_OUT_OF_HOST_MEMORY, "NativeAdreno import: stage=va-seed-metadata");
++      }
+       va->seeded = true;
+-      darwin_va_add(va, dev->physical_device->va_start, dev->physical_device->va_size);
+    }
+    if (flags & TU_BO_ALLOC_REPLAYABLE) {
+       if (client_iova) {
+@@ -490,6 +529,15 @@
+       }
+    } else {
+       *iova = darwin_va_alloc(va, size, os_page_size, false);
++   }
++   if (!*iova) {
++      static unsigned failures;
++      const unsigned n = __atomic_add_fetch(&failures, 1u, __ATOMIC_RELAXED);
++      if (n <= 16 || !(n & 1023))
++         mesa_loge("NativeAdreno import: stage=va-allocate bytes=%llu start=%#llx span=%llu used=%llu holes=%llu count=%u",
++            (unsigned long long)size, (unsigned long long)dev->physical_device->va_start,
++            (unsigned long long)dev->physical_device->va_size, (unsigned long long)va->used,
++            (unsigned long long)va->holes, n);
+    }
+    pthread_mutex_unlock(&darwin_process_va_lock);
+    return *iova ? VK_SUCCESS : VK_ERROR_OUT_OF_DEVICE_MEMORY;
+@@ -895,9 +943,18 @@
+       return vk_error(dev, VK_ERROR_INVALID_EXTERNAL_HANDLE);
+    VkResult collected = darwin_collect_retired(dev);
+    if (collected != VK_SUCCESS)
+-      return collected;
++      return vk_errorf(dev, collected, "NativeAdreno import: stage=retired-reap");
+    uint64_t iova;
+    VkResult result = darwin_allocate_iova(dev, size, 0, TU_BO_ALLOC_NO_FLAGS, &iova);
++   if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
++      // Match owned BO allocation: evict only fence-retired cached BOs.
++      // Never wait for a GPU fence or reuse a still-busy range here.
++      auto *retire = (struct darwin_retire_state *)dev->darwin_retire;
++      pthread_mutex_lock(&retire->lock);
++      const bool released = darwin_cache_flush(dev, retire);
++      pthread_mutex_unlock(&retire->lock);
++      if (released) result = darwin_allocate_iova(dev, size, 0, TU_BO_ALLOC_NO_FLAGS, &iova);
++   }
+    if (result != VK_SUCCESS)
+       return result;
+ 
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -3492,9 +3492,11 @@
+    uint64_t mem_heap_used = p_atomic_add_return(&mem_heap->used, bo->size);
+    if (mem_heap_used > mem_heap->size) {
+       p_atomic_add(&mem_heap->used, -bo->size);
++      const uint64_t requested_bytes = bo->size;
+       tu_bo_finish(dev, bo);
+       return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
+-                       "Out of heap memory");
++                       "NativeAdreno allocation: stage=heap-charge used=%llu heap=%llu bytes=%llu",
++                       (unsigned long long)mem_heap_used, (unsigned long long)mem_heap->size, (unsigned long long)requested_bytes);
+    }
+    return VK_SUCCESS;
+ }
+@@ -3653,8 +3655,12 @@
+ 
+    struct tu_memory_heap *mem_heap = &device->physical_device->heap;
+    uint64_t mem_heap_used = p_atomic_read(&mem_heap->used);
+-   if (mem_heap_used > mem_heap->size)
+-      return vk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++   if (mem_heap_used > mem_heap->size) {
++      return vk_errorf(device, VK_ERROR_OUT_OF_DEVICE_MEMORY,
++         "NativeAdreno allocation: stage=heap-precheck used=%llu heap=%llu bytes=%llu type=%u",
++         (unsigned long long)mem_heap_used, (unsigned long long)mem_heap->size,
++         (unsigned long long)pAllocateInfo->allocationSize, pAllocateInfo->memoryTypeIndex);
++   }
+ 
+    mem = (struct tu_device_memory *) vk_device_memory_create(
+       &device->vk, pAllocateInfo, pAllocator, sizeof(*mem));

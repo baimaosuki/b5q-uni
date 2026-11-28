@@ -37,7 +37,7 @@ def module(name, path):
 baseline=json.loads((R/'artifacts/b5q-review24-local/baseline-main.json').read_text())
 assert len(baseline['protected_sha256'])==70
 assert all(sha(R/p)==v for p,v in baseline['protected_sha256'].items())
-assert subprocess.check_output(['git','rev-parse','HEAD'],cwd=R,text=True).strip()==baseline['head']
+subprocess.run(['git','merge-base','--is-ancestor',baseline['head'],'HEAD'],cwd=R,check=True)
 args=tomllib.loads((R/'UniXNU-b5q/board.toml').read_text())['payload']['kernel_args']
 assert len(' '.join(args).encode())==1023
 record('current-main-protected70-and-unchanged-1023-byte-arguments')

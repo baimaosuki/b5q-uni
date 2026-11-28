@@ -14,6 +14,8 @@ struct Ratio {
 };
 template<class Io>struct Clock {
  Io &io;uint32_t last=0;unsigned failed=0;
+ // Claim each branch before its enable write, including a failed HALT poll.
+ bool auxOwned=false,linkOwned=false,ifaceOwned=false,pixelOwned=false;
  explicit Clock(Io &owner):io(owner){}
  bool update(unsigned off,uint32_t cfg,const Ratio *ratio=nullptr){
   constexpr uint32_t mask=31|(7u<<8)|(3u<<12)|(1u<<20);
@@ -34,21 +36,28 @@ template<class Io>struct Clock {
   io.write(Block::DispCc,off,io.read(Block::DispCc,off)&~1u);
   for(unsigned us=0;us<1000;us+=10){last=io.read(Block::DispCc,off);if(last&(1u<<31))return true;io.delay(10);}failed=off;return false;
  }
- bool stopLink(){
+ bool stopLink(bool ownedOnly=false){
   // Original dp_ctrl_disable_link_clock: drop child branches before PLL.
-  const bool pixel=disableBranch(0x8050),iface=disableBranch(0x8048),link=disableBranch(0x8040);
+  const bool pixel=(!ownedOnly||pixelOwned)?disableBranch(0x8050):true;
+  const bool iface=(!ownedOnly||ifaceOwned)?disableBranch(0x8048):true;
+  const bool link=(!ownedOnly||linkOwned)?disableBranch(0x8040):true;
+  if(pixel)pixelOwned=false;if(iface)ifaceOwned=false;if(link)linkOwned=false;
   return pixel&&iface&&link;
  }
- bool stopAux(){return disableBranch(0x8058);}
- bool aux(){return update(0x81bc,1)&&branch(0x8058);}
- bool link(){return update(0x8170,0x101)&&branch(0x8040)&&branch(0x8048);}
+ bool stopAux(){if(!auxOwned)return true;if(!disableBranch(0x8058))return false;auxOwned=false;return true;}
+ bool aux(){if(!update(0x81bc,1))return false;auxOwned=true;return branch(0x8058);}
+ bool link(){
+  if(!update(0x8170,0x101))return false;
+  linkOwned=true;if(!branch(0x8040))return false;
+  ifaceOwned=true;return branch(0x8048);
+ }
  bool pixel(uint32_t pixelKHz,unsigned rate){
   if(rate!=6&&rate!=10&&rate!=20&&rate!=30)return false;Ratio ratio;
   // The DT pixel_parent is DP0_PHY_PLL_VCO_DIV_CLK (parent-map4 cfg2),
   // not the lower link-symbol clock. Samsung 4nm sets VCO/div to
   // 810MHz for RBR and1350MHz for HBR/HBR2/HBR3.
   if(!ratio.make(pixelKHz,rate==6?810000u:1350000u))return false;
-  return update(0x818c,0x201,&ratio)&&branch(0x8050);
+  if(!update(0x818c,0x201,&ratio))return false;pixelOwned=true;return branch(0x8050);
  }
 };
 }
