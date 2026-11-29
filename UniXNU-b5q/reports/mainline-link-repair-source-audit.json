@@ -1,0 +1,43 @@
+{
+  "status": "HOST_VERIFIED_PENDING_ARM_LINK",
+  "source_run": 46302681635,
+  "system_run": 46305889185,
+  "final_missing_symbols": [
+    "native_gpu_addon_stage",
+    "native_gpu_addon_status",
+    "native_gpu_addon2_stage",
+    "native_gpu_addon2_status"
+  ],
+  "hardware_verified": false,
+  "local_checks": {
+    "XNU_patch_application": "136/136 PASS",
+    "arm64e_actual_helper_compile": "PASS zero warnings; SDK unused-field null-auth qualifier adapter only",
+    "actual_helper_host_ASan_UBSan": "PASS missingData remains0; delayed mount publishes1; wrong vnode type rejected; thread failure/retry/idempotence/timeout/secondary-missing",
+    "actual_compiled_definitions": "all4 globals are defined in target Mach-O",
+    "closeout": "PASS",
+    "alignment": "15 PASS",
+    "CLI_runtime_handoff": "4 PASS",
+    "workflow_Bash_YAML": "PASS"
+  },
+  "source_sha256": {
+    ".github/workflows/b5q-p0-p5.yml": "07f2025d13e9d12697a5e7d175444bc550215de00f1316800fcb45cf35e376d7",
+    "UniXNU-b5q/patches/xnu/b5q-wireless-runtime.patch": "214c817d10dda22301044f5356b9ac2721ba9ad37846224a6ca4aae45e58d1cf",
+    "UniXNU-b5q/scripts/build-b5q-payload.py": "979b0e7fb8b01ad9d078967c9ce648443ad44883a3d5ce91d78a19cd1e1e68a8",
+    "UniXNU-b5q/scripts/stage-b5q-native-system.py": "9b3a6bc0c948325f4a23a13da6ccce881c856ac0b685174a175707873bb4e99b",
+    "UniXNU-b5q/reports/xnu-patch-application.json": "4dad877d2fa622270d71090a00f3ba8f26df421b575a2b0f52ec599c7f24fe4e",
+    "scripts/b5q-install/test-mainline-closeout.py": "6cf2b1cb625ccd4f4e9b675baca0de294ccc3f51180db966743c7bb8ba139cb3",
+    "UniXNU-b5q/porting.toml": "246f79c34a72266456ef6fc1133714341af6593866682189a7361cf1706cc795"
+  },
+  "evidence": {
+    "artifacts/b5q-mainline-release/first-ci-logs/kernel-console.log": "1ad533beaed08dc805223b4bc98493e2640fc53e4947223fbf5ac5594ba5ca43",
+    "artifacts/b5q-mainline-release/native-readiness-helper.c": "c6e490077bded6558f148eb862755ba7537389a55dc7643041972b27c6c38710",
+    "artifacts/b5q-mainline-release/native-readiness-helper.o": "e08e407d67b5347e957257e31294180706a1031b001da623fa025925dff87319",
+    "artifacts/b5q-mainline-release/test-native-readiness.cpp": "ab9599df24531260a464963ba4c671196302c81814049767a96e6eb8be4c323f"
+  },
+  "original_full_gate": {
+    "receipt": "artifacts/b5q-mainline-alignment-local/mainline-local-gates.json",
+    "checks": 54,
+    "sha256": "f68d5987168bab2c17d829b5d270576fb1a4b002ac8131a99419689d0fcc7e89",
+    "note": "Original54 gate retained; changed patch/test and handoff paths revalidated above. Not relabeled as a new complete54 run."
+  }
+}

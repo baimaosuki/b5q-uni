@@ -655,7 +655,7 @@
     },
     {
       "name": "b5q-wireless-runtime.patch",
-      "sha256": "d86239f558b5e2f21ae341989b96b3ac1472797b205cd71209c8897cf5dee0ef",
+      "sha256": "214c817d10dda22301044f5356b9ac2721ba9ad37846224a6ca4aae45e58d1cf",
       "result": "PASS"
     },
     {

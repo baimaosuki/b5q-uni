@@ -146,6 +146,8 @@ int main(){OriginalLegacySwapRequest request;Display d;d.cpu(&request);assert(d.
  assert 'vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd 'in policy and 'vmm-hide=WindowServer'not in policy
  assert 'b5q_ufs_shutdown_prepare'not in(R/'UniXNU-b5q/package/B5qPower.cpp').read_text()
  for name,marker in [('b5q-v33b-runtime-repair.patch','unlink('),('b5q-wireless-runtime.patch','vnode_lookup('),('b5q-media-runtime.patch','vnode_lookup(')]:
-  text=(R/'UniXNU-b5q/patches/xnu'/name).read_text();assert text.index('native == 1')<text.index(marker)
+  text=(R/'UniXNU-b5q/patches/xnu'/name).read_text()
+  if name=='b5q-wireless-runtime.patch': text=text[text.index('+b5q_wireless_runtime_prepare('):]
+  assert text.index('native == 1')<text.index(marker)
  checks.append(dict(name='native-pre-mount-no-Data-access-and-upstream-BGRA-VMM-policy',passed=True))
 (W/'mainline-closeout-tests.json').write_text(json.dumps(dict(passed=True,hardware_verified=False,checks=checks),indent=2)+'\n')

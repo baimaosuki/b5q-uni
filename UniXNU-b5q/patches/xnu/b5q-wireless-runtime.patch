@@ -1,17 +1,64 @@
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -9141,6 +9141,27 @@
+@@ -9141,6 +9141,74 @@
  }
  #endif
  
++volatile int native_gpu_addon_stage = 0;
++volatile int native_gpu_addon_status = -1;
++volatile int native_gpu_addon2_stage = 0;
++volatile int native_gpu_addon2_status = -1;
++extern void IOSleep(unsigned int);
++static int
++b5q_native_runtime_path(const char *path, enum vtype type)
++{
++	vnode_t vp = NULLVP;
++	int error = vnode_lookup(path, VNODE_LOOKUP_NOFOLLOW, &vp, vfs_context_kernel());
++	if (!error) {
++		if (vnode_vtype(vp) != type) error = EINVAL;
++		vnode_put(vp);
++	}
++	return error;
++}
++static void
++b5q_native_runtime_wait(void *arg __unused, wait_result_t result __unused)
++{
++	/* launchd mounts native Data. Never block its initial exec waiting for it. */
++	for (unsigned i = 0; i < 900; ++i) {
++		int error = b5q_native_runtime_path("/System/Library/Extensions/NativeAdrenoMetal.bundle/Contents/Info.plist", VREG);
++		if (!error) error = b5q_native_runtime_path("/private/var/ngpu/firmware", VDIR);
++		native_gpu_addon_status = error;
++		if (!error) {
++			native_gpu_addon2_status = b5q_native_runtime_path("/Library/LaunchDaemons/org.blu-sharky.adrenoprobed.plist", VREG);
++			native_gpu_addon2_stage = native_gpu_addon2_status ? 0 : 1;
++			native_gpu_addon_stage = 1;
++			printf("B5qRuntime: native installed files ready; firmware Data path available\n");
++			return;
++		}
++		IOSleep(100);
++	}
++	printf("B5qRuntime: native installed files unavailable status=%d\n", native_gpu_addon_status);
++}
++static void
++b5q_native_runtime_start(void)
++{
++	/* This initial-exec path is serialized on initproc's one bootstrap thread. */
++	static bool started = false;
++	if (started) return;
++	thread_t thread;
++	kern_return_t kr = kernel_thread_start(b5q_native_runtime_wait, NULL, &thread);
++	if (kr == KERN_SUCCESS) { started = true; thread_deallocate(thread); }
++	else { native_gpu_addon_status = EAGAIN; printf("B5qRuntime: ready worker failed kr=%d\n", kr); }
++}
++
 +/* Native container addons are installed offline into real System/Data paths.
 + * Observe availability before launchd; never overlay them with legacy unions. */
 +static void
 +b5q_wireless_runtime_prepare(proc_t p __unused, user_addr_t scratch __unused)
 +{
 +	unsigned native = 0;
-+	if (PE_parse_boot_argn("root-container", &native, sizeof(native)) && native == 1) return;
++	if (PE_parse_boot_argn("root-container", &native, sizeof(native)) && native == 1) { b5q_native_runtime_start(); return; }
 +	uint32_t bluetooth_enabled = 0, wifi_enabled = 0;
 +	PE_parse_boot_argn("bluetooth", &bluetooth_enabled, sizeof(bluetooth_enabled));
 +	PE_parse_boot_argn("wifi", &wifi_enabled, sizeof(wifi_enabled));

@@ -51,5 +51,10 @@ data['data_seed']={'format':'empty native container seed','logical_bytes':230379
 data['runtime_build']={'source':'same kernel invocation; source-stamp/ABI/paired-file hashes verified',
  'watchdogd':'default board policy installed offline in native Data; pre-mount kernel writes skipped',
  'dynamic_policy':'legacy writable Data only; native boot defaults come from the image'}
+if (runtime/'native-runtime-source.json').is_file():
+ data['runtime_build']['source']='completed earlier runtime; artifact digest, source stamp, KMD ABI and paired input SHA verified'
+ data['runtime_build']['reuse']=json.loads((runtime/'native-runtime-source.json').read_text())
+if (a.apfs_container/'independent-system-source.json').is_file():
+ data['storage']['independent_system_source']=json.loads((a.apfs_container/'independent-system-source.json').read_text())
 manifest.write_text(json.dumps(data,indent=2,sort_keys=True)+'\n')
 print('Built first-root kernel, FAT payload and package manifest; verification is performed locally after return')

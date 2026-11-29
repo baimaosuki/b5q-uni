@@ -20,6 +20,15 @@ on:
       xcode:
         required: true
         default: '26.6'
+      reuse_runtime_run:
+        required: false
+        default: ''
+      reuse_runtime_commit:
+        required: false
+        default: ''
+      native_system_run:
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -209,13 +218,36 @@ jobs:
         working-directory: UniXNU
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          REUSE_RUNTIME_RUN: ${{ inputs.reuse_runtime_run }}
+          REUSE_RUNTIME_COMMIT: ${{ inputs.reuse_runtime_commit }}
         run: |
           set -euo pipefail
-          ./unixnu build kernel runtime --device ../UniXNU-b5q --os "$OS_PROFILE" --data-ramdisk "$B5Q_DATA_SEED" 2>&1 | tee "$RUNNER_TEMP/b5q-kernel-console.log"
+          if [[ -n "$REUSE_RUNTIME_RUN" ]]; then
+            python3 - <<'PYRUNTIME'
+          from pathlib import Path
+          import shutil
+          shutil.rmtree(Path('out/b5q/macos-27.3-26C5035r/b5q_macos/runtime'))
+          PYRUNTIME
+            python3 ../UniXNU-b5q/scripts/stage-b5q-native-runtime.py --run "$REUSE_RUNTIME_RUN" --commit "$REUSE_RUNTIME_COMMIT" --out out/b5q/macos-27.3-26C5035r/b5q_macos/runtime
+            # Runtime inputs already exist and are independently SHA checked.
+            # Omit --data-ramdisk: kernel-only bind_seed requires a real APFS
+            # seed, while this native container intentionally has no seed extents.
+            ./unixnu build kernel --device ../UniXNU-b5q --os "$OS_PROFILE" 2>&1 | tee "$RUNNER_TEMP/b5q-kernel-console.log"
+          else
+            ./unixnu build kernel runtime --device ../UniXNU-b5q --os "$OS_PROFILE" --data-ramdisk "$B5Q_DATA_SEED" 2>&1 | tee "$RUNNER_TEMP/b5q-kernel-console.log"
+          fi
       - name: Build native APFS group and updated standalone loader
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NATIVE_SYSTEM_RUN: ${{ inputs.native_system_run }}
         run: |
           set -euo pipefail
-          python3 UniXNU-b5q/scripts/build-b5q-native-system.py --unixnu UniXNU --device UniXNU-b5q --out "$GITHUB_WORKSPACE/UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/native-system"
+          if [[ -n "$NATIVE_SYSTEM_RUN" ]]; then
+            python3 UniXNU-b5q/scripts/stage-b5q-native-system.py --run "$NATIVE_SYSTEM_RUN" --runtime UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/runtime --out "$GITHUB_WORKSPACE/UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/native-system"
+          else
+            python3 UniXNU-b5q/scripts/build-b5q-native-system.py --unixnu UniXNU --device UniXNU-b5q --out "$GITHUB_WORKSPACE/UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/native-system"
+          fi
           python3 UniXNU-b5q/scripts/build-b5q-loader.py --unixnu UniXNU --device UniXNU-b5q
       - name: Check out pinned panic-screen font source only
         if: success()
