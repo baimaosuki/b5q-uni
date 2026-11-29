@@ -59,19 +59,29 @@ def run(out):
                            ('apfs-snapshot-help', ['diskutil', 'apfs', 'snapshot']),
                            ('bless-help', ['bless', '--help'])]:
             call(name, args, required=False)
-        source, source_dev, _ = create('source', 'B5QNativeSource')
-        call('source-role', ['sudo', '-n', 'diskutil', 'apfs', 'changeVolumeRole', source_dev, 'S'])
+        def grouped(name):
+            _, scratch_dev, container = create(name + '-store', 'B5QScratch')
+            data, system = out / (name + '-data'), out / (name + '-system')
+            data.mkdir(); system.mkdir()
+            call(name + '-data-create', ['sudo', '-n', 'diskutil', 'apfs', 'addVolume',
+                                        container, 'APFS', 'B5Q' + name + 'Data', '-role', 'D',
+                                        '-mountpoint', str(data)])
+            data_info = call(name + '-data-info', ['diskutil', 'info', '-plist', str(data)], plist=True)
+            data_dev = data_info['DeviceIdentifier']
+            if data_info['APFSContainerReference'] != container or not re.fullmatch(r'disk\d+s\d+', data_dev):
+                raise ValueError('Fresh Data lies outside the attached image')
+            call(name + '-scratch-remove', ['sudo', '-n', 'diskutil', 'apfs', 'deleteVolume', scratch_dev])
+            call(name + '-system-create', ['sudo', '-n', 'diskutil', 'apfs', 'addVolume', container,
+                                          'APFS', 'B5Q' + name + 'System', '-role', 'S', '-groupWith', data_dev,
+                                          '-mountpoint', str(system)])
+            info = call(name + '-system-info', ['diskutil', 'info', '-plist', str(system)], plist=True)
+            return system, info['DeviceIdentifier'], data_dev, container
+        source, source_dev, _, _ = grouped('source')
         (source / 'b5q-restore-marker').write_bytes(b'native-restore-marker; not macOS\n')
         source_hash = hashlib.sha256((source / 'b5q-restore-marker').read_bytes()).hexdigest()
         call('source-snapshot', ['sudo', '-n', 'diskutil', 'apfs', 'snapshot', source_dev,
                                  '-name', 'b5q-native-restore-source'])
-        data, data_dev, container = create('target', 'B5QNativeData')
-        call('data-role', ['sudo', '-n', 'diskutil', 'apfs', 'changeVolumeRole', data_dev, 'D'])
-        system = out / 'target-system'
-        system.mkdir()
-        call('system-create', ['sudo', '-n', 'diskutil', 'apfs', 'addVolume', container,
-                               'APFS', 'B5QNativeSystem', '-role', 'S', '-groupWith', data_dev,
-                               '-mountpoint', str(system)])
+        system, system_dev, data_dev, container = grouped('target')
         before = call('system-before', ['diskutil', 'info', '-plist', str(system)], plist=True)
         data_before = call('data-before', ['diskutil', 'info', '-plist', data_dev], plist=True)
         system_dev = before['DeviceIdentifier']
