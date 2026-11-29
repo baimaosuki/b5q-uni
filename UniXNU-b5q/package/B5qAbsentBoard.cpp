@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// Optional persistent-Data/GPU ABI refusals; authenticated root transport is B5qUfs.
-// These callbacks never issue persistent reads/writes or export diagnostics to UFS.
+// Optional GPU/diagnostic ABI refusals; real native storage is owned by B5qUfs.
+// Never define native_ufs_store_* here: the production provider must own them,
+// and exporting a cached-write fallback would falsely enable RamBlock writeback.
 #include <IOKit/IOReturn.h>
 #include <IOKit/IOLib.h>
 #include <mach/vm_types.h>
@@ -14,17 +15,6 @@ extern "C" {
 __attribute__((weak, visibility("hidden"))) void (*arm64_platform_sleep_hook)(boolean_t)=nullptr;
 // Root acceptance and mount device are now defined by the real XNU owner-root audit path.
 
-unsigned native_ufs_store_mode(void) { return 0; }
-int native_ufs_store_open(uint64_t,uint64_t *bytes,const char **why) {
-    if(bytes)*bytes=0;
-    if(why)*why="b5q RAM Data: no persistent Data provider";
-    return -1;
-}
-int native_ufs_store_read(uint64_t,uint32_t,void *) { return -1; }
-int native_ufs_store_write(uint64_t,uint32_t,const void *) { return -1; }
-int native_ufs_store_write_cached(uint64_t,uint32_t,const void *) { return -1; }
-int native_ufs_store_sync(void) { return -1; }
-unsigned native_ufs_store_gpt_check(void) { return 0; }
 volatile uint32_t native_ufs_dpu_state=0;
 __attribute__((weak, visibility("hidden"))) volatile uint32_t native_gpu_dcvs[15]={};
 // Without the optional pmap observation, conservatively retain pages.

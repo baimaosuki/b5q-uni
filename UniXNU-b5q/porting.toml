@@ -4163,3 +4163,10 @@ reference = "reports/mainline-link-repair-source-audit.json"
 revision = "34cd47f3858db18699c98afc62c4f3646c1254ad"
 command = "Inspect actual ARM46302681635 final linker error and completed runtime logs; target compile actual native-readiness helper with arm64e PAC; 7-case host ASan/UBSan; all136XNU patches; affected closeout/alignment/CLI gates"
 result = "Final error exactly four removed legacy-addon diagnostic/readiness globals. Preserve their ABI with real asynchronous native System/firmware-directory readiness, zero Data writes and no bootstrap wait; missing/wrong-type/timeout/thread failure never publish readiness. Independent System ARM46305889185 completed image construction; kernel retry reuses the exact SHA-qualified completed runtime and independent native image instead of rebuilding them. No success claimed before actual final link."
+
+[[area.evidence]]
+kind = "host"
+reference = "reports/mainline-storage-link-source-audit.json"
+revision = "01dfdf92968dd19f44d13707c2dbb4faa756f856"
+command = "Actual finalARM46306939662 duplicate-symbol log; arm64e compile both B5qAbsentBoard.cpp and real B5qUfs.cpp with full symbol closure/PAC; enumerate strong native_ufs_store definitions"
+result = "Six old no-provider stubs duplicated the real native transport; remove them and obsolete cached-write export, retaining actual provider only and no writeback advertisement. Both targetobjects compile zero warnings,402UFS imports resolved,no duplicate externals; each6store ABI symbol is defined exactly once by B5qUfs, cached symbol absent. Checker now always includes previously missed B5qAbsentBoard. Manualworkflow defaults reuse_firmware=true because dispatch has no head_commit.message; reuse originalFD unchanged."

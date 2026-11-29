@@ -1,0 +1,43 @@
+{
+  "status": "HOST_VERIFIED_PENDING_ARM_LINK",
+  "previous_run": 46306939662,
+  "source_sha256": {
+    "UniXNU-b5q/package/B5qAbsentBoard.cpp": "3f9821436f1cf4a7c08def204ead74991c3bbf02b53cef51d2a8bbf94702d397",
+    "scripts/b5q-install/check-peripheral-target.py": "a68edf2937d2c7f5c2e77340ddc801c5205580997969743cb90990b94e958c81",
+    ".github/workflows/b5q-p0-p5.yml": "ff86057cbf1a4798b0eb59523de581824510c1fba8efc9ddc5c97d1607f44c1c",
+    "UniXNU-b5q/porting.toml": "88f18d4d776b91f02bc976ae5900f45098533939a5972d380a1e152a56474528"
+  },
+  "actual_target_symbol_proof": {
+    "passed": true,
+    "strong_definitions": {
+      "_native_ufs_store_gpt_check": [
+        "B5qUfs.o"
+      ],
+      "_native_ufs_store_mode": [
+        "B5qUfs.o"
+      ],
+      "_native_ufs_store_open": [
+        "B5qUfs.o"
+      ],
+      "_native_ufs_store_read": [
+        "B5qUfs.o"
+      ],
+      "_native_ufs_store_sync": [
+        "B5qUfs.o"
+      ],
+      "_native_ufs_store_write": [
+        "B5qUfs.o"
+      ]
+    },
+    "cached_write_exported": false,
+    "objects": {
+      "B5qUfs.o": "c73a2d366118c3deec2383fec5b57f7247f32d7b709d21366e3c9591b65c7619",
+      "B5qAbsentBoard.o": "107e8dad944d7bc0ff715150d2d9af1b3158c9e10ab5c3b256293100a4f75b34"
+    },
+    "hardware_verified": false
+  },
+  "kernel_core_source_changed": false,
+  "runtime_or_system_changed": false,
+  "firmware_bytes_changed": false,
+  "hardware_verified": false
+}
