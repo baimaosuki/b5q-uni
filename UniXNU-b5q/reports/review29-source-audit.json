@@ -1,0 +1,48 @@
+{
+  "review": "review29",
+  "status": "IMPLEMENTED_NATIVE_IMAGE_CONTRACT_PENDING",
+  "hardware_verified": false,
+  "deployable": false,
+  "base_commit": "15ad9f21de4479aacb80f6671e7b3c9239f7ee6d",
+  "scope": "Merged native APFS230390984704B with10GiB tail outside store; native System/Data group and signed root boot implementation, then matching ARM kernel CI.",
+  "implemented": [
+    "Strict real-captured-GPT-derived merged store parser and write-address bounds",
+    "10GiB reserve exclusion, nativeAPFS type and exact partition identity, NXSB Fletcher andcapacity validation",
+    "Native ARM ASR restore/group experiment on isolated workspaceimages, exact first-error logs"
+  ],
+  "pending": [
+    "Native restore/group contract evidence",
+    "Authenticated System snapshot construction from actual signed IPSW content",
+    "Production shared-container writable transport, mounted-root authentication and native Data discovery",
+    "Compatible full ARM kernel/payload build and complete returned binary gates"
+  ],
+  "host_geometry": {
+    "passed": true,
+    "hardware_verified": false,
+    "deployable": false,
+    "native_root_authentication_implemented": false,
+    "checks": [
+      "real-GPT-delta-native-store",
+      "10GiB-reserve-rejected-by-addressing",
+      "bad-type-GUID-table-refused",
+      "NXSB-size-and-checksum-refused"
+    ]
+  },
+  "source_paths": [
+    "UniXNU-b5q/package/B5qUfs/B5qUnifiedFormat.h",
+    "scripts/b5q-install/test-review29.py",
+    "scripts/b5q-apfs-restore-native.py",
+    ".github/workflows/b5q-apfs-native.yml",
+    "UniXNU-b5q/porting.toml"
+  ],
+  "phone_GPT_written": false,
+  "earlier_ESP_flash_receipt": "UniXNU-b5q/reports/review28-twrp-flash.json",
+  "protected70_unchanged": true,
+  "source_sha256": {
+    "UniXNU-b5q/package/B5qUfs/B5qUnifiedFormat.h": "bc2b4380ebea780c8efb33f74a3cb5e4b5050b9966227cae0afa648116a544d8",
+    "scripts/b5q-install/test-review29.py": "b11423db3786f910ab69481262e94bbf07a74d331943ba15499d4f21ac648b1e",
+    "scripts/b5q-apfs-restore-native.py": "44ec1aadca26fb7ad404cf8949100e52f74e3ed6ea39cd69e3374a9ee557bd40",
+    ".github/workflows/b5q-apfs-native.yml": "ac619fc945ce4e3caa71e8a3bfa446ec06fbc23ce14768ca3ca1dff0300dd195",
+    "UniXNU-b5q/porting.toml": "fc485d3587776153b0bb3dc5a7a8b678d4657e5d4a481ebe0f1473dfba7ffe14"
+  }
+}

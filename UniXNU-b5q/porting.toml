@@ -4086,3 +4086,21 @@ reference = "reports/review28-payload-source-audit.json"
 revision = "76c4bab22f40f7de74be1ca34c48a3e484ee973d"
 command = "python3 scripts/b5q-install/test-review28-seed-trust.py --ci artifacts/b5q-review28-ci-46273764928 --out artifacts/b5q-review28-paired-46273764928"
 result = "PASS four checks; signed immutable recovery executable verified, exactlyone missingcdhash appended, oldmodules/allotherassets unchanged, idempotent secondrun, malformedtrust rejected. Full original returned gate remains required before ESP."
+[[area]]
+id = "review29-native-merged-apfs"
+status = "implemented"
+components = ["XNU"]
+paths = ["package/B5qUfs/B5qUnifiedFormat.h", "reports/review29-source-audit.json"]
+inputs = ["Owner requested new native mergedAPFS plan before ARM kernelCI; main15ad9f21de4479aacb80f6671e7b3c9239f7ee6d", "Real GPT capture matched29Nov2026TWRP; currentGPT androot/Data identitychecks unchanged afterReview28ESPwrite", "New store first3406336,last59654134,56247799x4096B=230390984704B; reserve59654135..62275574=10737418240B"]
+configuration = ["NativeAPFS begins atpartitionstart; no1MiBwrapper; exact10GiBunallocatedtail outsideAPFS; allunrelatedGPTentries unchanged", "CurrentphoneGPT staysold until matchingauthenticatedroot/image is verified; no newhardwarewrites duringimplementation"]
+procedure = ["Qualify native geometry withactualcapturedGPTdelta,ASan/UBSanandnegativeCRC/overlap/capacity tests", "Run isolated nativeARMASRrestore intoexistingSystem/Datagroup andretain firsterror/toolhelp/topology", "After validnativeSystem construction, implement authenticatedsharedcontainerroot/Data/logpath andcompilematchingkernel; never merelyrelaxoldbounds"]
+findings = ["ExistingRootFormat onlyacceptsmacosroot49692663..62275574; DataFormat requires olduserdataend47595510 andB5QDATA1; LogVolume requires oldrootentry. ThereforeReview28ESPflash succeededwithoutGPTchange", "Newstrictgeometryheader parses only nativeuserdataentry36withAPFStype andcorrectbounds,refuses legacyrootentry,reserveoverlap,aliasGUID,badCRCorNXSBgeometry. It intentionally provides no rootauthorization orproductionI/O yet", "OriginalOSroleSystem isunsealed/nosnapshots; SystemOS/App arerole0sealedCryptexes. Existingownerroot signs/verifieswholeimmutableimageblocks. Mutable sharedAPFScontainer cannot berepresented by simplychangingthoseoldconstants; authenticationandgroupconstructionmustbeproven"]
+completion = ["HostactualGPTgeometry/CRC/bounds/NXSB ASanUBSanPASS; Linuxnative-toolrefusalPASS; nativeARMrestorecontractpending; matchedfullkernelCIpending"]
+limits = ["No deployableunifiedimage; rootauthentication,productionsharedcontainerI/OandInstalleracceptance notimplemented; newheadersarenotdriver-success", "NoGPTrayorphonepartitionwrites; no apps_smmuaccessorprotectedpartitioncontentaccess"]
+next_action = ["Useowner-authorizedARMCItoobtainnativeASRrestore/groupfirstevidence; thencompletecompatibleimageanddriverbeforefullkernelCIorGPTdeployment"]
+[[area.evidence]]
+kind = "host"
+reference = "reports/review29-source-audit.json"
+revision = "15ad9f21de4479aacb80f6671e7b3c9239f7ee6d"
+command = "python3 scripts/b5q-install/test-review29.py; scripts/b5q-apfs-restore-native.py platformrefusal; main-onlynativeAPFSworkflow_dispatch"
+result = "PASS actualGPT-derived4checkswithASanUBSan; no deployableimage/hardwareclaim. NativeimagecontractCIauthorized,beforeproductionkernelintegration."

@@ -7,13 +7,15 @@ permissions:
 jobs:
   apfs:
     runs-on: macos-26
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Validate real disposable System and Data volume group
         run: python3 scripts/b5q-apfs-native.py --out artifacts/b5q-apfs-native
+      - name: Qualify native restore into an existing System and Data group
+        run: python3 scripts/b5q-apfs-restore-native.py --out artifacts/b5q-apfs-restore-native
       - name: Return native tool and APFS evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -23,5 +25,8 @@ jobs:
             artifacts/b5q-apfs-native/*.json
             artifacts/b5q-apfs-native/*.stdout
             artifacts/b5q-apfs-native/*.stderr
+            artifacts/b5q-apfs-restore-native/*.json
+            artifacts/b5q-apfs-restore-native/*.stdout
+            artifacts/b5q-apfs-restore-native/*.stderr
           retention-days: 7
           if-no-files-found: error
