@@ -6,61 +6,67 @@ _m2v=importlib.util.module_from_spec(_spec);_spec.loader.exec_module(_m2v)
 configure_builder,runtime_patches,apply_runtime=(_m2v.configure_builder,_m2v.runtime_patches,_m2v.apply_runtime)
 TRANSLATOR_COMMIT=_m2v.TRANSLATOR_COMMIT
 DEVICE=Path(os.environ.get('UNIXNU_DEVICE',Path(__file__).resolve().parents[1])).resolve()
+MESA_PATCHES=(
+    'b5q-review25-turnip-import.patch',
+    'b5q-review26-turnip-diagnostics.patch',
+    'b5q-m2v-upstream-mesa-sysctl.patch',
+    'b5q-m2v-upstream-turnip-opt-b1.patch',
+)
+
+def apply_mesa(mesa,patches,revision):
+    """Accept only the pinned tree or an exact ordered patch prefix.
+
+    The isolated index compares all tracked and nonignored source files and
+    leaves the real index untouched. Verify the entire sequence before writes.
+    """
+    mesa=Path(mesa)
+    if subprocess.check_output(['git','-C',str(mesa),'rev-parse','HEAD'],text=True).strip()!=revision:
+        raise ValueError('Mesa source revision differs from its qualified pin')
+    with tempfile.TemporaryDirectory(prefix='b5q-mesa-index-',dir=mesa.parent) as td:
+        env=dict(os.environ,GIT_INDEX_FILE=str(Path(td)/'index'))
+        def git(*args,output=False):
+            result=subprocess.run(['git','-C',str(mesa),*map(str,args)],env=env,
+                                  check=True,capture_output=True,text=True)
+            return result.stdout.strip() if output else None
+        git('read-tree','HEAD')
+        states=[git('write-tree',output=True)]
+        for patch in patches:
+            git('apply','--cached',Path(patch).resolve())
+            states.append(git('write-tree',output=True))
+        git('read-tree','HEAD')
+        git('add','-A')
+        current=git('write-tree',output=True)
+        if current not in states:
+            raise ValueError('Mesa source differs from exact qualified patch prefixes')
+        for patch in patches[states.index(current):]:
+            git('apply',Path(patch).resolve())
+        git('add','-A')
+        if git('write-tree',output=True)!=states[-1]:
+            raise ValueError('Mesa result differs from the complete qualified source')
+
 def prepare(tree):
     tree=Path(tree);rows=[]
-    # Register the board-only KMD fix in the official Mesa identity, before
-    # runtime reuse is evaluated. Existing source caches receive only this
-    # recorded incremental patch; no reset/recheckout or upstream edits.
     pins_path=tree/'scripts/data/adreno-compiler-inputs.json'
     if pins_path.is_file():
-        # Review26 is an additive delta. If it is already present, reverse
-        # checks for the earlier patch can fail because their contexts changed.
-        newer=DEVICE/'patches/tools/b5q-review26-turnip-diagnostics.patch'
+        pins=json.loads(pins_path.read_text())
+        entries=['patches/mesa/'+name for name in MESA_PATCHES]
+        current=[name for name in pins['patches'] if name in entries]
+        if current!=entries[:len(current)]:
+            raise ValueError('Mesa manifest has a missing or reordered board patch')
+        for name in MESA_PATCHES:
+            patch=DEVICE/'patches/tools'/name;target=tree/'patches/mesa'/name
+            target.parent.mkdir(parents=True,exist_ok=True)
+            if target.exists() and target.read_bytes()!=patch.read_bytes():
+                raise ValueError('Qualified Mesa patch changed in prepared tree: '+name)
+            shutil.copyfile(patch,target)
+            if 'patches/mesa/'+name not in pins['patches']:
+                pins['patches'].append('patches/mesa/'+name)
+            rows.append(dict(component='Mesa/Turnip',patch_sha256=hashlib.sha256(patch.read_bytes()).hexdigest(),rebuild_required=True))
         mesa=tree/'.cache/mesa-work'
-        memory=DEVICE/'patches/tools/b5q-m2v-upstream-mesa-sysctl.patch'
-        memory_applied=(mesa/'.git').exists() and subprocess.run(
-            ['git','apply','--reverse','--check',str(memory)],cwd=mesa,capture_output=True).returncode==0
-        newer_applied=(mesa/'.git').exists() and subprocess.run(
-            ['git','apply','--reverse','--check',str(newer)],cwd=mesa,capture_output=True).returncode==0
-        newer_applied=newer_applied or memory_applied
-        patch=DEVICE/'patches/tools/b5q-review25-turnip-import.patch'
-        target=tree/'patches/mesa/b5q-review25-turnip-import.patch'
-        target.parent.mkdir(parents=True,exist_ok=True)
-        if target.exists() and target.read_bytes()!=patch.read_bytes():
-            raise ValueError('Review25 Mesa patch changed in prepared tree; use a new source-qualified tree')
-        shutil.copyfile(patch,target)
-        pins=json.loads(pins_path.read_text());entry='patches/mesa/'+target.name
-        if entry not in pins['patches']:
-            pins['patches'].append(entry);pins_path.write_text(json.dumps(pins,indent=2)+'\n')
-        mesa=tree/'.cache/mesa-work'
-        if (mesa/'.git').exists() and not newer_applied:
-            reverse=subprocess.run(['git','apply','--reverse','--check',str(target.resolve())],cwd=mesa,capture_output=True)
-            if reverse.returncode:
-                subprocess.run(['git','apply','--check',str(target.resolve())],cwd=mesa,check=True)
-                subprocess.run(['git','apply',str(target.resolve())],cwd=mesa,check=True)
-        rows.append(dict(component='Mesa/Turnip',patch_sha256=hashlib.sha256(patch.read_bytes()).hexdigest(),rebuild_required=True))
-        target=tree/'patches/mesa'/newer.name
-        if target.exists() and target.read_bytes()!=newer.read_bytes():
-            raise ValueError('Review26 Mesa diagnostics input changed in prepared tree')
-        shutil.copyfile(newer,target)
-        entry='patches/mesa/'+target.name
-        if entry not in pins['patches']:
-            pins['patches'].append(entry);pins_path.write_text(json.dumps(pins,indent=2)+'\n')
-        if (mesa/'.git').exists() and not newer_applied:
-            subprocess.run(['git','apply','--check',str(target.resolve())],cwd=mesa,check=True)
-            subprocess.run(['git','apply',str(target.resolve())],cwd=mesa,check=True)
-        rows.append(dict(component='Mesa/Turnip',patch_sha256=hashlib.sha256(newer.read_bytes()).hexdigest(),rebuild_required=True))
-        target=tree/'patches/mesa'/memory.name
-        if target.exists() and target.read_bytes()!=memory.read_bytes():
-            raise ValueError('Qualified Darwin memory patch changed in prepared tree')
-        shutil.copyfile(memory,target)
-        entry='patches/mesa/'+target.name
-        if entry not in pins['patches']:
-            pins['patches'].append(entry);pins_path.write_text(json.dumps(pins,indent=2)+'\n')
-        if (mesa/'.git').exists() and not memory_applied:
-            subprocess.run(['git','apply','--check',str(target.resolve())],cwd=mesa,check=True)
-            subprocess.run(['git','apply',str(target.resolve())],cwd=mesa,check=True)
-        rows.append(dict(component='Mesa/Turnip',patch_sha256=hashlib.sha256(memory.read_bytes()).hexdigest(),rebuild_required=True))
+        if (mesa/'.git').exists():
+            apply_mesa(mesa,[tree/name for name in pins['patches']],pins['mesa']['commit'])
+        if json.loads(pins_path.read_text())!=pins:
+            pins_path.write_text(json.dumps(pins,indent=2)+'\n')
     components=[('GopFramebuffer',['b5q-review18-gop.patch','b5q-review25-gop-srgb.patch','b5q-review26-gop-profile.patch']),('AdrenoMetal',[
         'b5q-review18-presenter.patch','b5q-review21-metal-family-cache.patch',
         'b5q-review22-metal-memory.patch','b5q-review23-metal-diagnostics.patch',
@@ -107,6 +113,8 @@ def prepare(tree):
                     tree/'drivers/AdrenoMetal/bridge/b5q-turnip-diagnostics-input.patch')
     shutil.copyfile(DEVICE/'patches/tools/b5q-m2v-upstream-mesa-sysctl.patch',
                     tree/'drivers/AdrenoMetal/bridge/b5q-darwin-memory-input.patch')
+    shutil.copyfile(DEVICE/'patches/tools/b5q-m2v-upstream-turnip-opt-b1.patch',
+                    tree/'drivers/AdrenoMetal/bridge/b5q-turnip-opt-b1-input.patch')
     # The runtime patch is part of the Metal component identity; also wire the
     # official builder's exact patch-state verification when its script exists.
     builder=tree/'scripts/build-adreno-metal-bridge.py'

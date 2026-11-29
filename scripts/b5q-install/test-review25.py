@@ -178,11 +178,20 @@ reapResult=-4;allocs=flushes=0;assert(darwin_bo_init_host(&d,nullptr,nullptr,983
   component_path=tree/'drivers'/component
   shutil.copytree(R/'UniXNU/drivers'/component,component_path,ignore=shutil.ignore_patterns('.git','build','target','out'))
   subprocess.run(['git','init','-q',component_path],check=True)
- cache_dir=tree/'.cache/mesa-work';cache_vk=cache_dir/'src/freedreno/vulkan';cache_vk.mkdir(parents=True)
+ # Use the real pinned file set and official patch sequence, with an isolated
+ # fixture commit for the partial tree; a cache without HEAD is not qualified.
+ cache_dir=tree/'.cache/mesa-work'
+ shutil.copytree(R/'sources/b5q-m2v-sync/mesa-memory/pristine',cache_dir)
  subprocess.run(['git','init','-q',cache_dir],check=True)
- (cache_vk/'tu_knl_darwin.cc').write_text(kmd);(cache_vk/'tu_device.cc').write_text(device_before)
- (cache_dir/'src/util').mkdir(parents=True)
- shutil.copyfile(mesa/'os_misc.c',cache_dir/'src/util/os_misc.c')
+ subprocess.run(['git','-C',cache_dir,'add','-A'],check=True)
+ subprocess.run(['git','-C',cache_dir,'-c','user.name=b5q fixture','-c','user.email=fixture@invalid','commit','-qm','pinned Mesa file fixture'],check=True)
+ pins_path=tree/'scripts/data/adreno-compiler-inputs.json';fixture_pins=json.loads(pins_path.read_text())
+ fixture_pins['mesa']['commit']=subprocess.check_output(['git','-C',cache_dir,'rev-parse','HEAD'],text=True).strip()
+ for name in fixture_pins['patches']:
+  target=tree/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(R/'UniXNU'/name,target)
+  subprocess.run(['git','-C',cache_dir,'apply',target],check=True)
+ pins_path.write_text(json.dumps(fixture_pins,indent=2)+'\n')
+ cache_vk=cache_dir/'src/freedreno/vulkan'
  display.prepare(tree);stamp=display.runtime_source_id(tree);display.prepare(tree)
  assert display.runtime_source_id(tree)==stamp
  pins=json.loads((tree/'scripts/data/adreno-compiler-inputs.json').read_text())
@@ -191,6 +200,10 @@ reapResult=-4;allocs=flushes=0;assert(darwin_bo_init_host(&d,nullptr,nullptr,983
  # fix. Verify that reversing exactly that delta restores the same TU.
  memory=R/'UniXNU-b5q/patches/tools/b5q-m2v-upstream-mesa-sysctl.patch'
  assert pins['patches'].count('patches/mesa/'+memory.name)==1
+ opt=R/'UniXNU-b5q/patches/tools/b5q-m2v-upstream-turnip-opt-b1.patch'
+ assert pins['patches'].count('patches/mesa/'+opt.name)==1
+ assert (tree/'drivers/AdrenoMetal/bridge/b5q-turnip-opt-b1-input.patch').read_bytes()==opt.read_bytes()
+ subprocess.run(['git','-C',cache_dir,'apply','--reverse',opt],check=True)
  subprocess.run(['git','-C',cache_dir,'apply','--reverse','--check',memory],check=True)
  subprocess.run(['git','-C',cache_dir,'apply','--reverse',memory],check=True)
  delta=R/'UniXNU-b5q/patches/tools/b5q-review26-turnip-diagnostics.patch'

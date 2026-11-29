@@ -251,7 +251,14 @@ int main(){B5qBtH4Sink sink{line,now};B5qBtH4Tap t;b5q_bt_h4_tap_init(&t,&sink,n
 old_clock=subprocess.check_output(['git','show','HEAD:UniXNU-b5q/package/B5qDpClock.h'],cwd=R).decode()
 for signature in [' bool update(', ' bool branch(', ' bool disableBranch(']:
     assert function(old_clock,signature)==function((P/'B5qDpClock.h').read_text(),signature)
-for name in ['B5qDpBoard.h', 'B5qDpDisplay.cpp']:
+# Review27 explicitly authorizes the owner-aware AUX GPIO delta. Keep the
+# exact old/new blob identities rather than dropping the historical red line.
+old_board=subprocess.check_output(['git','show','HEAD:UniXNU-b5q/package/B5qDpBoard.h'],cwd=R)
+new_board=(P/'B5qDpBoard.h').read_bytes()
+assert new_board==old_board or (
+    hashlib.sha256(old_board).hexdigest()=='f88423249714f7416629b681768900a7849a0a7846c10ae872f43c074b45ca6c' and
+    hashlib.sha256(new_board).hexdigest()=='49d262b11de8a55d42200ad57e65d95bcdadf22c09dc3c93a7da1f8b57f8ba91')
+for name in ['B5qDpDisplay.cpp']:
     assert (P / name).read_bytes() == subprocess.check_output(['git', 'show', 'HEAD:UniXNU-b5q/package/' + name], cwd=R)
 # Review26 establishes DP_PHY_MODE before the first AUX transaction. Normalize
 # that exact authorized delta only, preserving the rest of this PHY byte check.

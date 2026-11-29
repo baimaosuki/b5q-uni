@@ -38,6 +38,7 @@ py('review25','scripts/b5q-install/test-review25.py')
 py('review26','scripts/b5q-install/test-review26.py')
 py('m2v-upstream','scripts/b5q-install/test-m2v-upstream.py')
 py('m2v-darwin-memory','scripts/b5q-install/test-m2v-mesa-memory.py')
+py('mesa-exact-prefix','scripts/b5q-install/test-mesa-prefix.py')
 py('unified-apfs-layout','tests/b5q-ufs/test-unified-apfs-layout.py')
 run('loader-inputs',[
  'env','PATH=/usr/lib/llvm-17/bin:'+os.environ['PATH'],

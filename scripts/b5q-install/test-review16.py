@@ -154,7 +154,7 @@ int main(){
 ''')
 checks.append(dict(name='usb-ir1-ir2-snapshot-and-backoff-model', passed=True))
 
-# 3. DP: CFG/OUT latch success is separate from GPIO180's diagnostic IN sense.
+# 3. DP: EGPIO ownership gates the pad; retain diagnostic IN mismatch coverage.
 board = (P / 'B5qDpBoard.h').read_text()
 assert 'uint8_t inMismatch' in board and 'return cfg&&out;' in board
 assert 'return (io.gpioRead(pin,0)&0x3ffu)==0x200u&&bool(io.gpioRead(pin,4)&1)==high' not in board
@@ -170,27 +170,30 @@ struct Io {
  unsigned i(unsigned pin){assert(pin==180||pin==183);return pin==183;}
  uint32_t gpioRead(unsigned pin,unsigned off){unsigned n=i(pin);assert(off==0||off==4);
   if(!off)return cfg[n];
-  uint32_t v=out[n]&~1u;v|=(forceIn||!(cfg[n]&0x200))?1u:((out[n]>>1)&1u);return v;}
+  const bool owner=!(cfg[n]&0x800u)||(cfg[n]&0x1000u);
+  uint32_t v=out[n]&~1u;v|=(forceIn||!owner||!(cfg[n]&0x200))?1u:((out[n]>>1)&1u);return v;}
  void gpioWrite(unsigned pin,unsigned off,uint32_t value){unsigned n=i(pin);assert(off==0||off==4);
   if(off)out[n]=value&~1u;else if(failEnable&&pin==183){failEnable=false;return;}else cfg[n]=value;}
  void delay(unsigned us){elapsed+=us;}
 };
 int main(){
- for(bool reverse:{false,true}){
-  Io io;io.cfg[0]=0xaaaa;io.cfg[1]=0xbbbb;io.out[0]=0x10;io.out[1]=0x20;const auto before=io;
+ for(uint32_t initial:{0x0a00u,0u,0xaaaau,0xbbbbu})for(bool reverse:{false,true}){
+  Io io;io.cfg[0]=initial;io.cfg[1]=initial;io.out[0]=0x10;io.out[1]=0x20;const auto before=io;
   AuxPins p;assert(p.begin(io,reverse)&&p.owned&&p.inMismatch==0&&io.elapsed==200);
   assert((io.cfg[0]&0x3ff)==0x200&&(io.cfg[1]&0x3ff)==0x200);
   assert(bool(io.gpioRead(180,4)&1)==reverse&&!bool(io.gpioRead(183,4)&1));
-  assert(p.end(io)&&!p.owned&&io.cfg[0]==before.cfg[0]&&io.out[1]==before.out[1]);
+  assert(!(initial&0x800u)||((io.cfg[0]&0x1000u)&&(io.cfg[1]&0x1000u)));
+  assert(p.end(io)&&!p.owned);
+  for(unsigned i=0;i<2;i++)assert(io.cfg[i]==before.cfg[i]&&io.out[i]==before.out[i]);
  }
  {Io io;io.forceIn=true;AuxPins p;assert(p.begin(io,false)&&p.owned);assert(p.inMismatch==3);assert(p.end(io));}
  {Io io;io.forceIn=true;AuxPins p;assert(p.begin(io,true)&&p.owned);assert(p.inMismatch==2);assert(p.end(io));}
- {Io io;io.cfg[0]=0x12345600;io.cfg[1]=0xabcdef00;io.out[0]=0x11111110;io.out[1]=0x22222220;
+ {Io io;io.cfg[0]=0x0a00;io.cfg[1]=0x0a00;io.out[0]=0x11111110;io.out[1]=0x22222220;
   const auto before=io;io.failEnable=true;AuxPins p;assert(!p.begin(io,false)&&!p.owned);
   assert(io.cfg[0]==before.cfg[0]&&io.cfg[1]==before.cfg[1]&&io.out[0]==before.out[0]&&io.out[1]==before.out[1]);}
 }
 ''')
-checks.append(dict(name='dp-auxpins-latch-in-mismatch-rollback', passed=True))
+checks.append(dict(name='dp-auxpins-egpio-pad-ownership-latch-in-mismatch-rollback', passed=True))
 
 link = (P / 'B5qDpLink.cpp').read_text()
 session = (P / 'B5qDpSession.h').read_text()

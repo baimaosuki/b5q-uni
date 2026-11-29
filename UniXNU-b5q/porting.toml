@@ -4000,3 +4000,28 @@ reference = "reports/m2v-upstream-sync.json"
 revision = "33b0ac7e324a6c688a2f36a4d626af4f9fd35434"
 command = "git diff --cached --name-only; git diff --cached --check; exact source/protected input hash verification; git commit"
 result = "Preexisting full local gate48/48PASS; no code changes since source freeze. Commit scope includes necessary implemented Review26 dependencies, offline10GiBreserve planning and truthful incomplete reports; unrelated work remains unstaged"
+[[area]]
+id = "review27-dp-turnip-hotfix"
+status = "host-verified"
+components = ["GopFramebuffer", "AdrenoMetal", "Adreno740"]
+paths = ["package/B5qDpBoard.h", "scripts/b5q_display.py", "patches/tools/b5q-m2v-upstream-turnip-opt-b1.patch", "reports/review27-source-audit.json"]
+inputs = ["artifacts/b5q-runtime-v24-work/samsung-source/pinctrl-msm.c SHA256 f522173e12ebf830d724b026ae2156c41b7b3d2025c0c33aa0b209f6fbdb99ea", "UniXNU-b5q/package/B5qWcnPower.cpp SHA256 81a6ed3e6e95fa2b6799ff244b1b792182ef0d95dc666f3ec4eb9b8aa19d4999", "logs/b5q-busybox-review26/cc2-keys/round5-hdmi/CC2-success.txt SHA256 2eea2d5aba10dee9327f1fab6203c125819f0a3416b5ec7bbba9e3d2d0328465", "logs/b5q-ssh-review25/18-brightness-and-DP-live.txt SHA256 9994d036ba185bd917dffd6bdbf1681cbafd284677dbe8b6334b311c9602d4c8", "Turnip upstream reference SHA256 8a70ad96a60dd0b904488efbaec9b4c31913509b8c8415144cf010f09900b8bf"]
+configuration = ["main only; owner explicitly authorized completing the attachment then commit/ARM CI/ESP/ESP flash; production protected70 and 1023-byte arguments unchanged", "Reuse qualified firmware and existing partition layout; no GPT changes or protected partition access"]
+procedure = ["Compare Samsung EGPIO owner selection with captured AUX GPIO CFG, then test exact owner-aware pad and shutdown/restore behavior", "Apply only the supplied Turnip feedback dirty-state delta; register it in Mesa inputs and Metal addon source identity", "Validate complete pinned Mesa patch prefixes using a separate Git index before changing working files; reject last-only, unrelated edits and wrong base"]
+findings = ["Captured CFG0xa00 retains EGPIO_PRESENT but lacks EGPIO_ENABLE; AuxPins now sets bit12 when bit11 is present, rewrites OUT and verifies ownership. Shutdown closes AUX before restoring original OUT/CFG including original ownership", "tu_renderpass_begin must re-dirty dynamic feedback when feedback_loops survives the reset of per-pass rp state; added lines exactly match the supplied upstream reference", "Independent reverse-check success cannot prove earlier board patches exist. Whole-tree prefix hashes qualify clean and interrupted states while preserving the production index"]
+completion = ["49/49 fullpre-ci entries PASS;26/26DPgroups;147/147XNUpatches;8Mesa-prefix/feedbackchecks;arm64e/483IOMFB/PAC PASS;protected70unchanged,args1023B;hardware_verified=false"]
+limits = ["HOST_VERIFIED_PENDING_HARDWARE; no claim of macOS AUX/visible pixels or rendering correctness until new hardware evidence", "Original Review26 Installer/Photos/unified-APFS work remains separately incomplete; this explicitly authorized hotfix release does not claim to complete that scope"]
+next_action = ["Run all requested local gates, then publish main and build on the existing ARM workflow; verify and flash only the ESP"]
+[[area.evidence]]
+kind = "source"
+reference = "reports/review27-source-audit.json"
+revision = "4ff300bd7a18aa4022dd9b02bb36f8296797a3f4"
+command = "Source comparison, real Mesa forward/reverse patch and exact-prefix tests, ownership-aware AuxPins host regression"
+result = "Implementation and host verification complete. Firmware, protected70, kernel arguments and partition layout unchanged"
+
+[[area.evidence]]
+kind = "host"
+reference = "reports/review27-source-audit.json"
+revision = "4ff300bd7a18aa4022dd9b02bb36f8296797a3f4"
+command = "LD_LIBRARY_PATH=tools/llvm21/usr/lib/x86_64-linux-gnu B5Q_GATE_WORK=artifacts/b5q-review27-local/gates python3 scripts/b5q-install/pre-ci-v33d.py; check-dp-local.py; check-dp-target.py"
+result = "PASS49/49fullgate entries,26DPgroups,147XNUpatches,8realMesa-prefix/feedbacktestsincludingASanUBSanandarm64e,483IOMFBslots/PAC. GateSHA2567bfd513ef298da6c52e231fa5b75511fb1b0c7e4cd938756d9373e10f938d106. Protected70unchanged,args1023B. HistoricalReview17protects exactauthorizedold/newAuxPinsblobs; nootherhistoricalredline relaxed. HOST_VERIFIED_PENDING_HARDWARE"
