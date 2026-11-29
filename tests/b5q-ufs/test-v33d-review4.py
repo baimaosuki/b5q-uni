@@ -80,7 +80,7 @@ run('core-only-reset',base+r'''
 constexpr int kRoleHost=2,kRoleDevice=1;bool gDeviceStackAllowed=false;int gCoreRole=1;
 constexpr uint32_t kGctlDisableClockGating=1u;
 constexpr uint32_t kUsb2EnableLpm=1u<<8,kUsb2SuspendPhy=1u<<6,kUsb3SuspendPhy=1u<<17;
-constexpr uint32_t kGuctlSprsCtrlTransEn=1u<<17,kGuctl1Host=(1u<<21)|(1u<<8),kGuctl2Host=1u<<16;
+constexpr uint32_t kGuctl2ResetActiveBitLater=1u<<14;
 std::vector<unsigned> steps,sleeps;
 struct Reg{unsigned index=0;uint32_t value=0;operator uint32_t()const{return value;}
  Reg&operator=(uint32_t v){value=v;steps.push_back(index);return *this;}
@@ -95,12 +95,12 @@ RESTORE
 ROLE
 int main(){for(unsigned i=0;i<1024;i++)regs[i].index=i;
  regs[0x110/4].value=0x81400000|(2u<<12);regs[0x200/4].value=(1u<<6)|(1u<<8)|3;regs[0x2c0/4].value=(1u<<17)|5;
- assert(setCoreRole(2,true));assert((steps==std::vector<unsigned>{0x110/4,0x110/4,0x110/4,0x200/4,0x2c0/4,0x110/4,0x200/4,0x2c0/4,0x12c/4,0x11c/4,0x60c/4}));
+ assert(setCoreRole(2,true));assert((steps==std::vector<unsigned>{0x110/4,0x110/4,0x110/4,0x200/4,0x2c0/4,0x110/4,0x200/4,0x2c0/4}));
  assert((sleeps==std::vector<unsigned>{100,1}));
  assert(!(regs[0x110/4].value&(1u<<11))&&((regs[0x110/4].value>>12)&3)==1&&(regs[0x110/4].value&1));
- assert(regs[0x200/4].value==3u&&regs[0x2c0/4].value==5u&&regs[0x12c/4].value==(1u<<17));
- assert(regs[0x11c/4].value==((1u<<21)|(1u<<8))&&regs[0x60c/4].value==(1u<<16)&&!gDeviceStackAllowed);
- puts("PASS actual setCoreRole: core-only reset, all PHY sleep bits clear, Samsung GUCTL/GUCTL1/GUCTL2 Host restoration");}
+ assert(regs[0x200/4].value==3u&&regs[0x2c0/4].value==5u&&regs[0x12c/4].value==0u);
+ assert(regs[0x11c/4].value==0u&&regs[0x60c/4].value==0u&&regs[0x19c/4].value==0u&&!gDeviceStackAllowed);
+ puts("PASS actual setCoreRole: core-only reset, all PHY sleep bits clear, Samsung revision-gated Host restoration without undocumented writes");}
 '''.replace('RESTORE',restore).replace('ROLE',role))
 write64=f(q,'void XHCI_WRITE64(').replace(' override','')
 write64=write64.replace('volatile uint32_t *at = reinterpret_cast<volatile uint32_t *>(static_cast<uint8_t *>(base) + offset);','Reg *at = static_cast<Model *>(base)->at(offset);')

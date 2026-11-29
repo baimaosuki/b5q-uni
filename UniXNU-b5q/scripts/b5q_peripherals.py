@@ -25,6 +25,16 @@ def prepare_headers(sdk, include, hid, package=None):
     for i,(name,labels) in enumerate(policy.policies().items()):
         body=policy.merge(b'',labels)
         rows.append('static const unsigned char b5q_policy_'+str(i)+'[]={'+','.join(str(v)for v in body)+'};')
+    # Policy values remain generated from the single board JSON. Dynamic
+    # opt-in lite labels are generic OS policy, frozen from the selected
+    # upstream BootWatchdogPolicy (no sheng clocks/GPIO/storage values).
+    current=policy.policies()['disabled.plist']
+    rows.append('struct B5qPolicyDefault {const char *name;bool disabled;};')
+    rows.append('static const struct B5qPolicyDefault b5q_policy_defaults[]={'+','.join(
+        '{'+json.dumps(name)+','+('true' if disabled else 'false')+'}'
+        for name,disabled in current.items())+'};')
+    rows.append('static const char b5q_lite_jobs[]='+json.dumps(
+        (Path(__file__).with_name('b5q-upstream-lite-jobs.txt')).read_text().strip())+';')
     (include/'B5qLaunchdPolicyData.h').write_text('\n'.join(rows)+'\n')
     header = sdk / 'System/Library/Frameworks/Kernel.framework/Headers'
     (include / 'libkern/c++').mkdir(parents=True, exist_ok=True)

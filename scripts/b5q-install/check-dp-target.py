@@ -3,7 +3,7 @@
 from pathlib import Path
 import hashlib,importlib.util,json,os,subprocess,sys,tempfile
 R=Path(__file__).resolve().parents[2]
-sys.path[:0]=[str(R/'UniXNU-b5q/scripts'),str(R/'sources/UniXNU/kits/XnuPrelink')]
+sys.path[:0]=[str(R/'UniXNU-b5q/scripts'),str(R/'UniXNU/kits/XnuPrelink')]
 from b5q_peripherals import flags,compile_object
 from kc_image import Image
 from b5q_abi import object_symbols,object_vtable
@@ -22,12 +22,12 @@ with tempfile.TemporaryDirectory(prefix='b5q-dp-target-')as td:
  (t/'OriginalUsbXhciABI.h').write_text(usb.header(json.loads((R/'UniXNU-b5q/scripts/usb-xhci-26C5035r.json').read_text())))
  (t/'OriginalUsbXdciABI.h').write_text(usb.xdci_header(json.loads((R/'UniXNU-b5q/scripts/usb-xdci-26C5035r.json').read_text())))
  abi_env=dict(os.environ,UNIXNU_XNU_ARCH='arm64e',UNIXNU_IOS_VERSION='27.0',UNIXNU_IPSW_BUILD='26C5035r',
-  UNIXNU_XNU_TARGET='macosx',UNIXNU_OS_PROFILE=str(R/'sources/UniXNU/profiles/os/macos-27.3-26C5035r/profile.toml'),
-  PYTHONPATH=str(R/'sources/UniXNU/scripts'))
+  UNIXNU_XNU_TARGET='macosx',UNIXNU_OS_PROFILE=str(R/'UniXNU/profiles/os/macos-27.3-26C5035r/profile.toml'),
+  PYTHONPATH=str(R/'UniXNU/scripts'))
  subprocess.run([sys.executable,str(R/'UniXNU-b5q/scripts/build-b5q-gop-27.py'),'--abi-header-only'],env=abi_env,check=True)
  (t/'OriginalLegacyFramebufferABI.h').write_bytes((R/'UniXNU-b5q/build/native-legacy-display/OriginalLegacyFramebufferABI.h').read_bytes())
- options=flags(sdk,t,header,R/'UniXNU-b5q/package',R/'sources/UniXNU',R/'sources/UniXNU/out/feeds/xnu-3199e8bc',True)
- options+=['-Wno-misleading-indentation','-Wno-missing-field-initializers','-Wno-sign-compare','-I',str(R/'sources/UniXNU-sheng/drivers/QcomDwc3'),'-I',str(R/'sources/UniXNU/drivers/GopFramebuffer')]
+ options=flags(sdk,t,header,R/'UniXNU-b5q/package',R/'UniXNU',R/'UniXNU/out/feeds/xnu-3199e8bc',True)
+ options+=['-Wno-misleading-indentation','-Wno-missing-field-initializers','-Wno-sign-compare','-I',str(R/'UniXNU/drivers/QcomDwc3'),'-I',str(R/'UniXNU/drivers/GopFramebuffer')]
  sources=[R/'UniXNU-b5q/package/B5qUsbBoard.cpp',R/'UniXNU-b5q/package/QcomDwc3.cpp',R/'UniXNU-b5q/package/B5qDpLink.cpp',R/'UniXNU-b5q/package/B5qDpIrq.cpp',R/'UniXNU-b5q/package/B5qDpDisplay.cpp',R/'UniXNU-b5q/package/B5qDaily.cpp']
  # Instantiation translation unit only; never linked as a driver or stub.
  p=out/'DpProtocolInstantiation.cpp';p.write_text('''

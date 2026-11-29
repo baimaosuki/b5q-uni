@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute production readLba/command with status changes at mutex release."""
+"""Execute current pooled readLba/command with status changes at slot release."""
 import re
 import subprocess
 import tempfile
@@ -11,50 +11,46 @@ command = re.search(r'static int command\(.*?\n\}', source, re.S)[0]
 read = re.search(r'static bool readLba\(.*?\n\}', source, re.S)[0]
 harness = r'''
 #include "B5qUfsProtocol.h"
+#include "B5qUnifiedFormat.h"
 #include <cassert>
 #include <cstring>
+#include <initializer_list>
 using namespace B5qUfsProtocol;
-constexpr unsigned dmaBytes=0x25000,maxTransfer=128*1024,fatalStatus=0x71880;
-static alignas(8) uint8_t dma[dmaBytes];
-static struct {bool poisoned=false,selected=true;int lock=1;uintptr_t hc=1;
- uint8_t*dma=::dma;uint64_t physical=0x8c0000000;Status status;
- uint8_t commandLun=0,opcode=0,lun=3;uint64_t commandLba=0,capacity[8]={};
- unsigned lastOcs=0;const char*stage="";}host;
-static bool locked;static unsigned calls,pauses,failures;static int condition=8;
-static unsigned read32(uintptr_t,unsigned){return 0;}
-static void write32(uintptr_t,unsigned,unsigned){}
-static void IOLockLock(int){assert(!locked);locked=true;}
-static void IOLockUnlock(int){assert(locked);locked=false;
- // Another legal journal request completes on this shared transport.
- host.status={};host.status.scsi=0;host.status.exact=true;}
-static void transportDiagnostic(const char*){}
-static bool submit(){++calls;auto*r=host.dma+commandOffset+responseOffset;r[0]=0x21;r[2]=3;
- if(calls<=failures){r[7]=uint8_t(condition);
-  if(condition==2){r[11]=20;r[33]=18;r[34]=0x70;r[36]=6;r[41]=10;r[46]=0x29;}}
- else memset(host.dma+dataOffset,0x5a,4096);
- return true;}
-static void pauseMs(unsigned n){assert(n==10&&!locked);++pauses;}
-static bool transportHealthy(){return !host.poisoned;}
+using IOReturn=unsigned;
+constexpr unsigned kIOReturnSuccess=0,maxTransfer=128*1024,kRspOffset=0;
+alignas(8) static uint8_t ucd[512],utrd[32],data[4096];
+struct UfsSlot{uint8_t *ucd,*utrd,*data;};
+static struct{bool poisoned=false,selected=true;Status status;unsigned commandLun=0,opcode=0,lastOcs=0,lastResponse=0;uint8_t lun=3;uint64_t capacity[8]={};}host;
+static struct{bool poisoned=false;}gHost;
+static bool nativeContainer=false;static unsigned condition=0,reads=0,readResult=0;
+static UfsSlot hostSlotTake(bool *pooled){*pooled=true;memset(ucd,0,sizeof ucd);memset(utrd,0,sizeof utrd);return {ucd,utrd,data};}
+static void hostSlotGive(const UfsSlot&,bool pooled){assert(pooled);host.status={};host.status.scsi=0;host.status.exact=true;}
+static IOReturn hostScsiDir(const UfsSlot &slot,uint8_t lun,const uint8_t*,unsigned,unsigned,uint32_t,unsigned,uint32_t *status){
+ auto*r=slot.ucd;r[0]=0x21;r[2]=lun;r[7]=uint8_t(condition);*status=condition;
+ if(condition==2){r[11]=20;r[33]=18;r[34]=0x70;r[36]=6;r[46]=0x29;}
+ memset(data,0x5a,sizeof data);return condition?1:0;
+}
+static IOReturn hostRead4k(uint8_t lun,uint64_t,uint32_t blocks,void *out){
+ assert(lun==host.lun);++reads;if(!readResult)memset(out,0x5a,blocks*4096);return readResult;
+}
 COMMAND
 READ
-int main(){host.capacity[3]=62275584;uint8_t out[4096];
- for(int code:{8,0x28,2}){condition=code;calls=pauses=0;failures=2;memset(out,0xcc,sizeof(out));
-  assert(readLba(3,firstLba,1,out));assert(calls==3&&pauses==2&&!locked&&!host.poisoned);
-  for(auto b:out)assert(b==0x5a);
+int main(){host.capacity[3]=62275584;uint8_t out[4096],cdb[16];assert(readCdb(cdb,firstLba,1));
+ for(unsigned code:{0u,8u,0x28u,2u}){condition=code;Status status;
+  assert(command(3,cdb,4096,out,&status)==int(code));assert(status.scsi==code);
+  if(code==2)assert(status.sense==0x062900);
+  assert(host.status.scsi==0&&host.status.exact); // another completion after slot release
  }
- calls=pauses=0;failures=99;condition=8;memset(out,0xcc,sizeof(out));
- assert(!readLba(3,firstLba,1,out));assert(calls==3&&pauses==2);
- for(auto b:out)assert(b==0xcc);
- calls=0;assert(!readLba(0,firstLba,1,out)&&!readLba(3,firstLba-1,1,out));
- assert(!readLba(3,lastLba,2,out)&&!readLba(3,1,1,out,true)&&calls==0);
- // Captured completion is the UA, not the journal's later GOOD response.
- uint8_t cdb[16];assert(readCdb(cdb,firstLba,1));calls=0;failures=1;condition=2;Status status;
- assert(command(3,cdb,4096,out,&status)==2&&status.scsi==2&&status.sense==0x062900);
- assert(host.status.scsi==0&&host.status.exact);
+ for(bool native:{false,true}){
+  nativeContainer=native;uint64_t first=native?B5qUnified::first:firstLba,last=native?B5qUnified::last:lastLba;
+  host.poisoned=gHost.poisoned=false;host.selected=true;readResult=0;
+  assert(readLba(3,first,1,out));for(auto b:out)assert(b==0x5a);
+  reads=0;assert(!readLba(0,first,1,out)&&!readLba(3,first-1,1,out));
+  assert(!readLba(3,last,2,out)&&!readLba(3,1,1,out,true)&&reads==0);
+  readResult=1;memset(out,0xcc,sizeof out);assert(!readLba(3,first,1,out));for(auto b:out)assert(b==0xcc);
+ }
 }
-'''.replace('\nCOMMAND\n', '\n' + command + '\n').replace('\nREAD\n', '\n' + read + '\n')
-harness = harness.replace('#include <cstring>', '#include <cstring>\n#include <initializer_list>')
-harness = harness.replace('static alignas(8)', 'alignas(8) static')
+'''.replace('COMMAND',command).replace('READ',read)
 with tempfile.TemporaryDirectory(prefix='b5q-read-status-') as tmp:
     tmp = Path(tmp)
     (tmp / 'test.cpp').write_text(harness)
@@ -63,4 +59,4 @@ with tempfile.TemporaryDirectory(prefix='b5q-read-status-') as tmp:
                     '-I', str(root / 'UniXNU-b5q/package/B5qUfs'),
                     str(tmp / 'test.cpp'), '-o', str(tmp / 'test')], check=True)
     subprocess.run([str(tmp / 'test')], check=True)
-print('PASS production read/command: transient retries, lock-release status race, exact data, unchanged root/LUN bounds')
+print('PASS production read/command: slot-release status race, exact data, native/legacy root and LUN bounds; retries covered by shared RootCommands tests')

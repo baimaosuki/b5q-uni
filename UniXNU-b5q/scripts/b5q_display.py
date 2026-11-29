@@ -9,8 +9,6 @@ DEVICE=Path(os.environ.get('UNIXNU_DEVICE',Path(__file__).resolve().parents[1]))
 MESA_PATCHES=(
     'b5q-review25-turnip-import.patch',
     'b5q-review26-turnip-diagnostics.patch',
-    'b5q-m2v-upstream-mesa-sysctl.patch',
-    'b5q-m2v-upstream-turnip-opt-b1.patch',
 )
 
 def apply_mesa(mesa,patches,revision):
@@ -67,68 +65,33 @@ def prepare(tree):
             apply_mesa(mesa,[tree/name for name in pins['patches']],pins['mesa']['commit'])
         if json.loads(pins_path.read_text())!=pins:
             pins_path.write_text(json.dumps(pins,indent=2)+'\n')
-    components=[('GopFramebuffer',['b5q-review18-gop.patch','b5q-review25-gop-srgb.patch','b5q-review26-gop-profile.patch','b5q-review28-swap-completion.patch']),('AdrenoMetal',[
-        'b5q-review18-presenter.patch','b5q-review21-metal-family-cache.patch',
-        'b5q-review22-metal-memory.patch','b5q-review23-metal-diagnostics.patch',
-        'b5q-review24-metal-memory-slim.patch','b5q-review25-metal-capabilities.patch',
-        'b5q-review26-icon-diagnostics.patch','b5q-upstream-m2v-sync.patch'])]
-    for component,names in components:
-        path=tree/'drivers'/component;patches=[DEVICE/'patches/tools'/n for n in names]
-        # A later patch can change an earlier patch's reverse-check context.
-        # Qualify the complete prefix in a disposable copy, reversing newest
-        # first. Never infer "already applied" from an independent early hunk.
-        files=set()
-        for patch in patches:
-            for line in patch.read_text().splitlines():
-                if line.startswith(('--- a/','+++ b/')):
-                    files.add(line[6:].split('\t')[0])
-        prefix=None
-        for count in range(len(patches),-1,-1):
-            with tempfile.TemporaryDirectory(prefix='b5q-display-state-',dir=tree.parent) as td:
-                scratch=Path(td);subprocess.run(['git','init','--quiet',scratch],check=True)
-                for name in files:
-                    source=path/name
-                    if source.is_file():
-                        target=scratch/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,target)
-                for patch in reversed(patches[:count]):
-                    if subprocess.run(['git','apply','--reverse',str(patch)],cwd=scratch,capture_output=True).returncode:
-                        break
-                else:
-                    # Preflight the whole sequence before mutating build input.
-                    for patch in patches:
-                        # Nested upstream patch files contain single-space
-                        # context rows; preserve their qualified bytes exactly.
-                        subprocess.run(['git','apply','--whitespace=nowarn',str(patch)],cwd=scratch,check=True,capture_output=True)
-                    prefix=count;break
-        if prefix is None:raise ValueError('Unrecognized display patch state: '+component)
-        for patch in patches[prefix:]:
-            subprocess.run(['git','apply','--whitespace=nowarn',str(patch)],cwd=path,check=True)
-        rows.extend(dict(component=component,patch_sha256=hashlib.sha256(p.read_bytes()).hexdigest())for p in patches)
-    # The upstream Metal addon stamp hashes *.patch under its component.
-    # Bind the separately built Turnip KMD into that identity too, so --reuse
-    # cannot retain an addon containing an older Vulkan library.
-    shutil.copyfile(DEVICE/'patches/tools/b5q-review25-turnip-import.patch',
-                    tree/'drivers/AdrenoMetal/bridge/b5q-turnip-import-input.patch')
-    shutil.copyfile(DEVICE/'patches/tools/b5q-review26-turnip-diagnostics.patch',
-                    tree/'drivers/AdrenoMetal/bridge/b5q-turnip-diagnostics-input.patch')
-    shutil.copyfile(DEVICE/'patches/tools/b5q-m2v-upstream-mesa-sysctl.patch',
-                    tree/'drivers/AdrenoMetal/bridge/b5q-darwin-memory-input.patch')
-    shutil.copyfile(DEVICE/'patches/tools/b5q-m2v-upstream-turnip-opt-b1.patch',
-                    tree/'drivers/AdrenoMetal/bridge/b5q-turnip-opt-b1-input.patch')
-    # The runtime patch is part of the Metal component identity; also wire the
-    # official builder's exact patch-state verification when its script exists.
-    builder=tree/'scripts/build-adreno-metal-bridge.py'
-    if builder.is_file():
-        configure_builder(builder)
-    # Partial component fixtures omit the official runtime builder. Production
-    # trees apply this board policy hook before the payload is sealed.
-    if (tree/'scripts/build-boot-runtime.py').is_file():
-        patch=DEVICE/'patches/tools/b5q-review22-runtime-policy.patch'
-        reverse=subprocess.run(['git','apply','--reverse','--check',str(patch)],cwd=tree,capture_output=True)
+    components = [
+        ('GopFramebuffer', 'b5q-samsung-panel-gop.patch'),
+        ('AdrenoMetal', 'b5q-samsung-panel-metal.patch'),
+    ]
+    for component, name in components:
+        path = tree / 'drivers' / component
+        patch = DEVICE / 'patches/tools' / name
+        reverse = subprocess.run(['git', '-C', str(path), 'apply', '--reverse', '--check', str(patch)],
+                                 capture_output=True)
         if reverse.returncode:
-            subprocess.run(['git','apply','--check',str(patch)],cwd=tree,check=True)
-            subprocess.run(['git','apply',str(patch)],cwd=tree,check=True)
-        rows.append(dict(component='runtime-policy',patch_sha256=hashlib.sha256(patch.read_bytes()).hexdigest()))
+            subprocess.run(['git', '-C', str(path), 'apply', '--check', str(patch)], check=True)
+            subprocess.run(['git', '-C', str(path), 'apply', str(patch)], check=True)
+        rows.append(dict(component=component, board_scope='Samsung panel rotation and color metadata only',
+                         patch_sha256=hashlib.sha256(patch.read_bytes()).hexdigest()))
+    # Pair board KMD diagnostic/error-path fixes with the addon cache identity.
+    for name in MESA_PATCHES:
+        shutil.copyfile(DEVICE / 'patches/tools' / name,
+                        tree / 'drivers/AdrenoMetal/bridge' / (name + '.input.patch'))
+    builder = tree / 'scripts/build-adreno-metal-bridge.py'
+    if builder.is_file():
+        configure_builder(builder)  # verify upstream order, leave its source unchanged
+    if (tree / 'scripts/build-boot-runtime.py').is_file():
+        patch = DEVICE / 'patches/tools/b5q-review22-runtime-policy.patch'
+        if subprocess.run(['git', '-C', str(tree), 'apply', '--reverse', '--check', str(patch)], capture_output=True).returncode:
+            subprocess.run(['git', '-C', str(tree), 'apply', '--check', str(patch)], check=True)
+            subprocess.run(['git', '-C', str(tree), 'apply', str(patch)], check=True)
+        rows.append(dict(component='runtime-policy', patch_sha256=hashlib.sha256(patch.read_bytes()).hexdigest()))
     return rows
 
 def runtime_source_id(tree):
@@ -137,7 +100,7 @@ def runtime_source_id(tree):
     for path in sorted(root.rglob('*')):
         if (path.is_file() and '.git' not in path.parts and
             path.relative_to(root).parts[0]!='tools' and
-            path.suffix in ('.h','.mm','.cpp','.rs','.patch')):
+            path.suffix in ('.h','.mm','.cpp','.rs','.patch','.ll')):
             digest.update(str(path.relative_to(root)).encode());digest.update(path.read_bytes())
     return digest.hexdigest()
 

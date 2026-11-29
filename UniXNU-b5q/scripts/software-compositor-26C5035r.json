@@ -4,7 +4,7 @@
   "page_bytes": 4096,
   "superseded_partial_BGRA_branch_excluded": true,
   "disk_cache_modified": false,
-  "source_rules": "/home/baimao/nabu_macos/out/nabu-27.3-fresh/nabu-27.3-26C5035r-esp-session-aeabf17/cpu-userland-rules.json",
+  "source_rules": "/home/baimao/zflip5/inputs/reference-os-policies/cpu-userland-rules.json",
   "source_rules_sha256": "5b79aa1eac9bdd828d24f82a9b7e5e9caf97b9b521b7506343a1a87e45040290",
   "patches": [
     {

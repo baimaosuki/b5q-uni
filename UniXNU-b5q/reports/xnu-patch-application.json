@@ -384,6 +384,11 @@
       "result": "PASS"
     },
     {
+      "name": "macos-disable-ios-cs-enforcement.patch",
+      "sha256": "774cd0e93fcd5a1dd030482d85ba58115094831183e4a423a27eb256190f65cd",
+      "result": "PASS"
+    },
+    {
       "name": "macos-target-kernel.patch",
       "sha256": "f182317b88d22160938c605582655a4b396a29064cb8e0eebf806c94881c0f64",
       "result": "PASS"
@@ -391,11 +396,6 @@
     {
       "name": "macos-darwin26-kpi.patch",
       "sha256": "329377813816cefb7546b7e3f79933dffe24ea5e75a4f4df569453137ee01781",
-      "result": "PASS"
-    },
-    {
-      "name": "macos-owner-data-firmlinks.patch",
-      "sha256": "b286c46973a87a78ca297fae195ea173ce707bb38290993d385c76c733f7abda",
       "result": "PASS"
     },
     {
@@ -414,16 +414,6 @@
       "result": "PASS"
     },
     {
-      "name": "macos-union-one-volume.patch",
-      "sha256": "a399d5b712a9aa383d539f9ad116a86c7a8e93922c1bb230c4c0d2690c288cec",
-      "result": "PASS"
-    },
-    {
-      "name": "macos-union-shutdown.patch",
-      "sha256": "77c5478988842db076e3229be30e3cc408b8162eda32c6aa14803d4f665eb688",
-      "result": "PASS"
-    },
-    {
       "name": "macos-kqworkloop-limits.patch",
       "sha256": "06e696b92c8b61e0a16854059becc7a2cc95954970d49ce453e377e0eaf0d3c9",
       "result": "PASS"
@@ -431,16 +421,6 @@
     {
       "name": "macos-exec-log.patch",
       "sha256": "a9b871d73df01e6a345465d7df4dd8e0854c0a47e33f4bd1ef65d7f32d06c571",
-      "result": "PASS"
-    },
-    {
-      "name": "macos-apfs-boot-shim.patch",
-      "sha256": "6e86844257f7671812627e1f42c6653177a798457909b2e68e9f61eb770108c0",
-      "result": "PASS"
-    },
-    {
-      "name": "macos-read-only-system-volume.patch",
-      "sha256": "e902f4eccd55e174674ba19accafe06680d8456d75ed2a160b61d0e022f65867",
       "result": "PASS"
     },
     {
@@ -459,38 +439,13 @@
       "result": "PASS"
     },
     {
-      "name": "macos-gpu-bundles.patch",
-      "sha256": "4ee8429db41ce56fb2f71628fd08a581749f0fbe53ca418960970e6aaa80ec4f",
-      "result": "PASS"
-    },
-    {
       "name": "macos-owner-root-authenticated-open.patch",
       "sha256": "957d750a135537a82efbce283f5e6c6ef08105b3e4e371ce8663283820a56b5b",
       "result": "PASS"
     },
     {
-      "name": "macos-hardware-volume.patch",
-      "sha256": "2045ddb651ac999851f54cb590b2e3cadd4d260a9d93d7faca11b4de8a8a8d6a",
-      "result": "PASS"
-    },
-    {
       "name": "macos-droidvm-k27-parity.patch",
-      "sha256": "f73fa8d4f32a7283fcdc54e2338c4cb46c7f5ccc7e74e77c1120af99b1b61212",
-      "result": "PASS"
-    },
-    {
-      "name": "macos-app-cryptex.patch",
-      "sha256": "9d7d516c15e06ff9674ef2a840333f96136eef0bc4abe54cb050e85face9c343",
-      "result": "PASS"
-    },
-    {
-      "name": "macos-vm-volume.patch",
-      "sha256": "57f4a4a0660486c4475f9588ee1375726fad3f87e4ce4e40db870eb1f7a40d67",
-      "result": "PASS"
-    },
-    {
-      "name": "macos-addon-sbin.patch",
-      "sha256": "93e8d35a59f0944e77ff58326321d23d4b8a0d5f13f33e8d52852bf8ab6c37b4",
+      "sha256": "6b0218df4d316541ffc663f974892066433053e7f8b98be1eeb1046a9041c723",
       "result": "PASS"
     },
     {
@@ -511,16 +466,6 @@
     {
       "name": "xnuconfig-timebase-trap-count.patch",
       "sha256": "dd508b13e5c42999d083fee3ca8b473d81e106ac3ba486ce16989098a118d96c",
-      "result": "PASS"
-    },
-    {
-      "name": "vfs-union-readdir-report.patch",
-      "sha256": "5b2e6c608c0ec541eef22cbbb0bd6e4f3294dd2e97f6134995902429f6126021",
-      "result": "PASS"
-    },
-    {
-      "name": "vfs-union-below-walk.patch",
-      "sha256": "3927500afda98a2891e343fedf55da36880706327a0d98853c44b4912bfd2973",
       "result": "PASS"
     },
     {
@@ -550,17 +495,12 @@
     },
     {
       "name": "payload-addon-release.patch",
-      "sha256": "727ecd908d5f7657e7bdd5fb64e4849035010c4d396714c4ed94d1f8534132fa",
+      "sha256": "8ff3e4510af87abd627e3d542c753e389076b45f3fbfbc23322bd66e6c0619ea",
       "result": "PASS"
     },
     {
       "name": "cshash-native4k-parallel.patch",
       "sha256": "009aca233c9a39043bd8bd49d5e29eb843bc9c8187d3d6cd6c1c11c29db39090",
-      "result": "PASS"
-    },
-    {
-      "name": "gpubundle-system-extensions-view.patch",
-      "sha256": "0a39e206c61fb1640a8fe24f8b193c521b64a686e5d08d65e96a6907003beebe",
       "result": "PASS"
     },
     {
@@ -571,11 +511,6 @@
     {
       "name": "cshash-native4k-lazy.patch",
       "sha256": "8ba554c3de727b89ab52dd937ea154582ac2e8c512d2b52987d378512ac724af",
-      "result": "PASS"
-    },
-    {
-      "name": "gpucache-system-shader-cache-view.patch",
-      "sha256": "821c08e837cee037c5fd6b7c6280d6a24695abb42e907facbef0c0c033361e53",
       "result": "PASS"
     },
     {
@@ -649,8 +584,18 @@
       "result": "PASS"
     },
     {
-      "name": "macos-addon-applications.patch",
-      "sha256": "0724f6849d7522118b0bcb2b32d0b54d6cb60421e84ea6bc1f1cf01ba180dc2d",
+      "name": "macos-vmm-present-proc-filter.patch",
+      "sha256": "6431087b5bd1825789c4888bfbaf981b3b33e0833fae426dbd513bdef629fb46",
+      "result": "PASS"
+    },
+    {
+      "name": "macos-corebrightness-physical-blcontrol.patch",
+      "sha256": "7dc92df0d5beac6eedf2d368d281b0f8f98a4f614c647278b3d787ffc3c3e85a",
+      "result": "PASS"
+    },
+    {
+      "name": "macos-native-apfs-container.patch",
+      "sha256": "d1339f9a9a4795caf18bf412a6ad451e2d40a8cc3ba8d9ba9fb1eaf8043fa43d",
       "result": "PASS"
     },
     {
@@ -710,17 +655,17 @@
     },
     {
       "name": "b5q-wireless-runtime.patch",
-      "sha256": "1b5c0d07a4fae80fcd972c80911b8339425132951a3e6bc7d723947d44d635c3",
+      "sha256": "d86239f558b5e2f21ae341989b96b3ac1472797b205cd71209c8897cf5dee0ef",
       "result": "PASS"
     },
     {
       "name": "b5q-media-runtime.patch",
-      "sha256": "16b5bec04026d546c74b4952fd4bd46c002cd8d6e1e75600f5dd4d5130f0e21a",
+      "sha256": "4d63aa732bd4768d1c4054718e3c77d262b5568db1c47995a0f793dae53627ab",
       "result": "PASS"
     },
     {
       "name": "b5q-v33b-runtime-repair.patch",
-      "sha256": "16e9d4691f7ff8561135ef46cd3bc72a0b6f12b9c49f9abd4e89629288a9111e",
+      "sha256": "418d0435e715ae38c7715ff15992cc90ea3e85dae85ad39c2979e8e83c6804f1",
       "result": "PASS"
     },
     {

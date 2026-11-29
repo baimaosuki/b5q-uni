@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-UNIXNU_COMMIT = '0251c95b021d5bc023f388b63a5d9549106a6e99'
+UNIXNU_COMMIT = '47657585ad2b357de7d544e7bd94057d0cef6c13'
 METAL_COMMIT = 'a4f768f65f08cd7c1b1e33588a1d600774641049'
 TRANSLATOR_COMMIT = '87a869f7fc4b73265d4812c40d8cccb6a83c7b17'
 UPSTREAM_PATCHES = (
@@ -25,8 +25,7 @@ UPSTREAM_PATCHES = (
     '0013-runtime-m49-over-seed-audit-fixes.patch',
     '0014-runtime-m65-compact-descriptor-pool-and-slabs.patch',
 )
-BOARD_PATCH = 'b5q-process-memory-policy.patch'
-RUNTIME_PATCHES = (*UPSTREAM_PATCHES, BOARD_PATCH)
+RUNTIME_PATCHES = UPSTREAM_PATCHES
 
 
 def qualified_source(source, patches):
@@ -49,41 +48,12 @@ def qualified_source(source, patches):
 
 
 def configure_builder(builder):
-    """Keep the official builder; change only its qualified runtime patch list."""
-    builder = Path(builder)
-    text = builder.read_text()
+    """Validate the native upstream builder; add no generic runtime overlays."""
+    text = Path(builder).read_text()
     pattern = r"(PATCHES = \[ROOT / 'drivers/AdrenoMetal/bridge/patches' / name for name in \[\n)(.*?)(\]\])"
     matches = list(re.finditer(pattern, text, re.S))
-    if len(matches) != 1:
-        raise ValueError('Metal bridge PATCHES ABI changed')
-    match = matches[0]
-    current = tuple(re.findall(r"'([^']+)'", match[2]))
-    if current not in ((), (BOARD_PATCH,), UPSTREAM_PATCHES, RUNTIME_PATCHES):
-        raise ValueError('Unqualified Metal runtime patch list')
-    body = ''.join("    '" + name + "',\n" for name in RUNTIME_PATCHES)
-    updated = text[:match.start(2)] + body + text[match.end(2):]
-    # The upstream entry point otherwise uses the restored legacy dirty tree
-    # before its first --manifest-only invocation. Keep the same Cargo outputs
-    # while selecting a source-qualified clone; explicit --source stays strict.
-    marker = '\n\ndef git_tree(*steps):'
-    hook = '''
-# B5Q_SOURCE_CACHE_V1: isolate source by exact runtime patches, preserving old caches.
-if SOURCE == (ROOT / '.cache/gpu-reference/metal2vulkan').resolve():
-    import importlib.util as _b5q_import
-    _b5q_device = Path(os.environ['UNIXNU_DEVICE'])
-    _b5q_spec = _b5q_import.spec_from_file_location('b5q_runtime_cache', _b5q_device / 'scripts/b5q_m2v.py')
-    _b5q_module = _b5q_import.module_from_spec(_b5q_spec)
-    _b5q_spec.loader.exec_module(_b5q_module)
-    SOURCE = _b5q_module.qualified_source(SOURCE, PATCHES)
-'''
-    if '# B5Q_SOURCE_CACHE_V1:' not in updated:
-        if updated.count(marker) != 1:
-            raise ValueError('Metal bridge source-cache hook ABI changed')
-        updated = updated.replace(marker, '\n' + hook + marker)
-    elif hook not in updated:
-        raise ValueError('Metal bridge source-cache hook changed')
-    if updated != text:
-        builder.write_text(updated)
+    if len(matches) != 1 or tuple(re.findall(r"'([^']+)'", matches[0][2])) != UPSTREAM_PATCHES:
+        raise ValueError('Upstream Metal runtime patch order differs from the selected source')
 
 
 def runtime_patches(tree):

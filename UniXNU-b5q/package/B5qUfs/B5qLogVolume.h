@@ -124,8 +124,8 @@ static inline int nb_no_aliases(struct nb_log_volume *v) {
   }
   return 1;
 }
-static inline int nb_volume_open(struct nb_log_volume *v,nb_log_read_fn read,void *ctx,
-                                 uint64_t lun_blocks,const uint8_t token[16]) {
+static inline int nb_volume_open_layout(struct nb_log_volume *v,nb_log_read_fn read,void *ctx,
+                                uint64_t lun_blocks,const uint8_t token[16],unsigned native_container) {
   static const uint8_t esp_type[16]={0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,0xba,0x4b,0,0xa0,0xc9,0x3e,0xc9,0x3b};
   v->validated=0;
   v->read=read;v->context=ctx;v->lun_blocks=lun_blocks;v->reads=0;
@@ -158,7 +158,13 @@ static inline int nb_volume_open(struct nb_log_volume *v,nb_log_read_fn read,voi
         return nb_volume_fail(v,NBV_GPT_ENTRY);
     }
     static const uint8_t root_name[]={ 'm',0,'a',0,'c',0,'o',0,'s',0,'r',0,'o',0,'o',0,'t',0,0,0 };
-    if(nb_equal(e+56,root_name,sizeof(root_name))) {
+    if(native_container) {
+      static const uint8_t apfs_type[16]={0xef,0x57,0x34,0x7c,0,0,0xaa,0x11,0xaa,0x11,0,0x30,0x65,0x43,0xec,0xac};
+      if(nb_equal(e+56,"u\0s\0e\0r\0d\0a\0t\0a\0\0\0",18)) {
+        if(i!=35 || first!=3406336ULL || last!=59654134ULL || !nb_equal(e,apfs_type,16) || ++roots!=1)
+          return nb_volume_fail(v,NBV_GPT_ENTRY);
+      } else if(first<=62275574ULL && 3406336ULL<=last) return nb_volume_fail(v,NBV_GPT_ENTRY);
+    } else if(nb_equal(e+56,root_name,sizeof(root_name))) {
       if(first!=49692663ULL || last!=62275574ULL || ++roots!=1) return nb_volume_fail(v,NBV_GPT_ENTRY);
     }
     if(nb_equal(e,esp_type,16)) {
@@ -168,7 +174,8 @@ static inline int nb_volume_open(struct nb_log_volume *v,nb_log_read_fn read,voi
     }
   }
   if(roots!=1 || v->esp_first!=3162880ULL || v->esp_blocks!=204800ULL ||
-     (v->esp_first<=62275574ULL && 49692663ULL<v->esp_first+v->esp_blocks)) return nb_volume_fail(v,NBV_GPT_ESP_ENTRY);
+     (v->esp_first<=(native_container?59654134ULL:62275574ULL) &&
+      (native_container?3406336ULL:49692663ULL)<v->esp_first+v->esp_blocks)) return nb_volume_fail(v,NBV_GPT_ESP_ENTRY);
   if(!nb_vread(v,v->esp_first,1,p)) return nb_volume_fail(v,NBV_ESP_BOOT_READ);
   /* 4K sectors and clusters are the user-supplied b5q ESP geometry, not a guessed fallback. */
   uint32_t bps=p[11]|((uint32_t)p[12]<<8),reserved=p[14]|((uint32_t)p[15]<<8);
@@ -202,6 +209,10 @@ static inline int nb_volume_open(struct nb_log_volume *v,nb_log_read_fn read,voi
   if(!nb_vread(v,v->file_first,1,p)) return nb_volume_fail(v,NBV_CONFIG_READ);
   if(!nb_config_valid(p,token)) return nb_volume_fail(v,NBV_CONFIG);
   nb_copy(v->token,token,16); v->validated=1; return 1;
+}
+static inline int nb_volume_open(struct nb_log_volume *v,nb_log_read_fn read,void *ctx,
+                                uint64_t lun_blocks,const uint8_t token[16]) {
+  return nb_volume_open_layout(v,read,ctx,lun_blocks,token,0);
 }
 static inline int nb_volume_write_allowed(const struct nb_log_volume *v,uint64_t lba,uint32_t n) {
   /* Config at relative block 0 is immutable. Everything else is an A/B slot. */

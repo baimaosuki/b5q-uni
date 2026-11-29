@@ -70,33 +70,18 @@ extern "C" int b5q_log_flush_urgent(unsigned timeout_ms) {
 static int nabuLogIo(bool write,uint64_t lba,uint32_t blocks,uint8_t *data,bool sync=false)
 {
   if(__atomic_load_n(&nabu_log_stopping,__ATOMIC_ACQUIRE) || !host.selected || host.poisoned || !host.lock || (!sync && !data)) {nabu_log_io_reason="host";return -1;}
-  if(!IOLockTryLock(host.lock)) {nabu_log_io_reason="busy";return 0;}
-  int result=-1;
-  if(__atomic_load_n(&nabu_log_stopping,__ATOMIC_ACQUIRE) || !host.selected || host.poisoned || read32(host.hc,0x58) || (read32(host.hc,0x20)&fatalStatus)) {
-    nabu_log_io_reason="transport-quarantined";IOLockUnlock(host.lock);return -1;
-  }
-  bzero(host.dma,dmaBytes);
-  auto *utrd=reinterpret_cast<uint32_t*>(host.dma);auto *ucd=host.dma+commandOffset;
+  // Reuse the exact journal request authorization, then the upstream engine.
+  // No shared descriptor is zeroed and no tag is borrowed from a live caller.
+  uint32_t utrd[8]={};uint8_t ucd[1040]={};
   if(!b5qLogRequest(utrd,ucd,host.physical,host.lun,host.capacity[host.lun],&nabu_log_volume,write,sync,lba,blocks)) {
-    nabu_log_io_reason="request-gate";IOLockUnlock(host.lock);return -1;
+    nabu_log_io_reason="request-gate";return -1;
   }
-  uint32_t bytes=sync?0:blocks*4096;
-  host.commandLun=host.lun;host.opcode=ucd[16];host.commandLba=lba;
-  host.stage=sync?"log SYNC10":write?"log WRITE10 FUA":"log READ10";
-  if(write)nb_copy(host.dma+dataOffset,data,bytes);
-  if(submit()) {
-    bool valid=response(ucd+responseOffset,host.lastOcs,host.lun,bytes,host.status);
-    if(!valid)host.poisoned=true;
-    if(valid && host.status.exact) {result=1;if(!write && bytes)nb_copy(data,host.dma+dataOffset,bytes);}
-    // A valid temporary SCSI refusal is not a bad transport. Retry only reads;
-    // journal writes and cache flushes retain their original failure behavior.
-    else if(valid && !write && !sync && retryable(host.status))result=-2;
-    write32(host.hc,0x20,1);
-  }
-  nabu_log_io_scsi=host.status.scsi;nabu_log_io_result=result;
-  nabu_log_io_reason=result==1?"ok":result==-2?"retryable-read":"transport";
-  IOLockUnlock(host.lock);return result;
+  IOReturn status=sync?hostSyncCache():write?hostWrite4k(host.lun,lba,blocks,data,true):hostRead4k(host.lun,lba,blocks,data);
+  nabu_log_io_result=status;nabu_log_io_scsi=gRootDiagnostic.scsi;
+  nabu_log_io_reason=status==kIOReturnSuccess?"ok":"transport";
+  return status==kIOReturnSuccess?1:-1;
 }
+
 /* Started by b5q_ufs_start on an ordinary kernel thread, after scheduler
  * timers already service root/media readiness sleeps. Both opening retries
  * and lock contention use deadlines, never priority-yield busy loops. */
@@ -174,7 +159,7 @@ static void nabuLogThread(void *,wait_result_t)
     unsigned attempts=0;
     stop_reason="volume-open";
     for(;attempts<30;attempts++) {
-      if(nb_volume_open(&nabu_log_volume,nabuLogRead,nullptr,host.capacity[host.lun],token)) {opened=true;break;}
+      if(nb_volume_open_layout(&nabu_log_volume,nabuLogRead,nullptr,host.capacity[host.lun],token,nativeContainer)) {opened=true;break;}
       IOLog("B5QLOG2: volume open failed attempt=%u reason=%s lba=%u blocks=%u reads=%u poisoned=%u ready=%u\n",
             attempts+1,nb_volume_failure_name(nabu_log_volume.failure),
             (unsigned)nabu_log_volume.failure_lba,nabu_log_volume.failure_blocks,
@@ -188,7 +173,11 @@ static void nabuLogThread(void *,wait_result_t)
           attempts+1,nabu_log_volume.reads,(unsigned)nabu_log_volume.esp_first,
           (unsigned)(nabu_log_volume.esp_first+nabu_log_volume.esp_blocks),
           (unsigned)nabu_log_volume.file_first);
-    /* nb_volume_open already proves exact ESP/root bounds and disjointness. */
+    /* nb_volume_open proves exact ESP/root bounds and disjointness. Only
+     * the two journal slots are writable; the config/FAT/directory are not. */
+    if(!hostLogOpen(nabu_log_volume.file_first+1,2*(NB_LOG_SLOT_BYTES/4096))) {
+      stop_reason="upstream-log-window";goto stop;
+    }
   }
   {
     int valid[2]={0,0};

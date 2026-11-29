@@ -1,61 +1,32 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// Included once by B5qUfs.cpp. Tag 1 and its UCD/data allocation belong only
-// to Data. Root and journal retain tag 0. The hardware queue lock is shared.
+// Included once by B5qUfs.cpp. Root/Data/journal share upstream slot ownership;
+// each caller proves its own immutable read or mutable write window first.
 #include <IOKit/IOMessage.h>
 #include <IOKit/pwr_mgt/RootDomain.h>
 namespace {
 static uint8_t dataSeedDigest[32]={};
-static IOBufferMemoryDescriptor *dataMemory;
-static uint8_t *dataDma;
-static uint64_t dataPhysical;
 static B5qData::Volume dataVolume;
 static unsigned dataFlushed=0;
 static IOReturn dataIo(B5qData::Direction direction,uint64_t block,uint32_t count,
                       uint8_t *buffer) {
- if(!dataRequested || !dataMemory || !dataVolume.valid || host.lun!=0 ||
-    (direction!=B5qData::Direction::Sync && !buffer))return kIOReturnNotReady;
- IOLockLock(host.lock);
- IOReturn result=kIOReturnIOError;
- if(host.poisoned || read32(host.hc,0x58) || (read32(host.hc,0x20)&fatalStatus))goto done;
- bzero(dataDma,dmaBytes);
- {
-  uint32_t *utrd=reinterpret_cast<uint32_t *>(dataDma);
-  uint8_t *ucd=dataDma+commandOffset;
-  if(!B5qData::request(utrd,ucd,dataPhysical,host.lun,dataVolume,direction,block,count)) {
-   result=kIOReturnBadArgument;goto done;
+ if(!dataRequested||!dataVolume.valid||host.lun!=0||host.poisoned||gHost.poisoned)return kIOReturnNotReady;
+ IOReturn result=kIOReturnBadArgument;
+ if(direction==B5qData::Direction::Sync) {
+  if(block||count)return result;
+  result=hostSyncCache();
+ }else {
+  uint64_t lba;
+  if(!buffer||!B5qData::absolute(dataVolume,block,count,lba)||count>kXferMax/4096)return result;
+  if(direction==B5qData::Direction::Read)result=hostRead4k(host.lun,lba,count,buffer);
+  else if(direction==B5qData::Direction::Write) {
+   __atomic_store_n(&dataFlushed,0U,__ATOMIC_RELEASE);
+   result=hostWrite4k(host.lun,lba,count,buffer,true);
   }
-  if(direction==B5qData::Direction::Write)__atomic_store_n(&dataFlushed,0U,__ATOMIC_RELEASE);
-  uint32_t bytes=direction==B5qData::Direction::Sync?0:count*4096;
-  if(direction==B5qData::Direction::Write)memcpy(dataDma+dataOffset,buffer,bytes);
-  // UTRL base stays fixed. Slot 1 refers exclusively to Data's independent UCD.
-  memcpy(host.dma+32,dataDma,32);clean(dataDma,dmaBytes);clean(host.dma+32,32);
-  write32(host.hc,0x20,1);write32(host.hc,0x58,2);
-  bool doneDma=waitValue(0x58,2,0,200000);
-  clean(host.dma+32,32);clean(dataDma,dmaBytes);
-  Status status;uint32_t ocs=reinterpret_cast<uint32_t *>(host.dma+32)[2]&255;
-  if(!doneDma || ocs || (read32(host.hc,0x20)&fatalStatus)) {
-   host.poisoned=true;goto done;
-  }
-  uint8_t *rsp=dataDma+commandOffset+responseOffset;
-  // The common response checker is tag-0-specific; validate Data's tag first.
-  if(rsp[3]!=1) {host.poisoned=true;goto done;}
-  rsp[3]=0;
-  if(!response(rsp,ocs,host.lun,bytes,status)) {host.poisoned=true;goto done;}
-  if(!status.exact)goto done;
-  if(direction==B5qData::Direction::Read)memcpy(buffer,dataDma+dataOffset,bytes);
-  result=kIOReturnSuccess;write32(host.hc,0x20,1);
-  // A late filesystem write is still accepted with FUA; never reuse an earlier
-  // successful shutdown-flush flag after another request or failed flush.
-  if(direction==B5qData::Direction::Write)__atomic_store_n(&dataFlushed,0U,__ATOMIC_RELEASE);
-  if(direction==B5qData::Direction::Sync)__atomic_store_n(&dataFlushed,1U,__ATOMIC_RELEASE);
  }
-done:
- if(result && direction==B5qData::Direction::Sync)__atomic_store_n(&dataFlushed,2U,__ATOMIC_RELEASE);
- IOLockUnlock(host.lock);
- if(result)IOLog("B5qData: I/O rejected dir=%u block=%llu count=%u status=%x poison=%u\n",
-  unsigned(direction),(unsigned long long)block,count,result,host.poisoned);
+ if(direction==B5qData::Direction::Sync)__atomic_store_n(&dataFlushed,result?2U:1U,__ATOMIC_RELEASE);
  return result;
 }
+
 static IOReturn dataFlush() {
  return dataIo(B5qData::Direction::Sync,0,0,nullptr);
 }
@@ -147,6 +118,15 @@ static bool b5qDataWaitReady() {
  }
  return false;
 }
+// Shared upstream slot pool; the caller must first validate its own window.
+// Native container mode uses the upstream RamBlock store interface, not the
+// legacy B5QDATA1 provider or its fixed Data UUID.
+static bool b5qDataAllocate() {
+ // Window proof precedes this call; the shared upstream writer checks it
+ // on every command. Native and legacy Data use the same pooled transport.
+ return dataVolume.valid&&hostStoreOpen(dataVolume.first,dataVolume.blocks);
+}
+
 static bool b5qDataStart(IOService *provider) {
  uint8_t header[4096],rootHeader[4096],hash[32];
  if(host.lun!=0 || !B5qData::validIdentity(dataIdentity,host.capacity[host.lun]) ||
@@ -154,27 +134,46 @@ static bool b5qDataStart(IOService *provider) {
     !equal(hash,B5qData::rootHeaderSha,32))return false;
  uint8_t cdb[16];if(!readCdb(cdb,dataIdentity.first,1) || command(host.lun,cdb,4096,header)!=0 ||
     !B5qData::open(header,dataIdentity,host.capacity[host.lun],dataVolume))return false;
- if(!vr_xnu_crypto.sha256(header,4096,dataSeedDigest))return false;
- // UFSHCI CAP.NUTRS is encoded as number of slots minus one.
- if((read32(host.hc,0)&31)<1)return false;
- dataMemory=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
-  static_cast<IOOptionBits>(kIODirectionInOut)|static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous)|
-  static_cast<IOOptionBits>(kIOMemoryMapperNone),dmaBytes,4096);
- if(!dataMemory)return false;dataDma=static_cast<uint8_t *>(dataMemory->getBytesNoCopy());
- if(dataMemory->prepare(kIODirectionInOut)!=kIOReturnSuccess)return false;
- IOByteCount contiguous=0;dataPhysical=dataMemory->getPhysicalSegment(0,&contiguous,kIOMemoryMapperNone);
- if(!dataDma || !dataPhysical || (dataPhysical&4095) || contiguous<dmaBytes ||
-    dataPhysical>UINT64_MAX-dmaBytes || (!(read32(host.hc,0)&(1U<<24)) && dataPhysical+dmaBytes>0x100000000ULL) ||
-    (dataPhysical<host.physical+dmaBytes && host.physical<dataPhysical+dmaBytes))return false;
+ if(!vr_xnu_crypto.sha256(header,4096,dataSeedDigest) || !b5qDataAllocate())return false;
  if(dataIo(B5qData::Direction::Read,0,1,header) || !equal(header+32,"NXSB",4) ||
     le32(header+36)!=4096 || le64(header+40)!=dataVolume.blocks || !equal(header+72,dataVolume.container,16))return false;
  auto *disk=new B5qDataBlock;
  if(!disk || !disk->init(static_cast<OSDictionary *>(nullptr)) || !disk->attach(provider) || !disk->start(provider))return false;
- IOLog("B5qData: mode=%u LUN=0 window=[%llu,%llu] blocks=%llu tag=1 FUA=1 writable=1\n",
+ IOLog("B5qData: mode=%u LUN=0 window=[%llu,%llu] blocks=%llu pooled=1 FUA=1 writable=1\n",
   dataIdentity.mode,(unsigned long long)dataVolume.first,(unsigned long long)dataIdentity.last,(unsigned long long)dataVolume.blocks);
  return true;
 }
 }
 extern "C" int b5q_ufs_shutdown_status(void) {
  return dataRequested?int(__atomic_load_n(&dataFlushed,__ATOMIC_ACQUIRE)):1;
+}
+// Native RamBlock replaces B5qDataBlock as the disk provider. Keep a separate
+// power-tree child so shutdown still stops the journal and flushes the store
+// before B5qPower checks dataFlushed at the platform transition.
+class B5qNativeStorePower:public IOService {
+ OSDeclareDefaultStructors(B5qNativeStorePower)
+public:
+ bool start(IOService *provider) override {
+  if(!IOService::start(provider))return false;
+  PMinit();
+  auto *power=IOService::getPMRootDomain();
+  if(!power || power->addPowerChild(this)!=kIOReturnSuccess){PMstop();return false;}
+  registerService();return true;
+ }
+ void systemWillShutdown(IOOptionBits specifier) override {
+  __atomic_store_n(&nabu_log_stopping,true,__ATOMIC_RELEASE);
+  IOReturn status=dataFlush();
+  IOLog("B5qUfs: native shutdown flush=%x specifier=%x\n",status,specifier);
+  IOService::systemWillShutdown(specifier);
+ }
+ void free() override {PMstop();IOService::free();}
+};
+OSDefineMetaClassAndStructors(B5qNativeStorePower,IOService)
+static bool b5qNativeStorePowerStart(IOService *provider) {
+ auto *service=new B5qNativeStorePower;
+ if(!service)return false;
+ if(!service->init()){service->release();return false;}
+ if(!service->attach(provider)){service->release();return false;}
+ if(!service->start(provider)){service->detach(provider);service->release();return false;}
+ service->release();return true;
 }

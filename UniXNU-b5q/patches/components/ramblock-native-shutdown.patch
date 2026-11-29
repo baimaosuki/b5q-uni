@@ -1,0 +1,16 @@
+diff --git a/NativeRamBlock.cpp b/NativeRamBlock.cpp
+--- a/NativeRamBlock.cpp
++++ b/NativeRamBlock.cpp
+@@ -339,7 +339,11 @@
+   IOReturn doSynchronizeCache() override {
+     if (!online) return kIOReturnNotReady;
+     // Write through: every changed page is on the medium, with its bitmap bit, before its write completed (PersistOverlay.h).
+-    if (!writeBack) return kIOReturnSuccess;
++    if (!writeBack) {
++      if (direct && &native_ufs_store_sync)
++        return native_ufs_store_sync() ? kIOReturnSuccess : kIOReturnIOError;
++      return kIOReturnSuccess;
++    }
+     // Write back: the pages written so far, then their bitmap blocks. Barrier and full requests are both served as a full flush.
+     return flushStore(false) ? kIOReturnSuccess : kIOReturnIOError;
+   }

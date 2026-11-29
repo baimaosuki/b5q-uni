@@ -42,9 +42,12 @@ extern "C" void b5q_ram_storage_start(void) {
     bool seed=map && (map->getProperty("PackedRAMDisk") || map->getProperty("RAMDisk"));
     OSSafeReleaseNULL(map);
     unsigned persistent=0;PE_parse_boot_argn("b5q-data-ufs",&persistent,sizeof(persistent));
+    unsigned container=0;PE_parse_boot_argn("root-container",&container,sizeof(container));
+    if(container>1 || (container && (!seed || persistent)))
+        panic("B5qRamStorage: native container requires empty packed seed and no legacy Data mode");
     if(persistent>2)panic("B5qRamStorage: invalid persistent Data mode");
     if(!seed && !persistent)return;
-    if(persistent) {
+    if(persistent || container) {
         if(!b5q_power_ready())panic("B5qPower: persistent Data requires verified PSCI reset/off handler");
         // Six GiB is the target, not a boot prerequisite: firmware reservations
         // and refused outside pages legitimately reduce the usable total.
@@ -53,14 +56,19 @@ extern "C" void b5q_ram_storage_start(void) {
               (unsigned long long)max_mem,(unsigned long long)minimum,(unsigned long long)(6ULL<<30));
         IOLog("B5qMemory: outside adopted=%u refused=%u pages\n",ml_outside_memory_pages,ml_outside_memory_refused);
         if(max_mem<minimum)panic("B5qMemory: less than required 4.5 GiB usable physical RAM");
-        if(seed)panic("B5qMemory: persistent profile must not load a RAM Data seed");
+        if(seed && !container)panic("B5qMemory: persistent profile must not load a RAM Data seed");
     }
     IOService *provider=IOService::getResourceService();
     IOService *disk=seed?OSDynamicCast(IOService,OSMetaClass::allocClassWithName("NativeRamBlock")):nullptr;
-    if(!provider || (seed && (!disk || !disk->init() || !disk->attach(provider) || !disk->start(provider))))
+    if(!provider || (seed && !container && (!disk || !disk->init() || !disk->attach(provider) || !disk->start(provider))))
         panic("B5qRamStorage: RAM seed start failed");
     status=OSKextLoadKextWithIdentifier("com.apple.filesystems.apfs");
     if(status!=kOSReturnSuccess)panic("B5qRootStorage: APFS load %x",status);
     b5q_ufs_start(provider);
-    IOLog("B5qRamStorage: Data=%s root=authenticated-read-only\n",persistent?"persistent-UFS":"volatile-RAM");
+    // RamBlock#5's publication thread may run immediately if IOBSD is ready.
+    // Its native_ufs_store_* geometry must be installed before start().
+    if(container && (!disk || !disk->init() || !disk->attach(provider) || !disk->start(provider)))
+        panic("B5qRamStorage: native persistent container start failed");
+    IOLog("B5qRamStorage: Data=%s root=%s\n",container?"native-APFS":persistent?"persistent-UFS":"volatile-RAM",
+      container?"read-only-unsealed-development":"authenticated-read-only");
 }

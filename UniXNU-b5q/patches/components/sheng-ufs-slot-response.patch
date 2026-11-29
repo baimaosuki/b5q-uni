@@ -1,0 +1,12 @@
+diff --git a/RootCommands.h b/RootCommands.h
+--- a/RootCommands.h
++++ b/RootCommands.h
+@@ -311,7 +311,7 @@
+     else if (senseLength >= 4 && ((sense[0] & 0x7f) == 0x72 || (sense[0] & 0x7f) == 0x73))
+       gRootDiagnostic.sense = (uint32_t (sense[1] & 15) << 16) | (uint32_t (sense[2]) << 8) | sense[3];
+   }
+-  if (!*scsiStatus && ((rsp[1] & 0x60) || gRootDiagnostic.residual)) return hostProtocolError (6);
++  if (!*scsiStatus && ((rsp[1] & 0x60) || loadBe32 (rsp + 12))) return hostProtocolError (6);
+   IOReturn result = *scsiStatus == 0 ? kIOReturnSuccess : kIOReturnNotReady;
+   gRootDiagnostic.result = static_cast<uint32_t> (result);
+   return result;

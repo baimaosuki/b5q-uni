@@ -1,0 +1,31 @@
+diff --git a/NativeRamBlock.cpp b/NativeRamBlock.cpp
+--- a/NativeRamBlock.cpp
++++ b/NativeRamBlock.cpp
+@@ -2,6 +2,7 @@
+ #include <IOKit/IOLib.h>
+ #include <IOKit/storage/IOBlockStorageDevice.h>
+ #include <IOKit/storage/IOStorageDeviceCharacteristics.h>
++#include <IOKit/storage/IOStorageProtocolCharacteristics.h>
+ #include <IOKit/IODeviceTreeSupport.h>
+ #include <libkern/c++/OSData.h>
+ #include <libkern/c++/OSDictionary.h>
+@@ -458,6 +459,19 @@
+   // The medium is memory or, with the persistent store, flash: neither seeks. IOMediaBSDClient answers DKIOCISSOLIDSTATE from this
+   // dictionary, found from any media above this device; without it XNU treats the disk as rotating (the swap thresholds of a hard
+   // disk when the swap files live here, throttle periods, read-ahead and page-in cluster sizes, the mount's MNTK_SSD).
++  // Selected ShengUfs marks its physical-store provider Internal/Virtual.
++  // Apply that same generic property to RamBlock#5's native container.
++  if (rootContainer()) {
++    OSDictionary *protocol = OSDictionary::withCapacity(2);
++    OSString *location = OSString::withCString(kIOPropertyInternalKey);
++    OSString *interconnect = OSString::withCString(kIOPropertyPhysicalInterconnectTypeVirtual);
++    bool identified = protocol && location && interconnect &&
++        protocol->setObject(kIOPropertyPhysicalInterconnectLocationKey, location) &&
++        protocol->setObject(kIOPropertyPhysicalInterconnectTypeKey, interconnect) &&
++        setProperty(kIOPropertyProtocolCharacteristicsKey, protocol);
++    OSSafeReleaseNULL(interconnect); OSSafeReleaseNULL(location); OSSafeReleaseNULL(protocol);
++    if (!identified) return false;
++  }
+   OSDictionary *characteristics = OSDictionary::withCapacity(1);
+   OSString *medium = OSString::withCString(kIOPropertyMediumTypeSolidStateKey);
+   if (characteristics && medium && characteristics->setObject(kIOPropertyMediumTypeKey, medium)) {

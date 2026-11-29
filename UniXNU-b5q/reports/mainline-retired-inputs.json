@@ -1,0 +1,130 @@
+[
+  {
+    "path": "UniXNU-b5q/patches/tools/b5q-review18-presenter.patch",
+    "sha256": "6080a9751e05d029e8674fe6a5fe466760ade6a20dcf6e50a71af99012317dd8",
+    "bytes": 9720,
+    "replacement": "Selected upstream AdrenoMetal a4f768f6, GopFramebuffer96c18349, Mesa ordered manifest at UniXNU47657585; board rotation retained separately",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  },
+  {
+    "path": "UniXNU-b5q/patches/tools/b5q-review21-metal-family-cache.patch",
+    "sha256": "47e1d264a876e7c41efef77413178fec15ed46554b9217d8009a15b7e19130cf",
+    "bytes": 3983,
+    "replacement": "Selected upstream AdrenoMetal a4f768f6, GopFramebuffer96c18349, Mesa ordered manifest at UniXNU47657585; board rotation retained separately",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  },
+  {
+    "path": "UniXNU-b5q/patches/tools/b5q-review22-metal-memory.patch",
+    "sha256": "191bcedd7581048d88a81ed0012d0ecac82c5bb1ad20936831961adb720b9813",
+    "bytes": 12384,
+    "replacement": "Selected upstream AdrenoMetal a4f768f6, GopFramebuffer96c18349, Mesa ordered manifest at UniXNU47657585; board rotation retained separately",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  },
+  {
+    "path": "UniXNU-b5q/patches/tools/b5q-review23-metal-diagnostics.patch",
+    "sha256": "b9dd4d7d9467604f43cf694a70ecaf703b342beaf4d897e69876e7de770a514c",
+    "bytes": 16894,
+    "replacement": "Selected upstream AdrenoMetal a4f768f6, GopFramebuffer96c18349, Mesa ordered manifest at UniXNU47657585; board rotation retained separately",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  },
+  {
+    "path": "UniXNU-b5q/patches/tools/b5q-review24-metal-memory-slim.patch",
+    "sha256": "53092ba395184718eba5bb5a1de25472743ef6fb1902d1a0c74bc1ce6911657a",
+    "bytes": 22358,
+    "replacement": "Selected upstream AdrenoMetal a4f768f6, GopFramebuffer96c18349, Mesa ordered manifest at UniXNU47657585; board rotation retained separately",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  },
+  {
+    "path": "UniXNU-b5q/patches/tools/b5q-review25-metal-capabilities.patch",
+    "sha256": "21c2bc7c29dfc37ad9c086ec85be3ab3654104def2f91d91a066a708ebbf0337",
+    "bytes": 1595,
+    "replacement": "Selected upstream AdrenoMetal a4f768f6, GopFramebuffer96c18349, Mesa ordered manifest at UniXNU47657585; board rotation retained separately",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  },
+  {
+    "path": "UniXNU-b5q/patches/tools/b5q-review26-icon-diagnostics.patch",
+    "sha256": "1cf6fed3a32ba4bc6a812f25a58f0a133be33ca697c0891e761443851366571e",
+    "bytes": 2754,
+    "replacement": "Selected upstream AdrenoMetal a4f768f6, GopFramebuffer96c18349, Mesa ordered manifest at UniXNU47657585; board rotation retained separately",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  },
+  {
+    "path": "UniXNU-b5q/patches/tools/b5q-upstream-m2v-sync.patch",
+    "sha256": "51b0182fae19ca9a1aa1fa58fd8a924a28dce88c8ee9624e79730bfcfbde353a",
+    "bytes": 966233,
+    "replacement": "Selected upstream AdrenoMetal a4f768f6, GopFramebuffer96c18349, Mesa ordered manifest at UniXNU47657585; board rotation retained separately",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  },
+  {
+    "path": "UniXNU-b5q/patches/tools/b5q-m2v-upstream-mesa-sysctl.patch",
+    "sha256": "ff0d81e0cb245514ff1ffeb64d8db5ef0e391884108e9e1f1b4ff63b5240417d",
+    "bytes": 1574,
+    "replacement": "Selected upstream AdrenoMetal a4f768f6, GopFramebuffer96c18349, Mesa ordered manifest at UniXNU47657585; board rotation retained separately",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  },
+  {
+    "path": "UniXNU-b5q/patches/tools/b5q-m2v-upstream-turnip-opt-b1.patch",
+    "sha256": "33e846f08dbd1e6957d906e75d54e9015743a278a7c1766e0df6f9eeaae61417",
+    "bytes": 919,
+    "replacement": "Selected upstream AdrenoMetal a4f768f6, GopFramebuffer96c18349, Mesa ordered manifest at UniXNU47657585; board rotation retained separately",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  },
+  {
+    "path": "UniXNU-b5q/patches/tools/b5q-review28-swap-completion.patch",
+    "sha256": "afcf2bddc9232cafb31fde6dd13ee7a93f2059579bad130ed5da62d7590274b3",
+    "bytes": 9733,
+    "replacement": "Selected upstream AdrenoMetal a4f768f6, GopFramebuffer96c18349, Mesa ordered manifest at UniXNU47657585; board rotation retained separately",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  },
+  {
+    "path": "UniXNU-b5q/patches/tools/b5q-review18-gop.patch",
+    "sha256": "b11e8bca6837a353bb73a93de647e2883889f6977102168b18ffeda5289e5dd7",
+    "bytes": 14183,
+    "replacement": "b5q-samsung-panel-gop.patch: physical Samsung rotation/color only, generic queue ownership remains selected upstream",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  },
+  {
+    "path": "UniXNU-b5q/patches/tools/b5q-review25-gop-srgb.patch",
+    "sha256": "187af4ed788d1959527670ae8c4081d096c3b0af99c338314ae2b439ab5e85dd",
+    "bytes": 1712,
+    "replacement": "b5q-samsung-panel-gop.patch: physical Samsung rotation/color only, generic queue ownership remains selected upstream",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  },
+  {
+    "path": "UniXNU-b5q/patches/tools/b5q-review26-gop-profile.patch",
+    "sha256": "28057ac9dbf139bb0055a7bac7e22805a631ece983cbb9475ff5972be020d1b8",
+    "bytes": 48732,
+    "replacement": "b5q-samsung-panel-gop.patch: physical Samsung rotation/color only, generic queue ownership remains selected upstream",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  },
+  {
+    "path": "UniXNU-b5q/package/B5qBacklightMode.m",
+    "sha256": "c81b19853ece7979c05a89cf1dd4db0dc58982e800a61dc095a37c19765635f1",
+    "bytes": 1509,
+    "replacement": "native selected macos-corebrightness-physical-blcontrol.patch",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  },
+  {
+    "path": "UniXNU-b5q/scripts/b5q_brightness.py",
+    "sha256": "e26570dc95f79bb98314c5c3191e0750d25941516c83e5d6eaff3e23261408ca",
+    "bytes": 3917,
+    "replacement": "native selected macos-corebrightness-physical-blcontrol.patch",
+    "status": "REMOVED_FROM_BUILD_AND_WORKSPACE",
+    "history_commit": "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
+  }
+]

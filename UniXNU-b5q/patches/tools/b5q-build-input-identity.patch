@@ -1,0 +1,12 @@
+diff --git a/scripts/build-adreno-metal-plugin.py b/scripts/build-adreno-metal-plugin.py
+--- a/scripts/build-adreno-metal-plugin.py
++++ b/scripts/build-adreno-metal-plugin.py
+@@ -44,7 +44,7 @@
+         '-fstack-protector-strong']
+ source_hash = hashlib.sha256()
+ for path in sorted((ROOT / 'drivers/AdrenoMetal').rglob('*')):
+-    if path.is_file() and '.git' not in path.parts and path.relative_to(ROOT / 'drivers/AdrenoMetal').parts[0] != 'tools' and path.suffix in ('.h','.mm','.cpp','.rs','.patch'):
++    if path.is_file() and '.git' not in path.parts and path.relative_to(ROOT / 'drivers/AdrenoMetal').parts[0] != 'tools' and path.suffix in ('.h','.mm','.cpp','.rs','.patch','.ll'):
+         source_hash.update(str(path.relative_to(ROOT / 'drivers/AdrenoMetal')).encode())
+         source_hash.update(path.read_bytes())
+ metal_build_id = source_hash.hexdigest()

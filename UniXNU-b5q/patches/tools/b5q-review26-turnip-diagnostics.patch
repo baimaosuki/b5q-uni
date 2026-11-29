@@ -35,10 +35,10 @@ diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.
  
  #include "tu_device.h"
 +#include "b5q_darwin_memory_log.h"
+ #include <stdlib.h>
  
  #include "drm-uapi/drm_fourcc.h"
- #include "git_sha1.h"
-@@ -3517,6 +3518,8 @@
+@@ -3524,6 +3525,8 @@
     if (mem_heap_used > mem_heap->size) {
        p_atomic_add(&mem_heap->used, -bo->size);
        const uint64_t requested_bytes = bo->size;
@@ -47,7 +47,7 @@ diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.
        tu_bo_finish(dev, bo);
        return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
                         "NativeAdreno allocation: stage=heap-charge used=%llu heap=%llu bytes=%llu",
-@@ -3585,7 +3588,10 @@
+@@ -3592,7 +3595,10 @@
  
     if (!mem->lazy) {
        result = tu_add_to_heap(device, mem->bo);
@@ -59,7 +59,7 @@ diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.
  
        if (result != VK_SUCCESS) {
           vk_object_free(&device->vk, NULL, mem);
-@@ -3680,6 +3686,9 @@
+@@ -3687,6 +3693,9 @@
     struct tu_memory_heap *mem_heap = &device->physical_device->heap;
     uint64_t mem_heap_used = p_atomic_read(&mem_heap->used);
     if (mem_heap_used > mem_heap->size) {
@@ -69,7 +69,7 @@ diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.
        return vk_errorf(device, VK_ERROR_OUT_OF_DEVICE_MEMORY,
           "NativeAdreno allocation: stage=heap-precheck used=%llu heap=%llu bytes=%llu type=%u",
           (unsigned long long)mem_heap_used, (unsigned long long)mem_heap->size,
-@@ -3790,7 +3799,10 @@
+@@ -3797,7 +3806,10 @@
  
     if (result == VK_SUCCESS && !mem->lazy) {
        result = tu_add_to_heap(device, mem->bo);
@@ -81,7 +81,7 @@ diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.
     }
  
     if (result != VK_SUCCESS) {
-@@ -3896,7 +3908,7 @@
+@@ -3903,7 +3915,7 @@
           result = tu_add_to_heap(dev, mem->bo);
  
           if (result != VK_SUCCESS) {
@@ -93,7 +93,7 @@ diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.
 diff --git a/src/freedreno/vulkan/tu_knl_darwin.cc b/src/freedreno/vulkan/tu_knl_darwin.cc
 --- a/src/freedreno/vulkan/tu_knl_darwin.cc
 +++ b/src/freedreno/vulkan/tu_knl_darwin.cc
-@@ -30,6 +30,7 @@
+@@ -31,6 +31,7 @@
  #include "tu_cmd_buffer.h"
  #include "tu_cs.h"
  #include "tu_device.h"
@@ -101,7 +101,7 @@ diff --git a/src/freedreno/vulkan/tu_knl_darwin.cc b/src/freedreno/vulkan/tu_knl
  #include "tu_dynamic_rendering.h"
  #include "tu_knl.h"
  #include "tu_queue.h"
-@@ -575,7 +576,8 @@
+@@ -704,7 +705,8 @@
     } else {
        // A failed metadata allocation must leave the existing tree unchanged.
        if (!darwin_va_add(va, begin, size)) {
@@ -111,7 +111,7 @@ diff --git a/src/freedreno/vulkan/tu_knl_darwin.cc b/src/freedreno/vulkan/tu_knl
           return;
        }
     }
-@@ -626,13 +628,9 @@
+@@ -755,13 +757,9 @@
        *iova = darwin_va_alloc(va, size, os_page_size, false);
     }
     if (!*iova) {
@@ -128,7 +128,7 @@ diff --git a/src/freedreno/vulkan/tu_knl_darwin.cc b/src/freedreno/vulkan/tu_knl
     }
     pthread_mutex_unlock(&darwin_process_va_lock);
     return *iova ? VK_SUCCESS : VK_ERROR_OUT_OF_DEVICE_MEMORY;
-@@ -889,6 +887,8 @@
+@@ -1112,6 +1110,8 @@
     if (cleanup == KERN_SUCCESS) {
        if (own_iova)   /* a lazy BO's range is its sparse VMA's, which frees it */
           darwin_free_iova(dev, iova, size);
@@ -137,7 +137,7 @@ diff --git a/src/freedreno/vulkan/tu_knl_darwin.cc b/src/freedreno/vulkan/tu_knl
        return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY, "BoMap failed: 0x%x", map_error);
     }
     /* A failed map may have modified tables. Unknown cleanup never authorizes
-@@ -991,6 +991,8 @@
+@@ -1218,6 +1218,8 @@
              if (any)
                 continue;
           }
@@ -146,7 +146,7 @@ diff --git a/src/freedreno/vulkan/tu_knl_darwin.cc b/src/freedreno/vulkan/tu_knl
           return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY, "BoAlloc failed: 0x%x", kr);
        }
  
-@@ -1058,8 +1060,11 @@
+@@ -1297,8 +1299,11 @@
     if (!(dw.params.flags & NativeAdrenoParamsHostImport))
        return vk_error(dev, VK_ERROR_INVALID_EXTERNAL_HANDLE);
     VkResult collected = darwin_collect_retired(dev);

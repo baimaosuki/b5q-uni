@@ -44,7 +44,7 @@ def prepare_component(component,package,out):
     """Copy locked build inputs and substitute only the two exact build hooks."""
     component,package,out=map(Path,(component,package,out))
     revision=subprocess.check_output(['git','-C',str(component),'rev-parse','HEAD'],text=True).strip()
-    if revision!='effe4ec5c57cd400a5f818b21c9903fef237edbc':
+    if revision!='a47409377c4f150fa8a92e5c6199a1c9bb376e2b':
         raise ValueError('QcaBluetooth source pin changed')
     out.mkdir(parents=True,exist_ok=True)
     original={}

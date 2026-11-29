@@ -3,6 +3,12 @@
 from pathlib import Path
 import hashlib,json,os,subprocess,sys
 R=Path(__file__).resolve().parents[2];W=Path(os.environ.get('B5Q_GATE_WORK',R/'artifacts/b5q-v33d-review2')).resolve();W.mkdir(parents=True,exist_ok=True);os.environ['B5Q_GATE_WORK']=str(W);checks=[]
+# The current mainline has deliberately retired the old review patch/pin and
+# fixed-1023-byte contracts. Select its explicit replacement suite, retaining
+# all legacy assertions below for their original source generation.
+selected=subprocess.check_output(['git','-C',R/'UniXNU','rev-parse','HEAD'],text=True).strip()
+if selected=='47657585ad2b357de7d544e7bd94057d0cef6c13':
+ raise SystemExit(subprocess.run([sys.executable,R/'scripts/b5q-install/pre-ci-mainline.py'],cwd=R).returncode)
 def run(name,command):
  log=W/(name+'.log')
  with log.open('w')as out:r=subprocess.run(list(map(str,command)),cwd=R,stdout=out,stderr=subprocess.STDOUT)

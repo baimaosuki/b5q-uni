@@ -1,14 +1,19 @@
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -9706,6 +9706,90 @@
- 	printf("owner Data: GPU addon memory release %d\n", native_gpu_addon_released);
+@@ -9174,6 +9174,95 @@
+ 	printf("B5qMedia: audio HAL native status=%d\n", error);
  }
  
 +extern int b5q_launchd_policy_blob(unsigned, const char **, const unsigned char **, size_t *);
 +static int
 +b5q_launchd_policy_prepare(proc_t p, user_addr_t scratch)
 +{
++	unsigned native = 0;
++	if (PE_parse_boot_argn("root-container", &native, sizeof(native)) && native == 1) {
++		printf("B5qLaunchd: native Data defaults installed offline; pre-mount policy writes skipped\n");
++		return 0;
++	}
 +	vfs_context_t ctx = vfs_context_kernel();
 +	const char *dir = "/private/var/db/com.apple.xpc.launchd";
 +	vnode_t vp = NULLVP;
@@ -90,19 +95,17 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +}
 +
  static int
- native_owner_macos_data_prepare(proc_t p, user_addr_t scratch)
+ load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path, user_addr_t envp)
  {
-@@ -9775,6 +9859,10 @@
- #ifdef XNU_OWNER_APP_VOLUME_UUID
- 	if (!error) native_owner_macos_app_cryptex(p, scratch);
+@@ -9323,6 +9407,8 @@
+ 	boot_progress_stage("root container prepare returned");
+ 	if (cache_error) panic("root container prepare failed: %d", cache_error);
  #endif
-+	if (!error) {
-+		const int policy_error = b5q_launchd_policy_prepare(p, scratch);
-+		printf("B5qLaunchd: stage=before-launchd result=%d boot-continues=1\n", policy_error);
-+	}
- 	if (!error) native_owner_macos_gpu_addon(p, scratch);
- 	if (!error) native_owner_macos_addon_sbin(p, scratch);
- 	if (!error) b5q_wireless_runtime_prepare(p, scratch);
++	const int b5q_policy_error = b5q_launchd_policy_prepare(p, (user_addr_t)scratch_addr);
++	printf("B5qLaunchd: stage=before-launchd result=%d boot-continues=1\n", b5q_policy_error);
+ 	b5q_wireless_runtime_prepare(p, (user_addr_t)scratch_addr);
+ 	b5q_media_runtime_prepare();
+ #if defined(XNU_OWNER_DATA_MOUNT) && XNU_OWNER_DATA_MOUNT
 diff --git a/osfmk/kern/host.c b/osfmk/kern/host.c
 --- a/osfmk/kern/host.c
 +++ b/osfmk/kern/host.c

@@ -181,6 +181,9 @@ void phyInit() {
         volatile uint32_t *reg = gPhy.va + w.offset / 4;
         *reg = (*reg & ~(uint32_t)w.mask) | w.value;
         barrier();
+        // Samsung msm_eusb2_phy_init: POR must settle for10us before
+        // enabling COMMON0 and programming the PLL.
+        if(w.offset==0x50 && (w.value&0x02))IODelay(10);
     }
 }
 // dwc3_qcom_select_utmi_clk: no PIPE clock until the QMP PHY runs.
@@ -337,7 +340,7 @@ class QcomDwc3Nub : public IOService {
     struct Slot {
         IOInterruptAction action=nullptr;OSObject *target=nullptr;void *refcon=nullptr;
         bool enabled=false;uint32_t inFlight=0;uint8_t logged=0;
-    } slots[3];
+    } slots[1];
     static bool ensureLock(){
         if(__atomic_load_n(&gInterruptLock,__ATOMIC_ACQUIRE))return true;
         auto *made=IOSimpleLockAlloc();if(!made)return false;
@@ -366,18 +369,17 @@ class QcomDwc3Nub : public IOService {
     void unmaskLocked(){
         if(gActiveNub==this)armcpu_spi_mask(kIrq,gIrqStormed||!slots[0].enabled);
     }
-    void drain(unsigned source=3){
+    void drain(){
         for(;;){
             const auto state=IOSimpleLockLockDisableInterrupt(gInterruptLock);
-            const bool idle=source<3?slots[source].inFlight==0:
-                slots[0].inFlight==0&&slots[1].inFlight==0&&slots[2].inFlight==0;
+            const bool idle=slots[0].inFlight==0;
             IOSimpleLockUnlockEnableInterrupt(gInterruptLock,state);
             if(idle)return;IOSleep(1);
         }
     }
 public:
-    unsigned maxSources=1;
-    bool validSource(int source)const{return source>=0&&unsigned(source)<maxSources&&source<3;}
+    static constexpr unsigned maxSources=1;
+    bool validSource(int source)const{return source==0;}
     static void route(QcomDwc3Nub *nub) {
         armcpu_spi_mask(kIrq,true);
         if(!ensureLock())return;
@@ -400,7 +402,6 @@ public:
         Slot &slot=slots[source];
         if(slot.action||slot.inFlight||(source==0&&gLineAttaching)){IOSimpleLockUnlockEnableInterrupt(gInterruptLock,state);return kIOReturnNoResources;}
         owner->retain();slot.target=owner;slot.refcon=context;slot.action=handler;slot.enabled=false;
-        const bool report=maxSources==3&&!(slot.logged&1);slot.logged|=1;
         if(source==0)gIrqSecond=second;
         const bool attach=source==0&&!gLineAttached;if(attach)gLineAttaching=true;
         IOSimpleLockUnlockEnableInterrupt(gInterruptLock,state);
@@ -411,7 +412,6 @@ public:
         if(result==kIOReturnSuccess&&source==0)unmaskLocked();
         IOSimpleLockUnlockEnableInterrupt(gInterruptLock,ready);
         if(result!=kIOReturnSuccess){unregisterInterrupt(source);return kIOReturnNoResources;}
-        if(report)IOLog("qcom-dwc3: host-irq-slot source=%u reg=%u en=%u max=%u\n",unsigned(source),1u,0u,maxSources);
         return kIOReturnSuccess;
     }
     IOReturn unregisterInterrupt(int source) override {
@@ -421,7 +421,7 @@ public:
         Slot &slot=slots[source];slot.enabled=false;if(source==0)unmaskLocked();auto *old=slot.target;
         slot.action=nullptr;slot.target=nullptr;slot.refcon=nullptr;
         IOSimpleLockUnlockEnableInterrupt(gInterruptLock,state);
-        drain(unsigned(source));OSSafeReleaseNULL(old);return kIOReturnSuccess;
+        drain();OSSafeReleaseNULL(old);return kIOReturnSuccess;
     }
     IOReturn enableInterrupt(int source) override {
         if(!validSource(source))return kIOReturnNoInterrupt;
@@ -429,9 +429,7 @@ public:
         const auto state=IOSimpleLockLockDisableInterrupt(gInterruptLock);
         Slot &slot=slots[source];const bool allowed=(source!=0||!gIrqStormed)&&slot.action;
         slot.enabled=allowed;if(source==0)unmaskLocked();
-        const bool report=maxSources==3&&allowed&&!(slot.logged&2);slot.logged|=allowed?2:0;
         IOSimpleLockUnlockEnableInterrupt(gInterruptLock,state);
-        if(report)IOLog("qcom-dwc3: host-irq-slot source=%u reg=%u en=%u max=%u\n",unsigned(source),1u,1u,maxSources);
         return allowed?kIOReturnSuccess:kIOReturnNotReady;
     }
     IOReturn disableInterrupt(int source) override {
@@ -441,29 +439,7 @@ public:
         slots[source].enabled=false;if(source==0)unmaskLocked();IOSimpleLockUnlockEnableInterrupt(gInterruptLock,state);
         return kIOReturnSuccess;
     }
-    // Software-only slots: inFlight masks recursion without holding the lock
-    // over Apple's callback. Callback disable/enable changes remain effective.
-    B5qUsbIrq::Delivery deliverSource(uint32_t source) {
-        if(source==0||!validSource(int(source)))return B5qUsbIrq::Delivery::BadSource;
-        if(!ensureLock())return B5qUsbIrq::Delivery::NotEnabled;
-        const auto state=IOSimpleLockLockDisableInterrupt(gInterruptLock);
-        Slot &slot=slots[source];
-        B5qUsbIrq::Delivery result=B5qUsbIrq::Delivery::Delivered;
-        if(!slot.action)result=B5qUsbIrq::Delivery::NotRegistered;
-        else if(slot.inFlight)result=B5qUsbIrq::Delivery::BusyInFlight;
-        else if(gActiveNub!=this||!slot.enabled)result=B5qUsbIrq::Delivery::NotEnabled;
-        if(result!=B5qUsbIrq::Delivery::Delivered){
-            IOSimpleLockUnlockEnableInterrupt(gInterruptLock,state);return result;
-        }
-        ++slot.inFlight;
-        OSObject *owner=slot.target;IOInterruptAction callback=slot.action;void *context=slot.refcon;
-        IOSimpleLockUnlockEnableInterrupt(gInterruptLock,state);
-        callback(owner,context,this,int(source));
-        const auto done=IOSimpleLockLockDisableInterrupt(gInterruptLock);
-        --slot.inFlight;
-        IOSimpleLockUnlockEnableInterrupt(gInterruptLock,done);
-        return B5qUsbIrq::Delivery::Delivered;
-    }
+
 };
 OSDefineMetaClassAndStructors(QcomDwc3Nub, IOService)
 
@@ -810,7 +786,7 @@ bool gForceHost;
 constexpr unsigned kXhciRegisterBytes=0x8000; // same bounded host window as makeHost()
 constexpr uint32_t kGctlDisableClockGating=1u;
 constexpr uint32_t kUsb2EnableLpm=1u<<8,kUsb2SuspendPhy=1u<<6,kUsb3SuspendPhy=1u<<17;
-constexpr uint32_t kGuctlSprsCtrlTransEn=1u<<17,kGuctl1Host=(1u<<21)|(1u<<8),kGuctl2Host=1u<<16;
+constexpr uint32_t kGuctl2ResetActiveBitLater=1u<<14;
 constexpr uint32_t kUsbPortDebugOptions=0u;
 constexpr uint32_t kUsbHostDebugOptions=0u;
 static uint32_t usbDebugMask(bool host){unsigned enabled=0;PE_parse_boot_argn("usb-debug",&enabled,sizeof enabled);return enabled==1?(host?0x4000015du:0x40000119u):(host?kUsbHostDebugOptions:kUsbPortDebugOptions);}
@@ -820,85 +796,18 @@ QcomDwc3Nub *gDeviceNub, *gHostNub;
 QcomDwc3Xhci *gHost;
 uint32_t gHostEpoch;
 bool gFirstCc27Seen=false;
-static thread_t gHostIrqThread;
-static volatile bool gHostIrqStop, gHostIrqRunning;
-static B5qUsbIrq::Bridge gHostIrqBridge;
-static void hostIrqBridge(void *, wait_result_t) {
-    thread_set_thread_name(current_thread(),"b5q-usb-irq");
-    __atomic_store_n(&gHostIrqRunning,true,__ATOMIC_RELEASE);
-    unsigned logged=0;
-    while(!__atomic_load_n(&gHostIrqStop,__ATOMIC_ACQUIRE)){
-        if(!gHost||!gHostNub||gCoreRole!=kRoleHost||!gXhciRegs.va)break;
-        const unsigned rt=gXhciRegs.va[0x18/4]&~31u;
-        auto read=[](unsigned off){return gXhciRegs.va[off/4];};
-        B5qUsbIrq::Snapshot ir1{},ir2{};
-        const bool have1=B5qUsbIrq::snapshot(rt,1,kXhciRegisterBytes,read,ir1);
-        const bool have2=B5qUsbIrq::snapshot(rt,2,kXhciRegisterBytes,read,ir2);
-        if(!have1&&!have2){IOSleep(1);continue;}
-        const bool active1 = have1 && (ir1.iman & 3u) == 3u;
-        const bool active2 = have2 && (ir2.iman & 3u) == 3u;
-        const bool active=active1||active2;
-        // Thread context, before the secondary callback advances ERDP or
-        // clears failed slot/EP0 contexts. No logging or mapping in the IRQ.
-        captureHostFailures(0);
-        if(active1)captureHostFailures(1);
-        if(!active){
-            gHostIrqBridge.idle();
-            const unsigned op=gXhciRegs.va[0]&255u;
-            const bool connected=op<=kXhciRegisterBytes-0x414u&&
-              ((gXhciRegs.va[(op+0x400)/4]|gXhciRegs.va[(op+0x410)/4])&1u);
-            IOSleep(connected?gHostIrqBridge.intervalMs():20u);continue;
-        }
-        if (active1) ++gHostIrqBridge.ir1;
-        if (active2) ++gHostIrqBridge.ir2;
-        const auto d1=active1?gHostNub->deliverSource(1):B5qUsbIrq::Delivery::NotEnabled;
-        const auto d2=active2?gHostNub->deliverSource(2):B5qUsbIrq::Delivery::NotEnabled;
-        const bool justThrottled=gHostIrqBridge.noteSources(active1,ir1.erdp,d1,active2,ir2.erdp,d2);
-        if(logged<16){
-            ++logged;
-            const unsigned op = gXhciRegs.va[0] & 0xffu;
-            const unsigned usbSts = ((op & 3u) == 0u && op <= kXhciRegisterBytes - 8u) ?
-                gXhciRegs.va[(op + 4u) / 4u] : 0xffffffffu;
-            IOLog("qcom-dwc3: host-ir-bridge #%u ir1_iman=%x ir2_iman=%x er1=%llx er2=%llx sts=%x d1=%u d2=%u result=%u/%u\n",
-                logged,have1?ir1.iman:0u,have2?ir2.iman:0u,have1?ir1.erdp:0ULL,have2?ir2.erdp:0ULL,
-                usbSts,gHostIrqBridge.ir1Delivered,gHostIrqBridge.ir2Delivered,unsigned(d1),unsigned(d2));
-        }
-        if(justThrottled)IOLog("qcom-dwc3: host-ir-bridge backoff ir1_iman=%x ir2_iman=%x misses=%u\n",
-            have1?ir1.iman:0u,have2?ir2.iman:0u,gHostIrqBridge.misses);
-        IOSleep(gHostIrqBridge.intervalMs());
-    }
-    __atomic_store_n(&gHostIrqRunning,false,__ATOMIC_RELEASE);
-}
-static bool startHostIrqBridge() {
-    if(gHostIrqThread)return true;
-    if(!gHost||!gHostNub||gCoreRole!=kRoleHost||!gXhciRegs.va)return false;
-    __atomic_store_n(&gHostIrqStop,false,__ATOMIC_RELEASE);
-    __atomic_store_n(&gHostIrqRunning,true,__ATOMIC_RELEASE);
-    gHostIrqBridge.idle();
-    thread_t started=nullptr;
-    if(kernel_thread_start(hostIrqBridge,nullptr,&started)!=KERN_SUCCESS){
-        __atomic_store_n(&gHostIrqRunning,false,__ATOMIC_RELEASE);return false;
-    }
-    gHostIrqThread=started;return true;
-}
-static bool stopHostIrqBridge() {
-    if(!gHostIrqThread)return true;
-    __atomic_store_n(&gHostIrqStop,true,__ATOMIC_RELEASE);
-    for(unsigned i=0;i<5000&&__atomic_load_n(&gHostIrqRunning,__ATOMIC_ACQUIRE);i++)IOSleep(1);
-    if(__atomic_load_n(&gHostIrqRunning,__ATOMIC_ACQUIRE)){
-        IOLog("qcom-dwc3: host-ir-bridge stop-timeout\n");return false;
-    }
-    thread_t t=gHostIrqThread;gHostIrqThread=nullptr;thread_deallocate(t);return true;
-}
 void restoreHostGlobals() {
     if(!gGlobals.va)return;
-    auto *gctl=gGlobals.va+0x110/4,*guctl=gGlobals.va+0x12c/4,*guctl1=gGlobals.va+0x11c/4,*guctl2=gGlobals.va+0x60c/4;
+    auto *gctl=gGlobals.va+0x110/4;
     auto *usb2=gGlobals.va+0x200/4,*usb3=gGlobals.va+0x2c0/4;
     *gctl|=kGctlDisableClockGating;
     *usb2&=~(kUsb2SuspendPhy|kUsb2EnableLpm);*usb3&=~kUsb3SuspendPhy;
-    *guctl|=kGuctlSprsCtrlTransEn;
-    *guctl1=(*guctl1&~(7u<<21))|kGuctl1Host;
-    *guctl2|=kGuctl2Host;
+    // Samsung core.c:1095-1104: ENDXFER polling exists only on DWC_usb3
+    // >=3.10a, explicitly not DWC_usb31. b5q reports GSNPSID=33313130.
+    // GUCTL2 is c19c; c60c is GUCTL3 and no dis_split_quirk is in b5q DT.
+    const uint32_t id=gGlobals.va[0x120/4];
+    if((id&0xffff0000u)==0x55330000u && (id&0xffffu)>=0x310au)
+        gGlobals.va[0x19c/4]|=kGuctl2ResetActiveBitLater;
     barrier();
 }
 void wantRole(int role) {
@@ -945,15 +854,11 @@ void leaveRole(int role) {
         // Keep VBUS and all interrupt paths live through Apple's synchronous
         // halt/endpoint teardown. Taking either away first strands its waits.
         dmaDiagnostics("before-host-halt");
-        // The bridge borrows gHostNub and the xHCI mapping. It must be gone
-        // before terminate/release drops either; a stuck thread keeps the
-        // host objects alive rather than risk a use-after-free.
         // Detach the public power children before the host stack tears down;
         // handlePMstop removes them in the PM workloop before terminate.
         releaseHostPortPowerHolds();
         if(!gHostNub){b5q_usb_otg(false);return;}
-        // Retain the child while the bridge borrows it; terminate may drop
-        // the provider's child reference before the bridge has exited.
+        // Retain the child through synchronous termination and the final halt sample.
         static QcomDwc3Xhci *retainedHost;
         if(!retainedHost){
             retainedHost=gHost;if(retainedHost)retainedHost->retain();
@@ -965,11 +870,6 @@ void leaveRole(int role) {
         const unsigned op=gXhciRegs.va?gXhciRegs.va[0]&255u:0;
         const uint32_t cmd=op?gXhciRegs.va[op/4]:0,sts=op?gXhciRegs.va[(op+4)/4]:0;
         IOLog("qcom-dwc3: host-halt cmd=%x sts=%x halted=%u portsc1=%x\n",cmd,sts,!!(sts&1u),op?gXhciRegs.va[(op+0x400)/4]:0);
-        if(!stopHostIrqBridge()){
-            IOLog("qcom-dwc3: host teardown deferred: irq bridge did not stop\n");
-            // Keep retainedHost alive with the existing deferred objects.
-            return;
-        }
         if(retainedHost){retainedHost->release();retainedHost=nullptr;}
         QcomDwc3Nub::route(nullptr);
         b5q_usb_otg(false);
@@ -1022,7 +922,6 @@ void enterHost() {
     OSData *zero = OSData::withBytes(&busNumber,sizeof(busNumber));
     bool done = false;
     if (nub && nub->init() && ranges && zero) {
-        nub->maxSources=3;
         nub->setDeviceMemory(ranges);
         nub->setName("usb-host0");
         nub->setProperty("bus-number", zero);
@@ -1042,7 +941,6 @@ void enterHost() {
     OSSafeReleaseNULL(ranges); OSSafeReleaseNULL(range); OSSafeReleaseNULL(zero);
     if (done) {
         gHostNub = nub;
-        if(!startHostIrqBridge())IOLog("qcom-dwc3: host-ir-bridge unavailable\n");
     }
     else if (nub) {QcomDwc3Nub::route(nullptr); nub->terminate(kIOServiceSynchronous); nub->release();}
 }
@@ -1069,7 +967,7 @@ bool enterRole(int role) {
     IOLog("qcom-dwc3: role=%d power=%u vbus-source=%u external-hub=%u\n",role,cable.power(),source,role==kRoleHost&&cable.power()==1);
     const bool phyReset=followOrientation() || gPhyResetPending;gPhyResetPending=false;
     if(!setCoreRole(role,phyReset)){b5q_usb_otg(false);return false;}
-    IOLog("qcom-dwc3: host-core role=%d orientation=%d phy-reset=%u qmp=%u GCTL=%x GSBUSCFG0=%x GUCTL=%x GUCTL1=%x GUCTL2=%x\n",role,cable.orientation(),phyReset,gSuperSpeed,gGlobals.va[0x110/4],gGlobals.va[0x100/4],gGlobals.va[0x12c/4],gGlobals.va[0x11c/4],gGlobals.va[0x60c/4]);
+    IOLog("qcom-dwc3: host-core role=%d orientation=%d phy-reset=%u qmp=%u GCTL=%x GSBUSCFG0=%x GUCTL=%x GUCTL1=%x GUCTL2=%x\n",role,cable.orientation(),phyReset,gSuperSpeed,gGlobals.va[0x110/4],gGlobals.va[0x100/4],gGlobals.va[0x12c/4],gGlobals.va[0x11c/4],gGlobals.va[0x19c/4]);
     if (role == kRoleHost) {
         vbusOverride(false);
         enterHost();
@@ -1351,6 +1249,7 @@ static void hostChildSummary(IOService *parent,unsigned depth,unsigned &count,ch
     OSSafeReleaseNULL(it);
 }
 void hostStats() {
+    if(gHost && gCoreRole==kRoleHost)captureHostFailures(0);
     if (!gDmaReady || !gHost || gCoreRole != kRoleHost) return;
     const uint32_t cap = gXhciRegs.va[0];
     const volatile uint32_t *op = gXhciRegs.va + (cap & 0xffu) / 4;
@@ -1412,7 +1311,7 @@ void hostStats() {
               native_usb_stats[49],op[0x404/4],native_usb_stats[50],op[0x414/4],ir.erdp,
               gGlobals.va?gGlobals.va[0x100/4]:0,gGlobals.va?gGlobals.va[0x200/4]:0,
               gGlobals.va?gGlobals.va[0x2c0/4]:0,gGlobals.va?gGlobals.va[0x12c/4]:0,
-              gGlobals.va?gGlobals.va[0x11c/4]:0,gGlobals.va?gGlobals.va[0x60c/4]:0);
+              gGlobals.va?gGlobals.va[0x11c/4]:0,gGlobals.va?gGlobals.va[0x19c/4]:0);
         { static uint32_t hubDumps=0;bool hubFailure=false;
           B5qUsbHostEvent::latest(ir.erst&~63ULL,ir.erstsz,ir.erdp,16,
             [](uint64_t pa,uint64_t &value){return dmaRead64(pa,value);},
@@ -1514,9 +1413,8 @@ void hostStats() {
     B5qUsbIrq::snapshot(rt,0,kXhciRegisterBytes,irRead,ir0);
     B5qUsbIrq::snapshot(rt,1,kXhciRegisterBytes,irRead,ir1);
     B5qUsbIrq::snapshot(rt,2,kXhciRegisterBytes,irRead,ir2);
-    if(summary)IOLog("qcom-dwc3: host-ir ir0=%x/%llx ir1=%x/%llx ir2=%x/%llx secKicks=%u secIr1=%u secIr2=%u secNoFilter=%u secBusy=%u secDisabled=%u secBackoff=%u\n",
-        ir0.iman,ir0.erdp,ir1.iman,ir1.erdp,ir2.iman,ir2.erdp,gHostIrqBridge.kicks,gHostIrqBridge.ir1,
-        gHostIrqBridge.ir2,gHostIrqBridge.noFilter,gHostIrqBridge.busy,gHostIrqBridge.disabled,gHostIrqBridge.backoff);
+    if(summary)IOLog("qcom-dwc3: host-ir ir0=%x/%llx ir1=%x/%llx ir2=%x/%llx hardware-sources=1\n",
+        ir0.iman,ir0.erdp,ir1.iman,ir1.erdp,ir2.iman,ir2.erdp);
     OSSafeReleaseNULL(settings);OSSafeReleaseNULL(debugMask);
     OSSafeReleaseNULL(devices); OSSafeReleaseNULL(match);
 }
@@ -1732,7 +1630,6 @@ extern "C" void qcom_dwc3_publish(void) {
     bool nubAttached=false,controllerAttached=false,started=false,published=false;
     do {
         if(!nub||!nub->init()||!ranges||!zero||!config){stage(-12);break;}
-        nub->maxSources=1;
         nub->setDeviceMemory(ranges);nub->setName("usb-drd0");
         nub->setProperty("bus-number",zero);nub->setProperty("configuration-string",config);
         nub->setProperty("u1-init-disable",true);nub->setProperty("u2-init-disable",true);

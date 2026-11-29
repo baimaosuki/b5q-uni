@@ -35,6 +35,7 @@ public:
     void publishSample(const B5qFuelGauge::Sample &s,bool external,unsigned state) {
         setBatteryInstalled(s.present);
         setExternalConnected(external);setExternalChargeCapable(external);
+        flag("AppleRawExternalConnected",external);
         setIsCharging(s.present&&external&&state<=2);
         setCurrentCapacity(s.permille/10);setMaxCapacity(100);
         setVoltage(s.millivolts);setAmperage(s.milliamps);

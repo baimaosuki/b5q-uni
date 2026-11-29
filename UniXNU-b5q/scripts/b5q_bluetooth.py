@@ -6,7 +6,7 @@ The full kernel recipe and local target check consume this same source list.
 import hashlib,json,subprocess,sys
 from pathlib import Path
 
-REVISION='effe4ec5c57cd400a5f818b21c9903fef237edbc'
+REVISION='a47409377c4f150fa8a92e5c6199a1c9bb376e2b'
 
 def prepare(component,package,soc,out,reference):
     component,package,soc,out,reference=map(Path,(component,package,soc,out,reference))

@@ -62,7 +62,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: UniXNU/UniXNU
-          ref: e7bddb9a7eecdcf81f36da9fa38bd9d4d3f155c2
+          ref: 47657585ad2b357de7d544e7bd94057d0cef6c13
           path: UniXNU
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
@@ -83,9 +83,9 @@ jobs:
             UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree/build/turnip-smoke
             ~/.cargo/registry
             ~/.cargo/git/db
-          key: ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v1-${{ hashFiles('UniXNU/scripts/data/adreno-compiler-inputs.json', 'UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/components.toml', 'UniXNU-b5q/patches/tools/b5q-turnip-oneui.patch') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v2-${{ hashFiles('UniXNU/scripts/data/adreno-compiler-inputs.json', 'UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/components.toml', 'UniXNU-b5q/patches/tools/**', 'UniXNU-b5q/scripts/b5q_m2v.py', 'UniXNU-b5q/scripts/b5q_display.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v1-${{ hashFiles('UniXNU/scripts/data/adreno-compiler-inputs.json', 'UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/components.toml', 'UniXNU-b5q/patches/tools/b5q-turnip-oneui.patch') }}-
+            ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v2-${{ hashFiles('UniXNU/scripts/data/adreno-compiler-inputs.json', 'UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/components.toml', 'UniXNU-b5q/patches/tools/**', 'UniXNU-b5q/scripts/b5q_m2v.py', 'UniXNU-b5q/scripts/b5q_display.py') }}-
       - name: Restore Homebrew downloads
         id: brew-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
@@ -130,6 +130,9 @@ jobs:
           git -C UniXNU apply ../UniXNU-b5q/patches/tools/macos-2g-ram-data.patch
           git -C UniXNU apply ../UniXNU-b5q/patches/tools/b5q-turnip-oneui.patch
           git -C UniXNU apply ../UniXNU-b5q/patches/tools/b5q-validation-post-seal.patch
+          git -C UniXNU apply ../UniXNU-b5q/patches/tools/b5q-build-input-identity.patch
+          python3 UniXNU-b5q/scripts/prepare-b5q-native-apfs.py --unixnu UniXNU
+          git -C UniXNU apply ../UniXNU-b5q/patches/tools/b5q-ramdisk-board-handoff.patch
           rustup toolchain install 1.98.0 --profile minimal --component rust-src
           if ! command -v unifdef >/dev/null; then
             brew install unifdef
@@ -160,7 +163,6 @@ jobs:
               shutil.rmtree(reused.parent/'kernel')
               reused.unlink()
           PYRESET
-          cp UniXNU-b5q/inputs/DarwinBoot-v30.efi "$RUNNER_TEMP/b5q-v24-inputs/DarwinBoot.efi"
           rm -rf "$RUNNER_TEMP/b5q-stage-inputs"
           echo "B5Q_REUSE_ADRENO=$RUNNER_TEMP/b5q-v24-inputs/libAdreno740.a" >> "$GITHUB_ENV"
           echo "B5Q_DATA_SEED=$RUNNER_TEMP/b5q-stage-data/data.dbr" >> "$GITHUB_ENV"
@@ -187,12 +189,21 @@ jobs:
           ./unixnu defconfig b5q_macos_defconfig --device ../UniXNU-b5q --os "$OS_PROFILE"
           ./unixnu tree --device ../UniXNU-b5q --os "$OS_PROFILE"
           git -C out/b5q/macos-27.3-26C5035r/b5q_macos/tree/drivers/ArmCpu apply -p3 "$GITHUB_WORKSPACE/UniXNU-b5q/patches/tools/b5q-armcpu-spi-ipi-lock.patch"
-      - name: Update existing RAM recovery seed policy without recreating APFS
+      - name: Prepare native container seed and signed board stand-in
         run: |
           set -euo pipefail
-          python3 UniXNU-b5q/scripts/update-b5q-launchd-seed.py --darwinboot UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree/drivers/DarwinBoot --seed "$B5Q_DATA_SEED" --out "$RUNNER_TEMP/b5q-repaired-seed" --baseline current
-          mv "$RUNNER_TEMP/b5q-repaired-seed/data.dbr" "$B5Q_DATA_SEED"
-          mv "$RUNNER_TEMP/b5q-repaired-seed/data-seed.json" "$(dirname "$B5Q_DATA_SEED")/data-seed.json"
+          python3 UniXNU-b5q/scripts/stage-b5q-native-seed.py --unixnu UniXNU --seed "$B5Q_DATA_SEED" --out "$RUNNER_TEMP/b5q-native-standin"
+          echo "B5Q_ABSENTD=$RUNNER_TEMP/b5q-native-standin/b5q-absentd" >> "$GITHUB_ENV"
+          python3 - <<'PYNATIVE'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, 'UniXNU/scripts')
+          from macos_container import empty_seed
+          path=Path('UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/runtime/native-empty.dbr')
+          path.parent.mkdir(parents=True,exist_ok=True)
+          path.write_bytes(empty_seed(230379749376))
+          PYNATIVE
+          echo "B5Q_DATA_SEED=$GITHUB_WORKSPACE/UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/runtime/native-empty.dbr" >> "$GITHUB_ENV"
       - name: Build full-component XNU
         id: kernel
         working-directory: UniXNU
@@ -200,7 +211,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          ./unixnu build kernel --device ../UniXNU-b5q --os "$OS_PROFILE" --data-ramdisk "$B5Q_DATA_SEED" 2>&1 | tee "$RUNNER_TEMP/b5q-kernel-console.log"
+          ./unixnu build kernel runtime --device ../UniXNU-b5q --os "$OS_PROFILE" --data-ramdisk "$B5Q_DATA_SEED" 2>&1 | tee "$RUNNER_TEMP/b5q-kernel-console.log"
+      - name: Build native APFS group and updated standalone loader
+        run: |
+          set -euo pipefail
+          python3 UniXNU-b5q/scripts/build-b5q-native-system.py --unixnu UniXNU --device UniXNU-b5q --out "$GITHUB_WORKSPACE/UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/native-system"
+          python3 UniXNU-b5q/scripts/build-b5q-loader.py --unixnu UniXNU --device UniXNU-b5q
       - name: Check out pinned panic-screen font source only
         if: success()
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -217,7 +233,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python3 UniXNU-b5q/scripts/build-b5q-payload.py --unixnu UniXNU --device UniXNU-b5q --font-source font-reference --data-ramdisk "$B5Q_DATA_SEED" --reuse-addon 2>&1 | tee "$RUNNER_TEMP/b5q-payload-console.log"
+          python3 UniXNU-b5q/scripts/build-b5q-payload.py --unixnu UniXNU --device UniXNU-b5q --font-source font-reference --data-ramdisk "$B5Q_DATA_SEED" --apfs-container UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/native-system --reuse-addon 2>&1 | tee "$RUNNER_TEMP/b5q-payload-console.log"
           # Final 800 MiB ESP is assembled locally only after returned-binary gates.
           # Preserve kernel/payload/DTB outputs for that local acceptance.
       - name: Preserve wireless sources and valid compilation progress
@@ -355,6 +371,10 @@ jobs:
             UniXNU/out/b5q/**/runtime/generated.json
             UniXNU/out/b5q/**/runtime/*.bin
             UniXNU/out/b5q/**/runtime/*.bundle
+            UniXNU/out/b5q/**/runtime/DarwinBoot.efi
+            UniXNU/out/b5q/**/native-system/*.json
+            UniXNU/out/b5q/**/native-system/*.log
+            UniXNU/out/b5q/**/native-system/extent-*.bin
             UniXNU/out/b5q/**/runtime/media-runtime.json
             UniXNU/out/b5q/**/tree/build/native-legacy-display/media/**/*.json
             UniXNU/out/b5q/**/tree/build/native-legacy-display/displayport/**/*.json

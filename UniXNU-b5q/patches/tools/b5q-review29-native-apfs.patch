@@ -1,0 +1,2129 @@
+diff --git a/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-droidvm-k27-parity.patch b/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-droidvm-k27-parity.patch
+index 40948ca..e3d9223 100644
+--- a/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-droidvm-k27-parity.patch
++++ b/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-droidvm-k27-parity.patch
+@@ -179,16 +179,6 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+  
+  	/* Get the file attributes that we will be using here and elsewhere */
+  	VATTR_INIT(vap);
+-@@ -8142,7 +8255,8 @@
+- 	native_owner_cache_readonly = readonly;
+- 	native_owner_cache_actual_mount_flags = vfs_flags(cache_mount);
+- 	native_owner_cache_current_root = (uintptr_t)rootvnode;
+--	int native_union = (vfs_flags(cache_mount) & MNT_UNION) &&
+-+	/* mnt_flag, not vfs_flags: the macOS root union hides MNT_UNION from kexts (kpi_vfs.c). */
+-+	int native_union = (cache_mount->mnt_flag & MNT_UNION) &&
+- 	    vnode_mountedhere(original_os_root) == cache_mount && rootvnode == mounted_root;
+- 	native_owner_cache_native_union = native_union;
+- 	cache_authorized = readonly && actual == selected &&
+ diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+ --- a/bsd/kern/kern_exit.c
+ +++ b/bsd/kern/kern_exit.c
+@@ -244,22 +234,6 @@ diff --git a/bsd/kern/kern_mman.c b/bsd/kern/kern_mman.c
+  		    control, vm_map_trunc_page(file_pos, user_mask),
+  		    docow, prot, maxprot,
+  		    (flags & MAP_SHARED) ?
+-diff --git a/bsd/kern/proc_info.c b/bsd/kern/proc_info.c
+---- a/bsd/kern/proc_info.c
+-+++ b/bsd/kern/proc_info.c
+-@@ -2710,7 +2710,12 @@
+- 	}
+- 
+- 	if (vp->v_mount != dead_mountp) {
+-+#if XNU_TARGET_OS_OSX
+-+		extern mount_t native_union_identity(mount_t mp);
+-+		vinfo->vi_fsid = native_union_identity(vp->v_mount)->mnt_vfsstat.f_fsid;   /* one volume at "/" */
+-+#else
+- 		vinfo->vi_fsid = vp->v_mount->mnt_vfsstat.f_fsid;
+-+#endif
+- 	} else {
+- 		vinfo->vi_fsid.val[0] = 0;
+- 		vinfo->vi_fsid.val[1] = 0;
+ diff --git a/bsd/kern/ubc_subr.c b/bsd/kern/ubc_subr.c
+ --- a/bsd/kern/ubc_subr.c
+ +++ b/bsd/kern/ubc_subr.c
+@@ -294,396 +268,6 @@ diff --git a/bsd/sys/user.h b/bsd/sys/user.h
+  };
+  
+  typedef struct uthread * uthread_t;
+-diff --git a/bsd/vfs/kpi_vfs.c b/bsd/vfs/kpi_vfs.c
+---- a/bsd/vfs/kpi_vfs.c
+-+++ b/bsd/vfs/kpi_vfs.c
+-@@ -473,7 +473,20 @@
+- uint64_t
+- vfs_flags(mount_t mp)
+- {
+--	return (uint64_t)(mp->mnt_flag & (MNT_CMDFLAGS | MNT_VISFLAGMASK));
+-+	uint64_t flags = mp->mnt_flag & (MNT_CMDFLAGS | MNT_VISFLAGMASK);
+-+	vnode_t covered = mp->mnt_vnodecovered;
+-+
+-+	/*
+-+	 * The SystemOS volume union-mounted over the root volume stands in for the root volume, which on macOS is never a union
+-+	 * (macOS-DroidVM 0038). Kexts do not see MNT_UNION on it: Sandbox evaluates (file-attribute union-mounted-filesystem) with
+-+	 * vfs_flags and mds.sb denies file-read* there, so mds could read nothing of the root. The kernel's own code reads mnt_flag,
+-+	 * and statfs keeps the flag for libc's opendir (macos-union-one-volume.patch).
+-+	 */
+-+	if ((flags & MNT_UNION) && covered != NULLVP && (covered->v_flag & VROOT) && covered->v_mount != NULL &&
+-+	    (covered->v_mount->mnt_flag & MNT_ROOTFS)) {
+-+		flags &= ~(uint64_t)MNT_UNION;
+-+	}
+-+	return flags;
+- }
+- 
+- /* set any of the command modifier flags(MNT_CMDFLAGS) in mount_t */
+-@@ -3103,6 +3116,30 @@
+- 	    vap->va_vaflags & VA_REALFSID || !(vap->va_vaflags & VA_USEFSID))) {
+- 		VATTR_RETURN(vap, va_fsid, vp->v_mount->mnt_vfsstat.f_fsid.val[0]);
+- 	}
+-+#if XNU_TARGET_OS_OSX
+-+	/*
+-+	 * One volume at "/" (macos-union-one-volume.patch): a file of the root volume under the SystemOS union carries the union's
+-+	 * device id and fsid wherever they leave the kernel, not only in stat and getattrlist: file system events (fseventsd), proc_info
+-+	 * and the bulk and extended attribute calls gave the root volume's own device id, which getfsstat does not list, so CoreServices
+-+	 * could not place those files (FileIDTreeGetVRefNumForDevice returned -36 a thousand times a boot, macOS run37/run38). A caller
+-+	 * that asks for the real fsid (VA_REALFSID) gets it.
+-+	 */
+-+	if (!(vap->va_vaflags & VA_REALFSID) && vp->v_mount != NULL) {
+-+		extern mount_t native_union_identity(mount_t mp);
+-+		mount_t top = native_union_identity(vp->v_mount);
+-+		if (top != vp->v_mount) {
+-+			if (VATTR_IS_ACTIVE(vap, va_fsid)) {
+-+				VATTR_RETURN(vap, va_fsid, top->mnt_vfsstat.f_fsid.val[0]);
+-+			}
+-+			if (VATTR_IS_SUPPORTED(vap, va_fsid64)) {
+-+				vap->va_fsid64 = top->mnt_vfsstat.f_fsid;
+-+			}
+-+			if (VATTR_IS_SUPPORTED(vap, va_devid)) {
+-+				vap->va_devid = top->mnt_vfsstat.f_fsid.val[0];
+-+			}
+-+		}
+-+	}
+-+#endif /* XNU_TARGET_OS_OSX */
+- 
+- out:
+- 	vap->va_vaflags &= ~VA_USEFSID;
+-diff --git a/bsd/vfs/vfs_attrlist.c b/bsd/vfs/vfs_attrlist.c
+---- a/bsd/vfs/vfs_attrlist.c
+-+++ b/bsd/vfs/vfs_attrlist.c
+-@@ -239,6 +239,19 @@
+- 
+- #if XNU_TARGET_OS_OSX
+- extern mount_t native_union_identity(mount_t mp);
+-+
+-+/*
+-+ * The union that stands in for the volume of the object being packed (native_union_identity), or NULL: from the mount the file
+-+ * system gave, the vnode, or for an entry of a bulk enumeration packed without either, the directory's mount.
+-+ */
+-+static mount_t
+-+native_union_pack_top(mount_t mp, vnode_t vp)
+-+{
+-+	mount_t real = mp != NULL ? mp : vp != NULL ? vp->v_mount : current_uthread()->uu_native_union_bulk;
+-+	mount_t top = real != NULL ? native_union_identity(real) : NULL;
+-+
+-+	return top != real ? top : NULL;
+-+}
+- #endif
+- 
+- /*
+-@@ -1020,6 +1033,9 @@
+- 	attr_max_buffer = proc_support_long_paths(vfs_context_proc(ctx)) ?
+- 	    ATTR_MAX_BUFFER_LONGPATHS : ATTR_MAX_BUFFER;
+- 	mnt = vp->v_mount;
+-+#if XNU_TARGET_OS_OSX
+-+	mnt = native_union_identity(mnt);   /* the volume at "/" is the union, as statfs says */
+-+#endif
+- 
+- 	/* Check for invalid or dead mounts. */
+- 	if (!mnt || mnt == dead_mountp) {
+-@@ -1768,17 +1784,21 @@
+- 		attrlist_pack_string(abp, cnp, cnl);
+- 		abp->actual.commonattr |= ATTR_CMN_NAME;
+- 	}
+-+#if XNU_TARGET_OS_OSX
+-+	/* A file of the root volume under the union is on the union, in every form of the device id and fsid (also the "real" ones). */
+-+	const mount_t union_top = native_union_pack_top(mp, vp);
+-+#endif
+- 	if (alp->commonattr & ATTR_CMN_DEVID) {
+-+#if XNU_TARGET_OS_OSX
+-+		if (union_top) {
+-+			ATTR_PACK4((*abp), union_top->mnt_vfsstat.f_fsid.val[0]);
+-+			abp->actual.commonattr |= ATTR_CMN_DEVID;
+-+		} else
+-+#endif
+- 		if (mp) { /* caller needs real devid */
+- 			ATTR_PACK4((*abp),
+- 			    mp->mnt_vfsstat.f_fsid.val[0]);
+--			abp->actual.commonattr |= ATTR_CMN_DEVID;
+--#if XNU_TARGET_OS_OSX
+--		} else if (vp && native_union_identity(vp->v_mount) != vp->v_mount) {
+--			/* A file of the root volume under the union is on the union (native_union_identity). */
+--			ATTR_PACK4((*abp), native_union_identity(vp->v_mount)->mnt_vfsstat.f_fsid.val[0]);
+- 			abp->actual.commonattr |= ATTR_CMN_DEVID;
+--#endif
+- 		} else if (VATTR_IS_ACTIVE(vap, va_fsid) && VATTR_IS_SUPPORTED(vap, va_fsid)) {
+- 			ATTR_PACK4((*abp), vap->va_fsid);
+- 			abp->actual.commonattr |= ATTR_CMN_DEVID;
+-@@ -1794,15 +1814,16 @@
+- 		}
+- 	}
+- 	if (alp->commonattr & ATTR_CMN_FSID) {
+-+#if XNU_TARGET_OS_OSX
+-+		if (union_top) {
+-+			ATTR_PACK8((*abp), union_top->mnt_vfsstat.f_fsid);
+-+			abp->actual.commonattr |= ATTR_CMN_FSID;
+-+		} else
+-+#endif
+- 		if (mp) { /* caller needs real fsid */
+- 			ATTR_PACK8((*abp),
+- 			    mp->mnt_vfsstat.f_fsid);
+- 			abp->actual.commonattr |= ATTR_CMN_FSID;
+--#if XNU_TARGET_OS_OSX
+--		} else if (vp && native_union_identity(vp->v_mount) != vp->v_mount) {
+--			ATTR_PACK8((*abp), native_union_identity(vp->v_mount)->mnt_vfsstat.f_fsid);
+--			abp->actual.commonattr |= ATTR_CMN_FSID;
+--#endif
+- 		} else if (VATTR_IS_SUPPORTED(vap, va_fsid64)) {
+- 			ATTR_PACK8((*abp), vap->va_fsid64);
+- 			abp->actual.commonattr |= ATTR_CMN_FSID;
+-@@ -2508,7 +2529,16 @@
+- 		abp->actual.forkattr |= ATTR_CMNEXT_NOFIRMLINKPATH;
+- 	}
+- 
+-+#if XNU_TARGET_OS_OSX
+-+	const mount_t union_top = native_union_pack_top(mp, vp);
+-+#endif
+- 	if (alp->forkattr & ATTR_CMNEXT_REALDEVID) {
+-+#if XNU_TARGET_OS_OSX
+-+		if (union_top) {
+-+			ATTR_PACK4((*abp), union_top->mnt_vfsstat.f_fsid.val[0]);
+-+			abp->actual.forkattr |= ATTR_CMNEXT_REALDEVID;
+-+		} else
+-+#endif
+- 		if (mp) {
+- 			ATTR_PACK4((*abp),
+- 			    mp->mnt_vfsstat.f_fsid.val[0]);
+-@@ -2526,6 +2556,12 @@
+- 	}
+- 
+- 	if (alp->forkattr & ATTR_CMNEXT_REALFSID) {
+-+#if XNU_TARGET_OS_OSX
+-+		if (union_top) {
+-+			ATTR_PACK8((*abp), union_top->mnt_vfsstat.f_fsid);
+-+			abp->actual.forkattr |= ATTR_CMNEXT_REALFSID;
+-+		} else
+-+#endif
+- 		if (mp) {
+- 			ATTR_PACK8((*abp),
+- 			    mp->mnt_vfsstat.f_fsid);
+-@@ -4452,8 +4488,10 @@
+- 			 * filesystem to be rapidly aged.
+- 			 */
+- 			ut->uu_flag |= UT_KERN_RAGE_VNODES;
+-+			ut->uu_native_union_bulk = dvp->v_mount;   /* for entries packed without a vnode (native_union_pack_top) */
+- 			error = VNOP_GETATTRLISTBULK(dvp, &al, va, auio, NULL,
+- 			    options, &eofflag, &count, ctx);
+-+			ut->uu_native_union_bulk = NULL;
+- 			ut->uu_flag &= ~UT_KERN_RAGE_VNODES;
+- 
+- 			zfree(ZV_NAMEI, va_name);
+-@@ -4477,8 +4515,10 @@
+- 		count = 0;
+- 
+- 		ut->uu_flag |= UT_KERN_RAGE_VNODES;
+-+		ut->uu_native_union_bulk = dvp->v_mount;
+- 		error = readdirattr(dvp, fvdata, auio, &al, options,
+- 		    &count, &eofflag, ctx);
+-+		ut->uu_native_union_bulk = NULL;
+- 		ut->uu_flag &= ~UT_KERN_RAGE_VNODES;
+- 	}
+- 
+-diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
+---- a/bsd/vfs/vfs_lookup.c
+-+++ b/bsd/vfs/vfs_lookup.c
+-@@ -1215,7 +1215,8 @@
+- 	 * firmlink set with vnode_setasfirmlink across devices is followed here too.
+- 	 */
+- 	if (dp->v_type == VDIR && dp->v_fmlink != NULLVP && !(dp->v_flag & VFMLINKTARGET) &&
+--	    !(cnp->cn_flags & CN_FIRMLINK_NOFOLLOW)) {
+-+	    !(cnp->cn_flags & CN_FIRMLINK_NOFOLLOW) &&
+-+	    !((cnp->cn_flags & ISLASTCN) && (cnp->cn_nameiop == DELETE || cnp->cn_nameiop == RENAME))) {   /* not the name itself */
+- 		vnode_t target = dp->v_fmlink;
+- 		if (target->v_type == VDIR && vnode_getwithref(target) == 0) {
+- 			vnode_put(dp);
+-@@ -1635,6 +1636,27 @@
+- 			}
+- 		}
+- 
+-+#if CONFIG_FIRMLINKS
+-+		/*
+-+		 * ".." of a firmlink target is the source's parent, as cache_lookup_path does on a name cache hit (macOS-DroidVM
+-+		 * 0038): /Library resolves into the Data volume, and "/Library/.." comes back to "/", not to the Data volume's root.
+-+		 */
+-+		if ((dp->v_flag & VFMLINKTARGET) && dp->v_fmlink != NULLVP && !(cnp->cn_flags & CN_FIRMLINK_NOFOLLOW)) {
+-+			vnode_t target = dp;
+-+			dp = target->v_fmlink;
+-+			if (vnode_getwithref(dp)) {
+-+				vnode_put(target);
+-+				dp = NULLVP;
+-+				error = ENOENT;
+-+				goto bad;
+-+			}
+-+			vnode_put(target);
+-+			ndp->ni_dvp = dp;
+-+			dp_authorized = 0;
+-+			ndp->ni_flag |= NAMEI_FIRMLINK_FOLLOWED;
+-+		}
+-+#endif /* CONFIG_FIRMLINKS */
+-+
+- 		for (;;) {
+- 			if (dp == ndp->ni_rootdir || dp == rootvnode) {
+- 				ndp->ni_dvp = dp;
+-@@ -1756,12 +1778,27 @@
+- 	if (error) {
+- lookup_error:
+- #if CONFIG_UNION_MOUNTS
+--		if ((error == ENOENT) &&
+-+		/*
+-+		 * A name missing from a read-only union layer is looked up in the covered one for a create too (EJUSTRETURN: the
+-+		 * layer would let the name be created but cannot; macOS-DroidVM 0024): with the SystemOS volume over the root volume
+-+		 * at "/", mkdir("/dev") failed with EROFS instead of EEXIST, so xpcproxy's mkpath_np of a job's StandardErrorPath
+-+		 * directory (kernelmanagerd's /dev/console) failed and kernelmanagerd never ran.
+-+		 */
+-+		if ((error == ENOENT || (error == EJUSTRETURN && dp->v_mount != NULL && vfs_isrdonly(dp->v_mount))) &&
+- 		    (dp->v_mount != NULL) &&
+- 		    (dp->v_mount->mnt_flag & MNT_UNION) &&
+- 		    !(ndp->ni_flag & NAMEI_NOUNION)) {
+- 			tdp = dp;
+- 			error = lookup_traverse_union(tdp, &dp, ctx);
+-+			if (error == 0 && dp->v_mount == tdp->v_mount) {
+-+				/*
+-+				 * The directory's path in the covered mount led back into this one (a framework of the root volume links
+-+				 * into /System/Cryptexes/OS, which is "/" again; macOS-DroidVM 0015): the lookup would retry the same
+-+				 * directory forever, and every LaunchServices client hung on coreservicesd.
+-+				 */
+-+				vnode_put(dp);
+-+				error = ENOENT;
+-+			}
+- 			vnode_put(tdp);
+- 			if (error) {
+- 				dp = NULLVP;
+-diff --git a/bsd/vfs/vfs_subr.c b/bsd/vfs/vfs_subr.c
+---- a/bsd/vfs/vfs_subr.c
+-+++ b/bsd/vfs/vfs_subr.c
+-@@ -4790,6 +4790,10 @@
+- 
+- 
+- 
+-+#if XNU_TARGET_OS_OSX
+-+mount_t native_union_identity(mount_t mp);   /* below */
+-+#endif
+-+
+- static int
+- mount_fillfsids(fsid_t *fsidlst, int count)
+- {
+-@@ -4799,6 +4803,11 @@
+- 	actual = 0;
+- 	mount_list_lock();
+- 	TAILQ_FOREACH(mp, &mountlist, mnt_list) {
+-+#if XNU_TARGET_OS_OSX
+-+		if (native_union_identity(mp) != mp) {
+-+			continue;   /* the root volume under the union: not a volume of its own (getfsstat leaves it out too) */
+-+		}
+-+#endif
+- 		if (actual < count) {
+- 			fsidlst[actual] = mp->mnt_vfsstat.f_fsid;
+- 			actual++;
+-@@ -4823,6 +4832,11 @@
+- 	*actual = 0;
+- 	mount_list_lock();
+- 	TAILQ_FOREACH(mp, &mountlist, mnt_list) {
+-+#if XNU_TARGET_OS_OSX
+-+		if (native_union_identity(mp) != mp) {
+-+			continue;
+-+		}
+-+#endif
+- 		(*actual)++;
+- 		if (*actual <= count) {
+- 			fsidlst[(*actual) - 1] = mp->mnt_vfsstat.f_fsid;
+-@@ -4890,6 +4904,11 @@
+- /*
+-  * Do a sysctl by fsid.
+-  */
+-+uint32_t native_union_visflags(mount_t mp);   /* below */
+-+#if XNU_TARGET_OS_OSX
+-+mount_t native_union_identity(mount_t mp);
+-+#endif
+-+
+- static int
+- sysctl_vfs_ctlbyfsid(__unused struct sysctl_oid *oidp, void *arg1, int arg2,
+-     struct sysctl_req *req)
+-@@ -5039,7 +5058,7 @@
+- 			struct user64_statfs *sfs = &sfsbuf->osfs64;
+- 
+- 			bzero(sfs, sizeof(*sfs));
+--			sfs->f_flags = mp->mnt_flag & MNT_VISFLAGMASK;
+-+			sfs->f_flags = native_union_visflags(mp);
+- 			sfs->f_type = (short)mp->mnt_vtable->vfc_typenum;
+- 			sfs->f_bsize = (user64_long_t)sp->f_bsize;
+- 			sfs->f_iosize = (user64_long_t)sp->f_iosize;
+-@@ -5060,7 +5079,7 @@
+- 			long temp;
+- 
+- 			bzero(sfs, sizeof(*sfs));
+--			sfs->f_flags = mp->mnt_flag & MNT_VISFLAGMASK;
+-+			sfs->f_flags = native_union_visflags(mp);
+- 			sfs->f_type = (short)mp->mnt_vtable->vfc_typenum;
+- 
+- 			/*
+-@@ -13525,3 +13544,22 @@
+- 	return mp;
+- }
+- #endif /* XNU_TARGET_OS_OSX */
+-+
+-+/*
+-+ * The statfs flags of mp. The SystemOS volume union-mounted over the root volume's root stands in for the root volume, so it
+-+ * reports MNT_ROOTFS too (macOS-DroidVM 0023; its mnt_flag is unchanged): fseventsd makes its global disk logger only on the
+-+ * volume whose f_flags has it, and without one every FSEvents client (syspolicyd, so authd and loginwindow's first-session
+-+ * cleanup) waited on it for about 100 s.
+-+ */
+-+uint32_t
+-+native_union_visflags(mount_t mp)
+-+{
+-+	uint32_t flags = mp->mnt_flag & MNT_VISFLAGMASK;
+-+	vnode_t covered = mp->mnt_vnodecovered;
+-+
+-+	if ((mp->mnt_flag & MNT_UNION) && covered != NULLVP && (covered->v_flag & VROOT) && covered->v_mount != NULL &&
+-+	    (covered->v_mount->mnt_flag & MNT_ROOTFS)) {
+-+		flags |= MNT_ROOTFS;
+-+	}
+-+	return flags;
+-+}
+-diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
+---- a/bsd/vfs/vfs_syscalls.c
+-+++ b/bsd/vfs/vfs_syscalls.c
+-@@ -3748,6 +3748,7 @@
+-  *	vfs_update_vfsstat:???
+-  *	munge_statfs:EFAULT
+-  */
+-+extern uint32_t native_union_visflags(mount_t mp);   /* vfs_subr.c: MNT_ROOTFS for the root union */
+- #if XNU_TARGET_OS_OSX
+- extern mount_t native_union_identity(mount_t mp);
+- #define NATIVE_UNION_IDENTITY(mp) native_union_identity(mp)
+-@@ -3848,7 +3849,7 @@
+- #endif
+- 	sfs->f_owner = vsfs->f_owner;
+- 	sfs->f_type = mp->mnt_vtable->vfc_typenum;
+--	sfs->f_flags = mp->mnt_flag & MNT_VISFLAGMASK;
+-+	sfs->f_flags = native_union_visflags(mp);
+- 	sfs->f_fssubtype = vsfs->f_fssubtype;
+- 	sfs->f_flags_ext = vfs_getextflags(mp);
+- 	vfs_getfstypename(mp, sfs->f_fstypename, MFSTYPENAMELEN);
+-@@ -14737,7 +14738,7 @@
+- 		struct user64_statfs sfs;
+- 		my_size = copy_size = sizeof(sfs);
+- 		bzero(&sfs, my_size);
+--		sfs.f_flags = mp->mnt_flag & MNT_VISFLAGMASK;
+-+		sfs.f_flags = native_union_visflags(mp);
+- 		sfs.f_type = (short)mp->mnt_vtable->vfc_typenum;
+- 		sfs.f_reserved1 = (short)sfsp->f_fssubtype;
+- 		sfs.f_bsize = (user64_long_t)sfsp->f_bsize;
+-@@ -14763,7 +14764,7 @@
+- 		my_size = copy_size = sizeof(sfs);
+- 		bzero(&sfs, my_size);
+- 
+--		sfs.f_flags = mp->mnt_flag & MNT_VISFLAGMASK;
+-+		sfs.f_flags = native_union_visflags(mp);
+- 		sfs.f_type = (short)mp->mnt_vtable->vfc_typenum;
+- 		sfs.f_reserved1 = (short)sfsp->f_fssubtype;
+- 
+ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+ --- a/osfmk/arm64/machine_routines.c
+ +++ b/osfmk/arm64/machine_routines.c
+diff --git a/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-native-apfs-container.patch b/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-native-apfs-container.patch
+new file mode 100644
+index 0000000..3252190
+--- /dev/null
++++ b/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-native-apfs-container.patch
+@@ -0,0 +1,177 @@
++Native APFS container boot, adapted from Droid-VM/macOS-DroidVM 9db2f6f263173b660536530c2d102f480280cdb3.
++
++diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
++index 6b0c57b..e06fb41 100644
++--- a/bsd/kern/bsd_init.c
+++++ b/bsd/kern/bsd_init.c
++@@ -1103,6 +1103,12 @@ bsd_init(void)
++ 				dev_t device = device_vnode ? vnode_specrdev(device_vnode) : NODEV;
++ 				int readonly = (vfs_flags(root_mount) & MNT_RDONLY) != 0;
++ 				int owner = readonly && device_vnode && native_verified_block_root_authorized(device);
+++#if XNU_TARGET_OS_OSX
+++				extern int native_ram_block_root_device(dev_t);
+++				/* Source provenance and explicit unsealed-root policy, not VerifiedRoot authentication. */
+++				owner = readonly && device_vnode && csr_check(CSR_ALLOW_UNAUTHENTICATED_ROOT) == 0 &&
+++				    native_ram_block_root_device(device);
+++#endif
++ 				if (device_vnode) vnode_put(device_vnode);
++ 				native_owner_root_mount_device = device;
++ 				native_owner_root_selected_device = rootdev;
++diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
++index 0bb427a..8dad77b 100644
++--- a/bsd/kern/kern_exec.c
+++++ b/bsd/kern/kern_exec.c
++@@ -84,6 +84,7 @@
++ 
++ #include <sys/cdefs.h>
++ #include <sys/param.h>
+++#include <sys/csr.h>
++ #include <sys/systm.h>
++ #include <sys/filedesc.h>
++ #include <sys/kernel.h>
++@@ -8175,6 +8176,44 @@ native_owner_cache_checkpoint(int status, int authorized)
++ static int
++ native_owner_cache_prepare(proc_t p, user_addr_t scratch, user_addr_t *envp)
++ {
+++#if XNU_TARGET_OS_OSX
+++	(void)p;
+++	(void)scratch;
+++	extern int native_ram_block_root_device(dev_t);
+++	mount_t mp = vnode_mount(rootvnode);
+++	vnode_t devvp = vfs_devvp(mp);
+++	dev_t device = devvp ? vnode_specrdev(devvp) : NODEV;
+++	if (devvp) vnode_put(devvp);
+++	*envp = USER_ADDR_NULL;
+++	/* An unsealed development root, explicitly enabled by local boot policy. */
+++	int ready = csr_check(CSR_ALLOW_UNAUTHENTICATED_ROOT) == 0 &&
+++	    (vfs_flags(mp) & MNT_RDONLY) && !strcmp(vfs_statfs(mp)->f_fstypename, "apfs") &&
+++	    device != NODEV && native_ram_block_root_device(device);
+++	int error = ready ? 0 : EAUTH;
+++#if defined(XNU_OWNER_BOOT_MANIFEST) && XNU_OWNER_BOOT_MANIFEST
+++	struct vfs_attr va;
+++	VFSATTR_INIT(&va);
+++	VFSATTR_WANTED(&va, f_uuid);
+++	uuid_string_t identity;
+++	if (!error && (!vfs_getattr(mp, &va, vfs_context_current())) && VFSATTR_IS_SUPPORTED(&va, f_uuid)) {
+++		uuid_unparse_upper(va.f_uuid, identity);
+++		if (!native_owner_publish_boot_manifest(device, identity, device, identity)) error = EAUTH;
+++	} else error = EAUTH;
+++#endif
+++#if defined(XNU_OWNER_CACHE_STARTUP) && XNU_OWNER_CACHE_STARTUP
+++	if (!error) {
+++		/* SystemOS contents are already on System; dyld requires no cryptex ignition. */
+++		dyld_flags |= UINT64_C(8);
+++		commpage_update_dyld_flags(dyld_flags);
+++		native_owner_cache_dyld_flags = dyld_flags;
+++	}
+++#endif
+++	native_owner_cache_status = error;
+++	native_owner_cache_authorized = !error;
+++	native_owner_cache_checkpoint(error, !error);
+++	return error;
+++#else
+++
++ #ifndef XNU_OWNER_CACHE_VOLUME_UUID
++ #define XNU_OWNER_CACHE_VOLUME_UUID "7A23BAC7-E86D-4DF4-B181-E6D80F212AE5"
++ #endif
++@@ -8340,6 +8379,7 @@ native_owner_cache_prepare(proc_t p, user_addr_t scratch, user_addr_t *envp)
++ 	native_owner_cache_status = error;
++ 	native_owner_cache_checkpoint(error, cache_authorized);
++ 	return error;
+++#endif
++ }
++ #endif
++ 
++@@ -9463,10 +9503,10 @@ load_init_program(proc_t p)
++ 	    VM_MAP_KERNEL_FLAGS_ANYWHERE());
++ 	user_addr_t init_envp = USER_ADDR_NULL;
++ #if defined(XNU_OWNER_CACHE_MOUNT) && XNU_OWNER_CACHE_MOUNT
++-	boot_progress_stage("SystemOS mount enter");
+++	boot_progress_stage("root container prepare enter");
++ 	int cache_error = native_owner_cache_prepare(p, (user_addr_t)scratch_addr, &init_envp);
++-	boot_progress_stage("SystemOS mount returned");
++-	if (cache_error) panic("offline owner SystemOS mount failed: %d", cache_error);
+++	boot_progress_stage("root container prepare returned");
+++	if (cache_error) panic("root container prepare failed: %d", cache_error);
++ #endif
++ #if defined(XNU_OWNER_DATA_MOUNT) && XNU_OWNER_DATA_MOUNT
++ 	boot_progress_stage("Data mount enter");
++diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
++index ce49d73..a3c913e 100644
++--- a/bsd/vfs/vfs_syscalls.c
+++++ b/bsd/vfs/vfs_syscalls.c
++@@ -72,6 +72,7 @@
++  */
++ 
++ #include <sys/param.h>
+++#include <sys/csr.h>
++ #include <sys/systm.h>
++ #include <sys/syslimits.h> /* For MAXLONGPATHLEN */
++ #include <sys/namei.h>
++@@ -5375,21 +5376,15 @@ openat_dprotected_internal(vfs_context_t ctx, user_addr_t path, int flags, int m
++ }
++ 
++ #if XNU_TARGET_OS_OSX   /* owner root globals: bsd_init (XNU_OWNER_ROOT_TRUST is passed to bsd_init.o only) */
++-/*
++- * An authenticated open (openat_authenticated_np, kernelmanagerd realizing a driver extension, among others) asks the file system to
++- * prove the file comes from a sealed volume (FSIOC_AUTH_FS); APFS answers EAUTH for the owner-verified root, which has no Apple seal.
++- * Every block of that read-only volume is checked against the owner-signed manifest before it is used (native_verified_block_root_authorized,
++- * bsd_init), the same guarantee the seal gives. So when the original check refuses, the file is opened again without it and kept only
++- * if the vnode that was opened is on that root mount; anything else is closed and keeps EAUTH. The check is on the opened vnode, so a
++- * path changing between two lookups cannot pass a file from elsewhere.
++- */
+++/* Authenticated opens on the explicit unsealed development root. The reopened vnode must
+++ * remain on that same read-only root mount. This does not provide an Apple seal. */
++ volatile int native_owner_root_authenticated_opens = 0;
++ static int
++ native_owner_root_authenticated_open(struct openat_dprotected_np_args *uap, int32_t *retval)
++ {
++ 	extern volatile int native_owner_root_accepted;
++ 	extern volatile dev_t native_owner_root_mount_device;
++-	if (!native_owner_root_accepted || native_owner_root_mount_device == NODEV) {
+++	if (csr_check(CSR_ALLOW_UNAUTHENTICATED_ROOT) != 0 || !native_owner_root_accepted || native_owner_root_mount_device == NODEV) {
++ 		return EAUTH;
++ 	}
++ 	int fd = -1;
++diff --git a/iokit/bsddev/IOKitBSDInit.cpp b/iokit/bsddev/IOKitBSDInit.cpp
++index 2b49e3c..87da8bc 100644
++--- a/iokit/bsddev/IOKitBSDInit.cpp
+++++ b/iokit/bsddev/IOKitBSDInit.cpp
++@@ -577,6 +577,7 @@ IOGetBootManifestHash(char *hash_data, size_t *hash_data_size)
++ #error Owner image-set metadata is an offline development instrument
++ #endif
++ #include <libkern/crypto/sha2.h>
+++extern "C" int native_ram_block_root_device(dev_t);
++ extern "C" int native_verified_block_manifest_sha384(dev_t, const char *, uint8_t[48]);
++ extern "C" int native_owner_publish_boot_manifest(dev_t, const char *, dev_t, const char *);
++ extern "C" {
++@@ -588,6 +589,21 @@ extern "C" int
++ native_owner_publish_boot_manifest(dev_t rootDevice, const char *rootUUID,
++     dev_t cacheDevice, const char *cacheUUID)
++ {
+++#if XNU_TARGET_OS_OSX
+++	// A stable boot namespace for the container's System UUID, not a content signature.
+++
+++	static const char domain[] = "UniXNU.NativeAPFS.Boot.v1";
+++	uint8_t digest[48];
+++	if (!rootUUID || strlen(rootUUID) != 36 || !native_ram_block_root_device(rootDevice)) return 0;
+++	(void)cacheDevice;
+++	(void)cacheUUID;
+++	SHA384_CTX context;
+++	SHA384_Init(&context);
+++	SHA384_Update(&context, domain, sizeof(domain));
+++	SHA384_Update(&context, rootUUID, 36);
+++	SHA384_Final(digest, &context);
+++#else
+++
++ 	static const char domain[] = "VerifiedRoot.OwnerBootSet.v1";
++ 	uint8_t rootDigest[48], cacheDigest[48], digest[48];
++ 	uint8_t rootRole = 1, cacheRole = 2;
++@@ -605,6 +621,7 @@ native_owner_publish_boot_manifest(dev_t rootDevice, const char *rootUUID,
++ 	SHA384_Update(&context, &cacheRole, sizeof(cacheRole));
++ 	SHA384_Update(&context, cacheDigest, sizeof(cacheDigest));
++ 	SHA384_Final(digest, &context);
+++#endif
++ 	IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
++ 	if (!chosen) { native_owner_boot_manifest_status = 2; return 0; }
++ 	// Never replace an existing firmware/Apple identity with an owner identity.
+diff --git a/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/payload-addon-release.patch b/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/payload-addon-release.patch
+index faaeea0..b7bb409 100644
+--- a/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/payload-addon-release.patch
++++ b/profiles/os/macos-27.3-26C5035r/patches/xnu-12377/payload-addon-release.patch
+@@ -1,84 +1,5 @@
+-The addon's boot memory goes back to the VM after its files are on the Data volume (boot-payload-release=1).
++Return loader image-tail pages to the VM after a checked ml_static_mfree_prepare call.
+ 
+-The addon (/chosen/memory-map/GpuAddon) lies in the loader's image behind the kernel collection and stays wired for
+-the session, although native_gpu_addon_install, which writes its files to the Data volume, is its only reader. With
+-the boot argument boot-payload-release=1 the macOS Data set-up returns its whole pages once both callers of the
+-install have run and every file was written or found equal: IODTFreeLoaderInfo, the routine XNU uses for loader
+-memory, frees them with ml_static_mfree and removes the range from the registry's /chosen/memory-map, where the
+-block driver's native_ram_block_gpu_addon looks it up, so a later reader finds no addon instead of freed memory.
+-Without the argument nothing changes.
+-
+-ml_static_mfree() and ml_static_protect() refuse an address below the physical aperture. Without a monitor and
+-without ARM_LARGE_MEMORY the image tail (end of the collection to boot_args.topOfKernelData) has no alias in the
+-aperture: phystokv() of its pages is their address in the static region, which arm_vm_physmap_init() maps read-write
+-and never executable. Both routines now take a range that lies wholly inside the tail by that address; a page given
+-to the VM keeps it as its kernel address, which is what ml_static_mfree() does with memory of the loaded image on a
+-kernel whose aperture lies below the static region. Requests for the collection's own segments are dropped as
+-before: their static mappings are not those of free memory. ml_static_mfree_prepare() lets a caller that knows a
+-range only from the loader ask first, so a range the routine would not take is kept instead of causing a panic.
+-
+-Applies on top of payload-boot-memory-report.patch. Not run on hardware.
+-
+-diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+-index af3fdca..8b6f47d 100644
+---- a/bsd/kern/kern_exec.c
+-+++ b/bsd/kern/kern_exec.c
+-@@ -9528,6 +9528,47 @@ native_owner_macos_boot_shims(proc_t p, user_addr_t scratch)
+- 	printf("owner Data: apfs_boot_util shim stage %d, status %d\n", native_owner_boot_shim_stage, native_owner_boot_shim_status);
+- }
+- 
+-+/*
+-+ * boot-payload-release=1: the addon's memory goes back to the VM. The addon is boot memory of the loader's image
+-+ * (/chosen/memory-map/GpuAddon, 22 MiB with a Metal plugin), wired for the session. native_gpu_addon_install is its
+-+ * only reader and both of its callers have run when this is called, so its whole pages are returned the way XNU
+-+ * returns loader memory: IODTFreeLoaderInfo frees them with ml_static_mfree and removes the range from the
+-+ * registry's /chosen/memory-map, where native_ram_block_gpu_addon looks it up; a later reader finds no addon, never
+-+ * freed memory. The range is the one that passed that function's bounds when the install read it. It is kept unless
+-+ * every file of the addon was written to the Data volume, or found equal there, in this boot.
+-+ * Status for the boot log: the pages returned, 0 not asked, -1 no addon installed, -2 a file failed or was skipped,
+-+ * -3 no range in the registry, -4 a range ml_static_mfree does not take.
+-+ */
+-+volatile int native_gpu_addon_released = 0;
+-+extern int IODTGetLoaderInfo(const char *key, void **infoAddr, int *infoSize);
+-+extern void IODTFreeLoaderInfo(const char *key, void *infoAddr, int infoSize);
+-+extern bool ml_static_mfree_prepare(vm_offset_t vaddr, vm_size_t size);
+-+
+-+static void
+-+native_gpu_addon_release(void)
+-+{
+-+	uint32_t enabled = 0;
+-+	void *address = NULL;
+-+	int size = 0;
+-+
+-+	if (!PE_parse_boot_argn("boot-payload-release", &enabled, sizeof(enabled)) || enabled != 1) {
+-+		return;
+-+	}
+-+	if (native_gpu_addon_files <= 0) {
+-+		native_gpu_addon_released = -1;
+-+	} else if (native_gpu_addon_failed || native_gpu_addon_written + native_gpu_addon_same < native_gpu_addon_files) {
+-+		native_gpu_addon_released = -2;
+-+	} else if (IODTGetLoaderInfo("GpuAddon", &address, &size) != 0 || size < (int)PAGE_SIZE) {
+-+		native_gpu_addon_released = -3;
+-+	} else if (!ml_static_mfree_prepare(ml_static_ptovirt((vm_offset_t)address), (vm_size_t)size)) {
+-+		native_gpu_addon_released = -4;
+-+	} else {
+-+		IODTFreeLoaderInfo("GpuAddon", address, size);
+-+		native_gpu_addon_released = (int)atop_64(trunc_page_64((uint64_t)size));
+-+	}
+-+	printf("owner Data: GPU addon memory release %d\n", native_gpu_addon_released);
+-+}
+-+
+- static int
+- native_owner_macos_data_prepare(proc_t p, user_addr_t scratch)
+- {
+-@@ -9600,6 +9641,7 @@ native_owner_macos_data_prepare(proc_t p, user_addr_t scratch)
+- 	if (!error) native_owner_macos_gpu_addon(p, scratch);
+- 	if (!error) native_owner_macos_addon_sbin(p, scratch);
+- 	if (!error) native_owner_macos_boot_shims(p, scratch);
+-+	if (!error) native_gpu_addon_release();
+- done:
+- 	if (data_root) vnode_put(data_root);
+- 	native_owner_data_status = error;
+ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+ index 48e9ae6..1cacea2 100644
+ --- a/osfmk/arm64/machine_routines.c
+diff --git a/profiles/os/macos-27.3-26C5035r/patches/xnu/series b/profiles/os/macos-27.3-26C5035r/patches/xnu/series
+index cd7bf73..68dbe5a 100644
+--- a/profiles/os/macos-27.3-26C5035r/patches/xnu/series
++++ b/profiles/os/macos-27.3-26C5035r/patches/xnu/series
+@@ -9,32 +9,20 @@ arch:../../../patches/xnu-12377/darwin26-shared-region.patch
+ ../xnu-12377/macos-disable-ios-cs-enforcement.patch
+ ../xnu-12377/macos-target-kernel.patch
+ ../xnu-12377/macos-darwin26-kpi.patch
+-../xnu-12377/macos-owner-data-firmlinks.patch
+ ../xnu-12377/macos-shared-region-size.patch
+ ../xnu-12377/macos-verbose-text-console.patch
+ ../xnu-12377/macos-user-address-space.patch
+-../xnu-12377/macos-union-one-volume.patch
+-../xnu-12377/macos-union-shutdown.patch
+ ../xnu-12377/macos-kqworkloop-limits.patch
+ ../xnu-12377/macos-exec-log.patch
+-../xnu-12377/macos-apfs-boot-shim.patch
+-../xnu-12377/macos-read-only-system-volume.patch
+ ../xnu-12377/macos-rw-held-report.patch
+ ../xnu-12377/macos-end-rename-swap.patch
+ ../xnu-12377/macos-service-port-derive-check.patch
+-../xnu-12377/macos-gpu-bundles.patch
+ ../xnu-12377/macos-owner-root-authenticated-open.patch
+-../xnu-12377/macos-hardware-volume.patch
+ ../xnu-12377/macos-droidvm-k27-parity.patch
+-../xnu-12377/macos-app-cryptex.patch
+-../xnu-12377/macos-vm-volume.patch
+-../xnu-12377/macos-addon-sbin.patch
+ ../xnu-12377/window-memory-excluded-ranges.patch
+ ../xnu-12377/xnuconfig-macos-memorystatus-policy.patch
+ ../xnu-12377/xnuconfig-work-interval-counters.patch
+ ../xnu-12377/xnuconfig-timebase-trap-count.patch
+-../xnu-12377/vfs-union-readdir-report.patch
+-../xnu-12377/vfs-union-below-walk.patch
+ ../xnu-12377/vmwait-vnode-pager-peek-name.patch
+ ../xnu-12377/kperf-timebase-scale-no-division.patch
+ ../xnu-12377/kperf-static-if-builtin-args.patch
+@@ -42,10 +30,8 @@ arch:../../../patches/xnu-12377/darwin26-shared-region.patch
+ ../xnu-12377/payload-boot-memory-report.patch
+ ../xnu-12377/payload-addon-release.patch
+ ../xnu-12377/cshash-native4k-parallel.patch
+-../xnu-12377/gpubundle-system-extensions-view.patch
+ ../xnu-12377/timebase-user-scaled-read.patch
+ ../xnu-12377/cshash-native4k-lazy.patch
+-../xnu-12377/gpucache-system-shader-cache-view.patch
+ ../xnu-12377/payload-radix-root-at-startup.patch
+ ../xnu-12377/cssha-digest-time.patch
+ ../xnu-12377/gpupool-device-pager-close.patch
+@@ -60,6 +46,6 @@ arch:../../../patches/xnu-12377/darwin26-shared-region.patch
+ ../xnu-12377/macos-swapin-io-priority.patch
+ ../xnu-12377/cshash-signed-text-revalidation.patch
+ ../xnu-12377/cshash-compressed-text-revalidation.patch
+-../xnu-12377/macos-addon-applications.patch
+ ../xnu-12377/macos-vmm-present-proc-filter.patch
+ ../xnu-12377/macos-corebrightness-physical-blcontrol.patch
++../xnu-12377/macos-native-apfs-container.patch
+diff --git a/profiles/os/macos-27.3-26C5035r/profile.toml b/profiles/os/macos-27.3-26C5035r/profile.toml
+index 702591b..d5e323e 100644
+--- a/profiles/os/macos-27.3-26C5035r/profile.toml
++++ b/profiles/os/macos-27.3-26C5035r/profile.toml
+@@ -82,8 +82,6 @@
+ # The boot volume, as iBoot names it: kern.bootuuid and kern.apfsprebootuuid read these (kern_sysctl.c), and launchd, logd,
+ # tzlinkd and dyld ask for them to find /System/Volumes/Preboot/<uuid>. The booted System volume here is the OS image
+ # (os_volume_uuid below) in no volume group, so both carry its UUID, as efiboot sets both to one UUID on Intel Macs.
+-"boot-uuid" = "84581E99-85BE-4957-AC53-2947E887B3E4"
+-"apfs-preboot-uuid" = "84581E99-85BE-4957-AC53-2947E887B3E4"
+ 
+ 
+ ["adt"."chosen"."u32"]
+@@ -198,21 +196,6 @@ commit = "1f4f5265b319111142f1bf3a27d4484ef5a98314"
+ 
+ 
+ [userdata]
+-# Disk images of this OS, in window order; the device sets the partition geometry.
+-# The macOS system is one APFS container: the OS window is the whole System volume
+-# (Sealed: No, no snapshot), SystemOS carries the cryptex and App the application cryptex.
+-windows = [{ name = "OS", component = "OS" }, { name = "SystemOS", component = "Cryptex1,SystemOS", optional = true }, { name = "App", component = "Cryptex1,AppOS", optional = true }]
+-
+-
+-[root]
+-# The OS and Cryptex1,SystemOS disk images: APFS volume UUIDs and image digests the root policies sign.
+-os_volume_uuid = "84581E99-85BE-4957-AC53-2947E887B3E4"
+-os_image_sha256 = "40d8282eb8650da9b4d7437a981764c48d47ee4bdc5b8b362248f25ecbce0e70"
+-systemos_volume_uuid = "6678E466-2F88-4C56-9408-DC7361BAA0BA"
+-systemos_image_sha256 = "14330ed990fe7022114b10718f4defe3049d49b6e5d52fd3ac71a487541cd1f3"
+-app_volume_uuid = "F2AEA010-C8EB-4AF8-92A9-4B90781CD668"
+-app_image_sha256 = "797bb1e07e354e80e75d3be2658d8f586b343dbdc05cb93cb880e772ab0d23d1"
+-
+-
+-[payload.adt]
+-root_match_volume_uuid = "84581E99-85BE-4957-AC53-2947E887B3E4"
++layout = "apfs-container"
++log_reserve_mib = 0
++source_system_uuid = "84581E99-85BE-4957-AC53-2947E887B3E4"
+diff --git a/scripts/build-boot-runtime.py b/scripts/build-boot-runtime.py
+index 2afe6f0..97fdcb5 100644
+--- a/scripts/build-boot-runtime.py
++++ b/scripts/build-boot-runtime.py
+@@ -121,24 +121,6 @@ def build_plugin(target):
+     return ROOT / 'build' / {'ios27': 'adreno-metal-plugin27', 'macos27': 'adreno-metal-plugin-macos27'}.get(target, 'adreno-metal-plugin')
+ 
+ 
+-def build_boot_shims(work, base=None):
+-    """macOS on a read-only root container: the owner apfs_boot_util (scripts/macos-boot-shims) below bootshim/ of the addon
+-    (BASE, or one of its own), which the kernel shows over apfs.fs/Contents/Resources with apfs-boot-shim=1."""
+-    tree = work / 'boot-shims'
+-    (tree / 'bootshim').mkdir(parents=True)
+-    exe = tree / 'bootshim/apfs_boot_util'
+-    sdk = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip()
+-    run('xcrun', '--sdk', 'macosx', 'clang', '-target', 'arm64e-apple-macos27.0', '-isysroot', sdk, '-O2', '-Wall', '-Werror',
+-        ROOT / 'scripts/macos-boot-shims/apfs_boot_util.c', '-o', exe)
+-    run('codesign', '--force', '--sign', '-', '--pagesize', '4096', '--identifier', 'org.unixnu.apfs_boot_util', exe)
+-    if base is None:
+-        base = work / 'boot-shims-empty.bin'
+-        base.write_bytes(b'NGPUADD2' + struct.pack('<IIQ', 0, 0, 24))
+-    addon = work / 'boot-shims.bin'
+-    script('addon-add-dir.py', base, addon, 'bootshim', tree / 'bootshim')
+-    return addon
+-
+-
+ def bundle_cdhash(path, options=()):
+     detail = subprocess.run(['codesign', '--display', '--verbose=4', *options, str(path)],
+                             check=True, capture_output=True, text=True).stderr
+@@ -349,8 +331,6 @@ def main():
+                         extra += ['--prefix', 'GPUBundles']
+                     script('make-gpu-addon.py', '--publish', '--no-daemon', *extra, candidate,
+                            env=dict(os.environ, ADRENO_PLUGIN_DIR=str(plugin)))
+-                    if request.get('boot_shims'):
+-                        candidate = build_boot_shims(work, candidate)
+                     if request.get('audio_tool'):
+                         audio = work / 'audio'
+                         run(sys.executable, Path(request['device']) / request['audio_tool'], audio, request['audio_target'])
+@@ -366,9 +346,6 @@ def main():
+                         candidate = combined
+                     addon = out / 'gpuaddon.bin'
+                     candidate.replace(addon)
+-        if addon is None and not want_addon and request.get('boot_shims'):
+-            addon = out / 'boot-shims.bin'
+-            build_boot_shims(work).replace(addon)
+         bluetooth_report = None
+         if request.get('bluetooth_tool'):
+             bluetooth = work / 'bluetooth'
+diff --git a/scripts/build-xnu-4k-baseline.sh b/scripts/build-xnu-4k-baseline.sh
+index 394299b..eaac0b1 100755
+--- a/scripts/build-xnu-4k-baseline.sh
++++ b/scripts/build-xnu-4k-baseline.sh
+@@ -434,7 +434,7 @@ if [ "$OWNER_DATA_MOUNT" = 1 ] && [ "$OWNER_BOOT_MANIFEST" != 1 ]; then
+   exit 1
+ fi
+ OWNER_DATA_HEADER=$ROOT/build/xnu/owner-data-volume.h
+-python3 - "$OWNER_DATA_HEADER" "$OWNER_DATA_MOUNT" "$NATIVE_RAM_BLOCK" "${XNU_OWNER_DATA_VOLUME_UUID:-}" "${XNU_OWNER_CACHE_VOLUME_UUID:-}" "${XNU_OWNER_ROOT_VOLUME_UUID:-}" "$OWNER_BOOT_MANIFEST" "${XNU_OWNER_APP_VOLUME_UUID:-}" <<'PY_DATA_UUID'
++python3 - "$OWNER_DATA_HEADER" "$OWNER_DATA_MOUNT" "$NATIVE_RAM_BLOCK" "${XNU_OWNER_DATA_VOLUME_UUID:-}" "${XNU_OWNER_CACHE_VOLUME_UUID:-}" "${XNU_OWNER_ROOT_VOLUME_UUID:-}" "$OWNER_BOOT_MANIFEST" "${XNU_OWNER_APP_VOLUME_UUID:-}" "${XNU_SOURCE_STORAGE_CONTAINER:-0}" <<'PY_DATA_UUID'
+ from pathlib import Path
+ import sys
+ import uuid
+@@ -460,7 +460,7 @@ if len(sys.argv) > 6 and sys.argv[6]:
+         text += '#define XNU_OWNER_ROOT_VOLUME_UUID "' + str(uuid.UUID(sys.argv[6])).upper() + '"\n'
+     except ValueError:
+         raise SystemExit('Set XNU_OWNER_ROOT_VOLUME_UUID to the OS volume UUID of the signed policy')
+-elif len(sys.argv) > 7 and sys.argv[7] == '1':
++elif len(sys.argv) > 7 and sys.argv[7] == '1' and not (len(sys.argv) > 9 and sys.argv[9] == '1'):
+     raise SystemExit('The owner boot manifest needs XNU_OWNER_ROOT_VOLUME_UUID (OS profile [root] os_volume_uuid)')
+ # The application cryptex volume (macOS: Safari), when the OS profile names one ([root] app_volume_uuid).
+ if len(sys.argv) > 8 and sys.argv[8]:
+@@ -473,9 +473,9 @@ if not path.exists() or path.read_text() != text:
+     path.write_text(text)
+ PY_DATA_UUID
+ OWNER_DATA_STAMP=$ROOT/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/.owner-data-mount-mode
+-if [ "$(cat "$OWNER_DATA_STAMP" 2>/dev/null || echo 0)" != "$OWNER_DATA_MOUNT:$NATIVE_RAM_BLOCK:${XNU_OWNER_CACHE_VOLUME_UUID:-}:${XNU_OWNER_ROOT_VOLUME_UUID:-}:${XNU_OWNER_APP_VOLUME_UUID:-}" ]; then
++if [ "$(cat "$OWNER_DATA_STAMP" 2>/dev/null || echo 0)" != "$OWNER_DATA_MOUNT:$NATIVE_RAM_BLOCK:${XNU_OWNER_CACHE_VOLUME_UUID:-}:${XNU_OWNER_ROOT_VOLUME_UUID:-}:${XNU_OWNER_APP_VOLUME_UUID:-}:${XNU_SOURCE_STORAGE_CONTAINER:-0}" ]; then
+   rm -f "$ROOT/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/bsd/DEVELOPMENT/kern_exec.o"
+-  printf '%s\n' "$OWNER_DATA_MOUNT:$NATIVE_RAM_BLOCK:${XNU_OWNER_CACHE_VOLUME_UUID:-}:${XNU_OWNER_ROOT_VOLUME_UUID:-}:${XNU_OWNER_APP_VOLUME_UUID:-}" > "$OWNER_DATA_STAMP"
++  printf '%s\n' "$OWNER_DATA_MOUNT:$NATIVE_RAM_BLOCK:${XNU_OWNER_CACHE_VOLUME_UUID:-}:${XNU_OWNER_ROOT_VOLUME_UUID:-}:${XNU_OWNER_APP_VOLUME_UUID:-}:${XNU_SOURCE_STORAGE_CONTAINER:-0}" > "$OWNER_DATA_STAMP"
+ fi
+ OWNER_CRYPTEX_FILES=${XNU_OWNER_CRYPTEX_FILES:-0}
+ if [ "$OWNER_CRYPTEX_FILES" != 0 ] && [ "$OWNER_CRYPTEX_FILES" != 1 ]; then
+diff --git a/scripts/macos_accounts.py b/scripts/macos_accounts.py
+new file mode 100644
+index 0000000..4431dd3
+--- /dev/null
++++ b/scripts/macos_accounts.py
+@@ -0,0 +1,94 @@
++"""Local accounts and Setup preferences for a fresh macOS Data volume."""
++import hashlib
++import os
++import plistlib
++import subprocess
++import uuid
++
++DSLOCAL = 'private/var/db/dslocal/nodes/Default'
++SETUP_SKIP = 'Library/Managed Preferences/com.apple.SetupAssistant.managed.plist'
++LOGINWINDOW_PREFS = 'Library/Preferences/com.apple.loginwindow.plist'
++KCPASSWORD = 'private/etc/kcpassword'
++KEYBOARD_TYPE = 'Library/Preferences/com.apple.keyboardtype.plist'
++USER_TEMPLATE = 'Library/User Template'
++KCPASSWORD_KEY = bytes.fromhex('7d895223d2bcddeaa3b91f')
++SETUP_SKIP_ITEMS = ['Accessibility', 'AdditionalPrivacySettings', 'Appearance', 'AppleID', 'AppStore', 'Biometric', 'Diagnostics',
++                    'DisplayTone', 'EnableLockdownMode', 'FileVault', 'iCloudDiagnostics', 'iCloudStorage', 'Intelligence', 'Location',
++                    'OSShowcase', 'Privacy', 'Restore', 'Safety', 'ScreenTime', 'Siri', 'SoftwareUpdate', 'TermsOfAddress', 'TextSize',
++                    'TOS', 'TouchIDPrompt', 'UnlockWithWatch', 'Wallpaper', 'Welcome']
++
++def write_root(path, data, mode):
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_bytes(data)
++    os.chown(path, 0, 0)
++    path.chmod(mode)
++
++
++def add_user(dslocal, name, password, uid=501):
++    """A local administrator as System Settings writes one: the user record and its admin and staff memberships."""
++    salt, iterations = os.urandom(32), 50000
++    entropy = hashlib.pbkdf2_hmac('sha512', password.encode(), salt, iterations, 128)
++    shadow = plistlib.dumps({'SALTED-SHA512-PBKDF2': {'entropy': entropy, 'iterations': iterations, 'salt': salt}},
++                            fmt=plistlib.FMT_BINARY)
++    guid = str(uuid.uuid4()).upper()
++    write_root(dslocal / 'users' / (name + '.plist'), plistlib.dumps({
++        'name': [name], 'realname': [name], 'uid': [str(uid)], 'gid': ['20'], 'home': ['/Users/' + name], 'shell': ['/bin/zsh'],
++        'generateduid': [guid], 'passwd': ['********'], 'authentication_authority': [';ShadowHash;HASHLIST:<SALTED-SHA512-PBKDF2>'],
++        'ShadowHashData': [shadow], '_writers_passwd': [name], '_writers_realname': [name], '_writers_hint': [name]},
++        fmt=plistlib.FMT_BINARY), 0o600)
++    for group in ('admin', 'staff'):
++        path = dslocal / 'groups' / (group + '.plist')
++        record = plistlib.loads(path.read_bytes())
++        record['users'] = [u for u in record.get('users', []) if u != name] + [name]
++        record['groupmembers'] = [g for g in record.get('groupmembers', []) if g != guid] + [guid]
++        write_root(path, plistlib.dumps(record, fmt=plistlib.FMT_BINARY), 0o600)
++
++
++def add_home(template, mount, name, uid=501, gid=20):
++    """The user's home as createhomedir makes it (the template's unlocalized part, then its English one), owned by the user, with
++    .skipbuddy: Setup Assistant's MiniBuddy does not run for it."""
++    home = mount / 'Users' / name
++    home.mkdir(parents=True)
++    for part in ('Non_localized', 'English.lproj'):
++        source = template / USER_TEMPLATE / part
++        if source.is_dir():
++            subprocess.run(['ditto', '--rsrc', '--extattr', source, home], check=True)
++    (home / '.skipbuddy').touch()
++    subprocess.run(['chown', '-R', f'{uid}:{gid}', home], check=True)
++    home.chmod(0o750)
++    # A home's own folders are the user's alone, as on an installed system; Public and its Drop Box follow the template's list.
++    for private in ('Desktop', 'Documents', 'Downloads', 'Library', 'Movies', 'Music', 'Pictures'):
++        if (home / private).is_dir():
++            (home / private).chmod(0o700)
++    # The template's own permission list (__permissions.plist): its CHMOD entries.
++    permissions = template / USER_TEMPLATE / '__permissions.plist'
++    for entry in plistlib.loads(permissions.read_bytes()) if permissions.is_file() else []:
++        for path in entry.get('Paths', []) if entry.get('Command') == 'CHMOD' else []:
++            target = home / path.lstrip('/')
++            if target.exists():
++                target.chmod(int(entry['Argument'], 8))
++
++
++def add_keyboard_types(mount, entries):
++    types = {}
++    for entry in entries:
++        key, _, value = entry.partition('=')
++        if not value.isdigit() or len(key.split('-')) != 3 or not all(part.isdigit() for part in key.split('-')):
++            raise SystemExit(f'--keyboard-type {entry}: expected PRODUCT-VENDOR-COUNTRY=TYPE in decimal')
++        types[key] = int(value)
++    write_root(mount / KEYBOARD_TYPE, plistlib.dumps({'keyboardtype': types}, fmt=plistlib.FMT_XML), 0o644)
++
++
++def kcpassword(password):
++    """/etc/kcpassword as loginwindow reads it: the password and its terminator, padded to 12-byte blocks, XORed with the cyclic key."""
++    data = password.encode() + b'\0'
++    data += bytes(-len(data) % 12)
++    return bytes(b ^ KCPASSWORD_KEY[i % len(KCPASSWORD_KEY)] for i, b in enumerate(data))
++
++
++def add_auto_login(mount, name, password):
++    path = mount / LOGINWINDOW_PREFS
++    prefs = plistlib.loads(path.read_bytes()) if path.is_file() else {}
++    prefs['autoLoginUser'] = name
++    write_root(path, plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY), 0o644)
++    write_root(mount / KCPASSWORD, kcpassword(password), 0o600)
+diff --git a/scripts/macos_apfs.py b/scripts/macos_apfs.py
+new file mode 100644
+index 0000000..3d67e6c
+--- /dev/null
++++ b/scripts/macos_apfs.py
+@@ -0,0 +1,54 @@
++"""Native APFS.framework operations used by macOS Apple Software Restore."""
++import ctypes as C
++import re
++import sys
++import uuid
++
++
++class APFS:
++    def __init__(self):
++        if sys.platform != 'darwin':
++            raise RuntimeError('APFS.framework requires macOS')
++        self.cf = C.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
++        self.apfs = C.CDLL('/System/Library/PrivateFrameworks/APFS.framework/Versions/A/APFS')
++        self.cf.CFNumberCreate.argtypes = [C.c_void_p, C.c_int, C.c_void_p]
++        self.cf.CFNumberCreate.restype = C.c_void_p
++        self.cf.CFArrayCreate.argtypes = [C.c_void_p, C.POINTER(C.c_void_p), C.c_long, C.c_void_p]
++        self.cf.CFArrayCreate.restype = C.c_void_p
++        self.cf.CFRelease.argtypes = [C.c_void_p]
++        self.apfs.APFSContainerVolumeGroupAdd.argtypes = [C.c_char_p, C.c_void_p, C.c_void_p]
++        self.apfs.APFSContainerVolumeGroupAdd.restype = C.c_int
++
++    def number(self, value):
++        value = C.c_int(value)
++        result = self.cf.CFNumberCreate(None, 9, C.byref(value))
++        if not result:
++            raise MemoryError('CFNumberCreate')
++        return result
++
++    def group(self, container, volumes):
++        container = container.removeprefix('/dev/')
++        if not re.fullmatch(r'disk\d+', container):
++            raise ValueError('invalid APFS container device')
++        indices = []
++        for device in volumes:
++            match = re.fullmatch(re.escape(container) + r's(\d+)', device.removeprefix('/dev/'))
++            if not match:
++                raise ValueError('volume is not in the selected APFS container')
++            indices.append(int(match[1]))
++        numbers = [self.number(index) for index in indices]
++        array = self.cf.CFArrayCreate(None, (C.c_void_p * len(numbers))(*numbers), len(numbers), None)
++        if not array:
++            for number in numbers:
++                self.cf.CFRelease(number)
++            raise MemoryError('CFArrayCreate')
++        identity = (C.c_ubyte * 16)()
++        try:
++            status = self.apfs.APFSContainerVolumeGroupAdd(container.encode(), array, identity)
++            if status:
++                raise RuntimeError(f'APFSContainerVolumeGroupAdd failed: {status:#x}')
++            return str(uuid.UUID(bytes=bytes(identity))).upper()
++        finally:
++            self.cf.CFRelease(array)
++            for number in numbers:
++                self.cf.CFRelease(number)
+diff --git a/scripts/macos_container.py b/scripts/macos_container.py
+new file mode 100644
+index 0000000..9a642d9
+--- /dev/null
++++ b/scripts/macos_container.py
+@@ -0,0 +1,299 @@
++"""SHNGDATA container storage and offline addon installation."""
++import errno
++import hashlib
++import json
++import os
++from pathlib import Path
++import struct
++import zlib
++
++PAGE = 4096
++
++def container_bytes(spec):
++    return spec['data_bytes'] if 'data_bytes' in spec else spec['data_gib'] << 30
++
++
++def empty_seed(logical):
++    if logical <= 2 << 30 or logical % PAGE:
++        raise ValueError('container must be larger than 2 GiB and page aligned')
++    return struct.pack('<8sIIQQ', b'DBRDISK1', 1, PAGE, logical, 0)
++
++
++def seed_digest(logical):
++    empty_seed(logical)
++    return hashlib.sha256(b'SHNGSEED2' + struct.pack('<Q', logical)).hexdigest()
++
++
++def header(pages, digest, generation=1):
++    block = bytearray(PAGE)
++    block[:8] = b'SHNGDATA'
++    struct.pack_into('<IIQ', block, 8, 1, 64, pages)
++    block[24:56] = bytes.fromhex(digest)
++    struct.pack_into('<I', block, 56, generation)
++    struct.pack_into('<I', block, 60, zlib.crc32(block[:60]))
++    return block
++
++
++def data_ranges(handle, start, end):
++    """Allocated file ranges, or a bounded sequential fallback on filesystems without SEEK_DATA."""
++    cursor = start
++    while cursor < end:
++        try:
++            first = os.lseek(handle.fileno(), cursor, os.SEEK_DATA)
++            if first >= end:
++                return
++            last = min(os.lseek(handle.fileno(), first, os.SEEK_HOLE), end)
++        except OSError as error:
++            if error.errno == errno.ENXIO:
++                return
++            if error.errno not in (errno.EINVAL, errno.ENOTSUP):
++                raise
++            yield cursor, end
++            return
++        yield max(first, start), last
++        cursor = last
++
++
++def mark_data(path, offset, logical, store_offset=0):
++    pages = logical // PAGE
++    bits = bytearray(((pages + PAGE * 8 - 1) // (PAGE * 8)) * PAGE)
++    with open(path, 'r+b') as handle:
++        for first, last in data_ranges(handle, offset, offset + logical):
++            for page in range((first - offset) // PAGE, (last - offset + PAGE - 1) // PAGE):
++                bits[page // 8] |= 1 << (page % 8)
++        handle.seek(store_offset + PAGE)
++        handle.write(bits)
++        handle.flush()
++        os.fsync(handle.fileno())
++    return sum(byte.bit_count() for byte in bits)
++
++
++def copy_sparse(source, target, offset):
++    with open(source, 'rb', buffering=0) as handle:
++        for first, last in data_ranges(handle, 0, os.fstat(handle.fileno()).st_size):
++            handle.seek(first)
++            target.seek(offset + first)
++            while first < last:
++                data = handle.read(min(8 << 20, last - first))
++                if not data:
++                    raise ValueError('short container store read')
++                target.write(data)
++                first += len(data)
++
++
++def read_layout(directory, expected_uuid=None, expected_gib=None, expected_source_uuid=None, expected_bytes=None):
++    directory = Path(directory)
++    layout = json.loads((directory / 'disk.json').read_text())
++    logical = layout['bytes']
++    if layout.get('format') != 'UniXNU.NativeAPFS.v1':
++        raise ValueError('unsupported container layout')
++    if expected_uuid and layout['system']['uuid'].upper() != expected_uuid.upper():
++        raise ValueError('System UUID does not match the selected IPSW root')
++    if expected_source_uuid and layout.get('source_system_uuid', '').upper() != expected_source_uuid.upper():
++        raise ValueError('IPSW System UUID does not match the selected source')
++    if expected_bytes and logical != expected_bytes:
++        raise ValueError('container byte size does not match the board runtime')
++    if expected_gib and logical != expected_gib << 30:
++        raise ValueError('container size does not match the board runtime')
++    # The seed has no extents. All initial APFS content resides in the persistent store.
++    if (directory / 'scratch-data.img').read_bytes() != empty_seed(logical):
++        raise ValueError('container requires its empty packed seed')
++    pages = logical // PAGE
++    offset = (1 + (pages + PAGE * 8 - 1) // (PAGE * 8)) * PAGE
++    store = directory / 'data-store.img'
++    base = layout.get('store_offset', 0)
++    if base < 0 or base % PAGE:
++        raise ValueError('container store offset is invalid')
++    if store.stat().st_size != base + offset + logical or layout['window_offset'] != offset:
++        raise ValueError('container store size or page offset mismatch')
++    with store.open('rb') as handle:
++        handle.seek(base)
++        block = handle.read(PAGE)
++        if block != header(pages, seed_digest(logical)):
++            raise ValueError('container store header does not match its seed')
++        # Root metadata must come from the installed container, never an empty fallback.
++        bit0 = handle.read(1)
++        handle.seek(base + offset + 32)
++        if not bit0 or not bit0[0] & 1 or handle.read(4) != b'NXSB':
++            raise ValueError('container superblock is absent')
++    for role in ('data', 'preboot', 'vm', 'update', 'hardware', 'xart'):
++        if not layout.get(role, {}).get('uuid'):
++            raise ValueError(f'missing {role} volume')
++    return layout
++
++
++def addon_entries(path):
++    data = Path(path).read_bytes()
++    if len(data) < 24 or data[:8] != b'NGPUADD2' or struct.unpack_from('<Q', data, 16)[0] != len(data):
++        raise ValueError('invalid runtime addon')
++    count, at = struct.unpack_from('<I', data, 8)[0], 24
++    entries = []
++    for _ in range(count):
++        length, mode, size, packed = struct.unpack_from('<IIQQ', data, at)
++        at += 24
++        raw = data[at:at + length]
++        name = raw[:-1].decode()
++        if not 1 < length <= 160 or not raw.endswith(b'\0') or '\0' in name or name.startswith('/') or '..' in Path(name).parts:
++            raise ValueError('invalid addon path')
++        at += (length + 7) & ~7
++        body = zlib.decompress(data[at:at + packed])
++        at += (packed + 7) & ~7
++        if len(body) != size:
++            raise ValueError('invalid addon file size')
++        entries.append((name, mode & 0o777, body))
++    if at != len(data):
++        raise ValueError('invalid addon trailing bytes')
++    return entries
++
++
++def addon_path(name, system):
++    if system:
++        # Native launchd jobs and dyld use the standard System paths directly.
++        for prefix, target in (('GPUBundles/', 'System/Library/Extensions/'), ('sbin/', 'usr/sbin/'), ('lib/', 'usr/lib/')):
++            if name.startswith(prefix):
++                return target + name[len(prefix):]
++        return None
++    if name.startswith(('Library/', 'Applications/')):
++        return name
++    if name.startswith('GPUBundles/'):
++        return 'Library/' + name
++    return 'private/var/ngpu/' + name
++
++
++def install_addon(path, mount, system):
++    mount = Path(mount).resolve()
++    for name, mode, body in addon_entries(path):
++        relative = addon_path(name, system)
++        if relative is None:
++            continue
++        target = mount / relative
++        # Do not follow template symlinks outside the mounted volume.
++        if not target.parent.resolve().is_relative_to(mount):
++            raise ValueError(f'addon destination escapes volume: {relative}')
++        target.parent.mkdir(parents=True, exist_ok=True)
++        if target.is_symlink():
++            target.unlink()
++        target.write_bytes(body)
++        target.chmod(mode)
++        os.chown(target, 0, 0)
++
++
++def bind_payload(ctx):
++    spec = ctx.board.get('payload', {}).get('runtime', {})
++    if not spec.get('container_layout'):
++        return
++    directory = getattr(ctx.args, 'apfs_container', None)
++    if not directory:
++        raise ValueError('native APFS payload requires --apfs-container DIR')
++    layout = read_layout(directory, expected_bytes=container_bytes(spec),
++                         expected_source_uuid=ctx.board['userdata'].get('source_system_uuid'))
++    identity = layout['system']['uuid']
++    ctx.board['payload'].setdefault('adt', {})['root_match_volume_uuid'] = identity
++    chosen = ctx.board.setdefault('adt', {}).setdefault('chosen', {}).setdefault('string', {})
++    chosen['boot-uuid'] = chosen['apfs-preboot-uuid'] = identity
++    ctx.args.data_ramdisk = str(Path(directory).expanduser().resolve() / 'scratch-data.img')
++
++
++def apfs_checksum(data):
++    """Fletcher checksum of an APFS object, excluding its first eight bytes."""
++    lo = hi = 0
++    for (word,) in struct.iter_unpack('<I', data):
++        lo = (lo + word) % 0xffffffff
++        hi = (hi + lo) % 0xffffffff
++    first = 0xffffffff - ((lo + hi) % 0xffffffff)
++    second = 0xffffffff - ((lo + first) % 0xffffffff)
++    return struct.pack('<II', first, second)
++
++
++def mark_empty_xart(path, offset, logical, identity):
++    """Set only the role and checksum of a newly created, unmounted empty volume."""
++    import uuid
++    identity = uuid.UUID(identity).bytes
++    changes = []
++    with open(path, 'r+b', buffering=0) as handle:
++        for first, last in data_ranges(handle, offset, offset + logical):
++            handle.seek(first)
++            cursor = first
++            while cursor < last:
++                chunk = handle.read(min(8 << 20, last - cursor))
++                if not chunk:
++                    raise ValueError('short container read during xART marking')
++                at = chunk.find(b'APSB')
++                while at >= 0:
++                    start = at - 32
++                    if (start >= 0 and (cursor + start - offset) % PAGE == 0 and start + PAGE <= len(chunk)):
++                        block = bytearray(chunk[start:start + PAGE])
++                        if (block[240:256] == identity and struct.unpack_from('<I', block, 24)[0] & 0xffff == 0xd
++                                and apfs_checksum(block[8:]) == block[:8]):
++                            role = struct.unpack_from('<H', block, 964)[0]
++                            counts = struct.unpack_from('<5Q', block, 184)
++                            if role != 0 or counts[0] or counts[1] > 1 or any(counts[2:]):
++                                raise ValueError('xART marking requires a new empty, unroled volume')
++                            struct.pack_into('<H', block, 964, 0x100)
++                            block[:8] = apfs_checksum(block[8:])
++                            changes.append((cursor + start, bytes(block)))
++                    at = chunk.find(b'APSB', at + 4)
++                cursor += len(chunk)
++        if not changes or len(changes) > 512:
++            raise ValueError('could not identify the empty xART volume superblocks')
++        for position, block in changes:
++            handle.seek(position)
++            handle.write(block)
++        handle.flush()
++        os.fsync(handle.fileno())
++    return len(changes)
++
++
++def install_launchd_policy(directory, mount):
++    """Install the two qualified policy plists in a fresh mounted Data volume."""
++    import plistlib
++    import stat
++    directory, mount = Path(directory).resolve(), Path(mount).resolve()
++    policy = {}
++    for name in ('disabled.plist', 'disabled.501.plist'):
++        source = directory / name
++        if source.is_symlink() or not source.is_file():
++            raise ValueError('missing native launchd policy: ' + name)
++        raw = source.read_bytes()
++        values = plistlib.loads(raw)
++        if (not 0 < len(raw) <= 16384 or not raw.startswith(b'bplist00') or
++                not isinstance(values, dict) or
++                any(not isinstance(k, str) or type(v) is not bool for k, v in values.items())):
++            raise ValueError('invalid native launchd policy: ' + name)
++        policy[name] = (raw, values)
++    if policy['disabled.plist'][1].get('com.apple.watchdogd') is not True:
++        raise ValueError('native policy must disable watchdogd')
++    target_dir = mount / 'private/var/db/com.apple.xpc.launchd'
++    # A Data template must not redirect the writer to the host or another volume.
++    for part in [mount / 'private', mount / 'private/var', mount / 'private/var/db', target_dir]:
++        if part.is_symlink() or (part.exists() and not part.is_dir()):
++            raise ValueError('unsafe native policy destination')
++    target_dir.mkdir(parents=True, exist_ok=True)
++    os.chown(target_dir, 0, 0)
++    target_dir.chmod(0o755)
++    for name, (raw, values) in policy.items():
++        target = target_dir / name
++        if target.is_symlink() or (target.exists() and (not target.is_file() or target.stat().st_nlink != 1)):
++            raise ValueError('unsafe existing native policy')
++        temporary = target_dir / ('.' + name + '.new')
++        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
++        try:
++            with os.fdopen(fd, 'wb') as out:
++                out.write(raw); out.flush(); os.fsync(out.fileno())
++                os.fchown(out.fileno(), 0, 0); os.fchmod(out.fileno(), 0o644)
++            os.replace(temporary, target)
++        finally:
++            temporary.unlink(missing_ok=True)
++        metadata = target.stat()
++        if (plistlib.loads(target.read_bytes()) != values or metadata.st_uid != 0 or metadata.st_gid != 0 or
++                stat.S_IMODE(metadata.st_mode) != 0o644):
++            raise ValueError('native launchd policy readback failed')
++    ready = mount / 'private/var/run/b5q-wifi-ready'
++    parent = ready.parent
++    if parent.is_symlink() or not parent.resolve().is_relative_to(mount):
++        raise ValueError('unsafe native readiness directory')
++    if ready.is_symlink() or ready.is_file():
++        ready.unlink()
++    elif ready.exists():
++        raise ValueError('invalid native readiness node')
++    return {name: hashlib.sha256(raw).hexdigest() for name, (raw, _) in policy.items()}
+diff --git a/scripts/make-macos-disk.py b/scripts/make-macos-disk.py
+new file mode 100644
+index 0000000..87bf235
+--- /dev/null
++++ b/scripts/make-macos-disk.py
+@@ -0,0 +1,382 @@
++#!/usr/bin/env python3
++"""Create a fresh macOS APFS volume group with native macOS tools.
++
++hdiutil exposes the container window of the SHNGDATA store. diskutil creates
++the role volumes; APFS.framework links the restored System and Data. System
++filesystem metadata is retained byte-for-byte before native container growth.
++ditto installs SystemOS, AppOS and the complete Data template.
++"""
++import argparse
++import contextlib
++import hashlib
++import json
++import os
++from pathlib import Path
++import plistlib
++import re
++import subprocess
++import sys
++import tempfile
++import tomllib
++
++from macos_container import PAGE, empty_seed, seed_digest, header, mark_data, install_addon, mark_empty_xart, install_launchd_policy
++from macos_apfs import APFS
++from macos_accounts import (add_user, add_home, add_auto_login, add_keyboard_types, write_root,
++                            DSLOCAL, SETUP_SKIP, SETUP_SKIP_ITEMS)
++
++ROLES = {'System': 'S', 'Data': 'D', 'Preboot': 'B', 'VM': 'V', 'Update': 'E', 'Hardware': 'H', 'xART': 'X'}
++CONTAINER_HINT = 'EF57347C-0000-11AA-AA11-00306543ECAC'
++APPLE_TOOLS = ('sbin/fsck', 'sbin/mount', 'System/Library/Filesystems/apfs.fs/Contents/Resources/apfs_boot_util')
++
++
++def run(*command, capture=False):
++    result = subprocess.run(list(map(str, command)), check=True, stdout=subprocess.PIPE if capture else None)
++    return result.stdout if capture else None
++
++
++def plist(*command):
++    return plistlib.loads(run(*command, capture=True))
++
++
++def container_info(device):
++    containers = plist('diskutil', 'apfs', 'list', '-plist', device)['Containers']
++    if len(containers) != 1:
++        raise ValueError('expected exactly one APFS container')
++    return containers[0]
++
++
++def volume(info, role):
++    found = [v for v in info['Volumes'] if [str(r).lower() for r in v.get('Roles', [])] == [role.lower()]]
++    if len(found) != 1:
++        raise ValueError(f'expected exactly one {role} volume')
++    return found[0]
++
++
++@contextlib.contextmanager
++def attached(image, offset=0, size=None, readonly=False):
++    command = ['hdiutil', 'attach', '-nomount', '-nobrowse', '-noautoopen', '-owners', 'on', '-plist']
++    if readonly:
++        command.append('-readonly')
++    if size is not None:
++        command += ['-imagekey', 'diskimage-class=CRawDiskImage', '-section', f'{offset // 512},{size // 512}']
++    result = plist(*command, image)
++    entries = result['system-entities']
++    whole = entries[0]['dev-entry']
++    try:
++        yield whole, entries
++    finally:
++        run('hdiutil', 'detach', whole)
++
++
++@contextlib.contextmanager
++def mounted(device, point, readonly=False):
++    point.mkdir(parents=True, exist_ok=True)
++    command = ['diskutil', 'mount'] + (['readOnly'] if readonly else [])
++    run(*command, '-mountPoint', point, device)
++    changed_ownership = False
++    try:
++        info = plist('diskutil', 'info', '-plist', device)
++        if not info.get('GlobalPermissionsEnabled'):
++            run('diskutil', 'enableOwnership', device)
++            changed_ownership = True
++            info = plist('diskutil', 'info', '-plist', device)
++        if not info.get('GlobalPermissionsEnabled'):
++            raise ValueError('volume ownership must be enabled')
++        if Path(info['MountPoint']).resolve() != point.resolve():
++            raise ValueError('unexpected volume mount point')
++        yield point
++    finally:
++        if changed_ownership:
++            run('diskutil', 'disableOwnership', device)
++        run('diskutil', 'unmount', device)
++
++
++@contextlib.contextmanager
++def source_mount(image, scratch, name):
++    # A private clone avoids changing an existing attachment's ownership or mount options.
++    clone = scratch / f'{name}.dmg'
++    run('/bin/cp', '-c', image, clone)
++    try:
++        with attached(clone, readonly=True) as (whole, entries):
++            disks = [e['dev-entry'] for e in entries if e.get('volume-kind') == 'apfs']
++            if len(disks) != 1:
++                raise ValueError(f'{image}: expected one APFS source volume')
++            with mounted(disks[0], scratch / name, readonly=True) as point:
++                yield point, disks[0], whole
++    finally:
++        clone.unlink(missing_ok=True)
++
++
++def copy_tree(source, target):
++    # Cryptex paths replace the IPSW's links into Preboot with real contents.
++    # Walk top-down so no destination parent link can lead outside this volume.
++    for directory, names, files in os.walk(source, followlinks=False):
++        for name in [*names, *files]:
++            destination = target / (Path(directory) / name).relative_to(source)
++            if destination.is_symlink():
++                destination.unlink()
++    result = subprocess.run(['ditto', '--hfsCompression', '--rsrc', '--extattr', '--acl', source, target],
++                            text=True, stderr=subprocess.PIPE)
++    restricted = 0
++    for line in result.stderr.splitlines():
++        prefix, separator, reason = line.rpartition(': ')
++        destination = Path(prefix.removeprefix('ditto: '))
++        try:
++            original = source / destination.relative_to(target)
++        except ValueError:
++            original = None
++        if (not separator or reason != 'Operation not permitted' or original is None or
++                not os.lstat(original).st_flags & 0x00080000 or not destination.exists()):
++            raise ValueError(f'ditto failed: {result.stderr.strip()}')
++        if original.is_file() and digest(original) != digest(destination):
++            raise ValueError(f'incomplete restricted file copy: {original}')
++        restricted += 1
++    if result.returncode and not restricted:
++        raise ValueError(f'ditto failed ({result.returncode})')
++    if restricted:
++        print(f'Copied {restricted} entries without the host-restricted flag', flush=True)
++
++
++def preboot_dirs(base):
++    (base / 'Cryptexes').mkdir(parents=True, exist_ok=True)
++    (base / 'com.apple.security.cryptexd/Cryptexes').mkdir(parents=True, exist_ok=True)
++    link = base / 'Cryptexes/OS'
++    link.symlink_to('/')
++
++
++def add_volume(container, name, role, sibling=None):
++    command = ['diskutil', 'apfs', 'addVolume', container, 'APFS', name, '-role', role, '-nomount']
++    if sibling:
++        command += ['-groupWith', sibling]
++    run(*command)
++    return volume(container_info(container), name)['DeviceIdentifier']
++
++
++def digest(path):
++    result = hashlib.sha256()
++    with path.open('rb') as handle:
++        while block := handle.read(8 << 20):
++            result.update(block)
++    return result.hexdigest()
++
++
++def verify_group(container):
++    groups = plist('diskutil', 'apfs', 'listVolumeGroups', '-plist', container)['Containers'][0]['VolumeGroups']
++    matched = [g for g in groups if {v.get('Role') for v in g.get('Volumes', [])} == {'System', 'Data'}]
++    if len(matched) != 1:
++        raise ValueError('System and Data must belong to exactly one native volume group')
++    return matched[0]
++
++
++def build(args):
++    logical = args.size_bytes if args.size_bytes is not None else args.size_gib << 30
++    pages = logical // PAGE
++    offset = (1 + (pages + PAGE * 8 - 1) // (PAGE * 8)) * PAGE
++    board = tomllib.loads((args.device / 'board.toml').read_text())['userdata']
++    capacity = (board['last_lba'] - board['first_lba'] + 1) * board.get('lba_bytes', 4096)
++    reserve = args.log_reserve_mib << 20
++    base = capacity - reserve - offset - logical
++    if base < 4096 + 1024 * 4096 or base % PAGE:
++        raise ValueError('container does not fit below the userdata log reserve')
++    args.output.mkdir(parents=True)
++    store = args.output / 'data-store.img'
++    with store.open('xb') as handle:
++        handle.truncate(capacity - reserve)
++        handle.seek(base)
++        handle.write(header(pages, seed_digest(logical)))
++    verification = {'tools': {}, 'ownership': {}, 'firmlinks': {}}
++    with tempfile.TemporaryDirectory(prefix='native-apfs-', dir=args.output) as td:
++        scratch = Path(td)
++        with source_mount(args.os_image, scratch, 'os') as (source, source_device, source_whole):
++            source_uuid = plist('diskutil', 'info', '-plist', source_device)['VolumeUUID']
++            if args.source_uuid and source_uuid.upper() != args.source_uuid.upper():
++                raise ValueError('IPSW System UUID does not match --source-uuid')
++            source_container = plist('diskutil', 'info', '-plist', source_device)['APFSContainerReference']
++            source_info = container_info(source_container)
++            if len(source_info['PhysicalStores']) != 1 or len(source_info['Volumes']) != 1:
++                raise ValueError('IPSW input must contain only System on one physical store')
++            source_store = '/dev/' + source_info['PhysicalStores'][0]['DeviceIdentifier']
++            source_size = source_info['PhysicalStores'][0]['Size']
++            if source_size > logical:
++                raise ValueError('IPSW System container is larger than the target')
++            with open(source_store.replace('/dev/disk', '/dev/rdisk'), 'rb', buffering=0) as original, store.open('r+b') as output:
++                done = 0
++                while done < source_size:
++                    block = original.read(min(8 << 20, source_size - done))
++                    if not block:
++                        raise ValueError('short IPSW container read')
++                    if any(block):
++                        output.seek(base + offset + done)
++                        output.write(block)
++                    done += len(block)
++            source_tools = {name: digest(source / name) for name in APPLE_TOOLS}
++            firmlinks = (source / 'usr/share/firmlinks').read_bytes()
++            with attached(store, base + offset, logical) as (whole, entries):
++                container = next(e['dev-entry'] for e in entries if e.get('content-hint') == CONTAINER_HINT)
++                info = container_info(container)
++                if [p['DeviceIdentifier'] for p in info['PhysicalStores']] != [whole.removeprefix('/dev/')]:
++                    raise ValueError('container physical store does not match the new image')
++                if len(info['Volumes']) != 1:
++                    raise ValueError('IPSW input must contain only System')
++                run('diskutil', 'apfs', 'resizeContainer', container, '0')
++                system_dev = volume(container_info(container), 'System')['DeviceIdentifier']
++                data_dev = add_volume(container, 'Data', 'D')
++                APFS().group(container, [system_dev, data_dev])
++                verify_group(container)
++                for role in ('Preboot', 'VM', 'Update', 'Hardware'):
++                    add_volume(container, role, ROLES[role])
++                run('diskutil', 'apfs', 'addVolume', container, 'APFS', 'xART', '-nomount')
++                pending_xart = next(v for v in container_info(container)['Volumes'] if v['Name'] == 'xART')
++                run('diskutil', 'unmountDisk', container)
++                with mounted(system_dev, scratch / 'system') as target:
++                    with source_mount(args.systemos, scratch, 'systemos') as (cryptex, _, _):
++                        copy_tree(cryptex, target)
++                    preboot_dirs(target / 'System/Volumes/Preboot')
++                    install_addon(args.addon, target, system=True)
++                    if (target / 'usr/share/firmlinks').read_bytes() != firmlinks:
++                        raise ValueError('System firmlink manifest changed')
++                    for name, expected in source_tools.items():
++                        actual = digest(target / name)
++                        if actual != expected:
++                            raise ValueError(f'original Apple tool changed: {name}')
++                        verification['tools'][name] = actual
++                    verification['firmlinks']['manifest_sha256'] = hashlib.sha256(firmlinks).hexdigest()
++                    for line in firmlinks.decode().splitlines():
++                        if not line or line.startswith('#'):
++                            continue
++                        relative = line.split()[0].lstrip('/')
++                        if not os.path.lexists(source / relative):
++                            if os.path.lexists(target / relative):
++                                raise ValueError(f'unexpected firmlink source: {relative}')
++                            verification['firmlinks'][relative] = None
++                            continue
++                        before, after = (source / relative).lstat(), (target / relative).lstat()
++                        if before.st_flags & 0x00800000 and not after.st_flags & 0x00800000:
++                            raise ValueError(f'native firmlink metadata missing: {relative}')
++                        verification['firmlinks'][relative] = bool(after.st_flags & 0x00800000)
++                with mounted(data_dev, scratch / 'data') as target:
++                    template = source / 'System/Library/Templates/Data'
++                    copy_tree(template, target)
++                    for directory in ('tmp', 'log', 'run', 'vm', 'folders', 'db/dslocal/nodes/Default'):
++                        (target / 'private/var' / directory).mkdir(parents=True, exist_ok=True)
++                    (target / 'private/tmp').mkdir(parents=True, exist_ok=True)
++                    for path in ('private/tmp', 'private/var/tmp'):
++                        (target / path).chmod(0o1777)
++                    install_addon(args.addon, target, system=False)
++                    if args.launchd_policy_dir:
++                        verification['launchd_policy'] = install_launchd_policy(args.launchd_policy_dir, target)
++                    if args.skip_setup:
++                        write_root(target / 'private/var/db/.AppleSetupDone', b'', 0o644)
++                        write_root(target / SETUP_SKIP, plistlib.dumps({'SkipSetupItems': SETUP_SKIP_ITEMS}), 0o644)
++                    if args.user:
++                        name, password = args.user.split(':', 1)
++                        add_user(target / DSLOCAL, name, password)
++                        add_home(template, target, name)
++                        if args.auto_login:
++                            add_auto_login(target, name, password)
++                    if args.keyboard_type:
++                        add_keyboard_types(target, args.keyboard_type)
++                    checked = non_root = 0
++                    for directory, names, files in os.walk(template):
++                        for name in [*names, *files]:
++                            original = Path(directory) / name
++                            relative = original.relative_to(template)
++                            before, after = original.lstat(), (target / relative).lstat()
++                            if (before.st_uid, before.st_gid) != (after.st_uid, after.st_gid):
++                                raise ValueError(f'Data template ownership changed: {relative}')
++                            checked += 1
++                            non_root += before.st_uid != 0
++                    verification['ownership'] = {'entries_checked': checked, 'non_root_owned_entries': non_root}
++                preboot_dev = volume(container_info(container), 'Preboot')['DeviceIdentifier']
++                with mounted(preboot_dev, scratch / 'preboot') as target:
++                    preboot_dirs(target)
++                    with source_mount(args.appos, scratch, 'appos') as (app, _, _):
++                        copy_tree(app, target / 'Cryptexes/App')
++                (args.output / 'native-content-verification.json').write_text(json.dumps(verification, indent=2) + '\n')
++                info = container_info(container)
++                roles = {role.lower(): {'uuid': volume(info, role)['APFSVolumeUUID'],
++                                       'index': int(volume(info, role)['DeviceIdentifier'].split('s')[-1]) - 1}
++                         for role in ROLES if role != 'xART'}
++                roles['xart'] = {'uuid': pending_xart['APFSVolumeUUID'], 'index': int(pending_xart['DeviceIdentifier'].split('s')[-1]) - 1}
++                if len(info['Volumes']) != len(ROLES):
++                    raise ValueError('unexpected extra APFS volumes')
++                if info['CapacityCeiling'] != logical:
++                    raise ValueError('APFS container size differs from the configured size')
++                run('diskutil', 'unmountDisk', container)
++    verification['xart_superblocks'] = mark_empty_xart(store, base + offset, logical, roles['xart']['uuid'])
++    with attached(store, base + offset, logical) as (whole, entries):
++        container = next(e['dev-entry'] for e in entries if e.get('content-hint') == CONTAINER_HINT)
++        info = container_info(container)
++        if len(info['Volumes']) != len(ROLES):
++            raise ValueError('unexpected extra APFS volumes')
++        for role in ROLES:
++            if volume(info, role)['APFSVolumeUUID'] != roles[role.lower()]['uuid']:
++                raise ValueError(f'volume role or identity mismatch: {role}')
++        verification['volume_group'] = verify_group(container)
++        with tempfile.TemporaryDirectory(prefix='verify-apfs-', dir=args.output) as td:
++            for role in ROLES:
++                with mounted(volume(info, role)['DeviceIdentifier'], Path(td) / role, readonly=True):
++                    pass
++        verification['mounted_roles'] = list(ROLES)
++        run('diskutil', 'unmountDisk', container)
++        check = subprocess.run(['fsck_apfs', '-n', whole.replace('/dev/disk', '/dev/rdisk')],
++                               text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
++        (args.output / 'fsck-apfs.log').write_text(check.stdout)
++        if check.returncode:
++            raise ValueError(f'fsck_apfs failed ({check.returncode})')
++        verification['fsck_apfs_exit'] = check.returncode
++    present = mark_data(store, base + offset, logical, store_offset=base)
++    (args.output / 'scratch-data.img').write_bytes(empty_seed(logical))
++    layout = dict(format='UniXNU.NativeAPFS.v1', bytes=logical, source_system_uuid=source_uuid,
++                  store=store.name, seed='scratch-data.img', window_offset=offset, store_offset=base,
++                  userdata_bytes=capacity, log_reserve_bytes=reserve, **roles)
++    (args.output / 'disk.json').write_text(json.dumps(layout, indent=2) + '\n')
++    verification['present_pages'] = present
++    (args.output / 'verification.json').write_text(json.dumps(verification, indent=2) + '\n')
++    if 'SUDO_UID' in os.environ and 'SUDO_GID' in os.environ:
++        for path in [*args.output.iterdir(), args.output]:
++            os.chown(path, int(os.environ['SUDO_UID']), int(os.environ['SUDO_GID']))
++    print(f'{store}: {present} stored pages; System UUID {roles["system"]["uuid"]}', flush=True)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--os-image', '--os-raw', dest='os_image', required=True, type=Path)
++    parser.add_argument('--systemos', required=True, type=Path)
++    parser.add_argument('--appos', required=True, type=Path)
++    parser.add_argument('--source-uuid', help='Expected IPSW System UUID')
++    parser.add_argument('--addon', required=True, type=Path)
++    parser.add_argument('--device', required=True, type=Path, help='Device repository with userdata geometry')
++    parser.add_argument('--log-reserve-mib', type=int, default=1024)
++    parser.add_argument('--size-gib', type=int, default=210)
++    parser.add_argument('--size-bytes', type=int, help='Exact page-aligned logical container size')
++    parser.add_argument('--launchd-policy-dir', type=Path, help='Offline launchd defaults installed into fresh Data')
++    parser.add_argument('--skip-setup', action='store_true')
++    parser.add_argument('--user', help='NAME:PASSWORD for a local administrator')
++    parser.add_argument('--auto-login', action='store_true')
++    parser.add_argument('--keyboard-type', action='append', default=[])
++    parser.add_argument('output', type=Path)
++    args = parser.parse_args()
++    if sys.platform != 'darwin' or os.geteuid() != 0:
++        parser.error('run as root on macOS to preserve numeric ownership and APFS metadata')
++    if not 3 <= args.size_gib <= 1024:
++        parser.error('--size-gib must be in 3..1024')
++    if args.size_bytes is not None and (args.size_bytes < 3 << 30 or args.size_bytes % PAGE):
++        parser.error('--size-bytes must be page aligned and at least 3 GiB')
++    if args.output.exists():
++        parser.error('output directory must be new')
++    if args.user and (':' not in args.user or not re.fullmatch(r'[a-z_][a-z0-9_-]*', args.user.split(':', 1)[0])):
++        parser.error('--user requires NAME:PASSWORD with a valid local account name')
++    if args.auto_login and not args.user:
++        parser.error('--auto-login requires --user')
++    for name in ('os_image', 'systemos', 'appos', 'addon'):
++        value = getattr(args, name).resolve()
++        if not value.is_file():
++            parser.error(f'input not found: {value}')
++        setattr(args, name, value)
++    args.output = args.output.resolve()
++    build(args)
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/scripts/tests/test_macos_container.py b/scripts/tests/test_macos_container.py
+new file mode 100644
+index 0000000..48a9372
+--- /dev/null
++++ b/scripts/tests/test_macos_container.py
+@@ -0,0 +1,201 @@
++import importlib.util
++import json
++from pathlib import Path
++import struct
++import sys
++import tempfile
++from types import SimpleNamespace
++import unittest
++import zlib
++
++SCRIPTS = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(SCRIPTS))
++from macos_container import (PAGE, addon_entries, addon_path, copy_sparse, empty_seed, header,
++                             mark_data, read_layout, seed_digest, bind_payload, apfs_checksum, mark_empty_xart)
++from unixnu import userdata
++
++
++class ContainerTests(unittest.TestCase):
++    def fixture(self, directory, logical=3 << 30):
++        pages = logical // PAGE
++        offset = (1 + (pages + PAGE * 8 - 1) // (PAGE * 8)) * PAGE
++        store = directory / 'data-store.img'
++        with store.open('wb') as handle:
++            handle.truncate(offset + logical)
++            handle.write(header(pages, seed_digest(logical)))
++            handle.seek(offset + 32)
++            handle.write(b'NXSB')
++            handle.seek(offset + logical - PAGE)
++            handle.write(b'last-page')
++        mark_data(store, offset, logical)
++        (directory / 'scratch-data.img').write_bytes(empty_seed(logical))
++        layout = dict(format='UniXNU.NativeAPFS.v1', bytes=logical, window_offset=offset,
++                      **{name: dict(index=i, uuid=f'00000000-0000-0000-0000-{i:012d}')
++                         for i, name in enumerate(('system', 'data', 'preboot', 'vm', 'update', 'hardware', 'xart'), 1)})
++        (directory / 'disk.json').write_text(json.dumps(layout))
++        return layout
++
++    def test_payload_uses_the_restored_system_identity(self):
++        with tempfile.TemporaryDirectory() as td:
++            directory = Path(td)
++            layout = self.fixture(directory)
++            layout['source_system_uuid'] = 'SOURCE'
++            (directory / 'disk.json').write_text(json.dumps(layout))
++            ctx = SimpleNamespace(args=SimpleNamespace(apfs_container=str(directory)), board=dict(
++                userdata=dict(source_system_uuid='SOURCE'), payload=dict(runtime=dict(container_layout=True, data_gib=3))))
++            bind_payload(ctx)
++            actual = layout['system']['uuid']
++            self.assertEqual(ctx.board['payload']['adt']['root_match_volume_uuid'], actual)
++            self.assertEqual(ctx.board['adt']['chosen']['string']['boot-uuid'], actual)
++            self.assertEqual(ctx.board['adt']['chosen']['string']['apfs-preboot-uuid'], actual)
++            with self.assertRaisesRegex(ValueError, 'IPSW System UUID'):
++                read_layout(directory, expected_source_uuid='WRONG')
++
++    def test_kernel_header_keeps_legacy_manifest_requirements(self):
++        import subprocess
++        text = (SCRIPTS / 'build-xnu-4k-baseline.sh').read_text()
++        code = text.split("<<'PY_DATA_UUID'\n", 1)[1].split('\nPY_DATA_UUID', 1)[0]
++        with tempfile.TemporaryDirectory() as td:
++            header_path = Path(td) / 'owner.h'
++            args = [str(header_path), '0', '1', '', '', '', '1', '']
++            native = subprocess.run([sys.executable, '-c', code, *args, '1'], capture_output=True, text=True)
++            self.assertEqual(native.returncode, 0, native.stderr)
++            self.assertNotIn('XNU_OWNER_ROOT_VOLUME_UUID', header_path.read_text())
++            legacy = subprocess.run([sys.executable, '-c', code, *args, '0'], capture_output=True, text=True)
++            self.assertNotEqual(legacy.returncode, 0)
++            self.assertIn('XNU_OWNER_ROOT_VOLUME_UUID', legacy.stderr)
++
++    def test_xart_changes_only_empty_volume_role_and_checksum(self):
++        import uuid
++        identity = uuid.uuid4()
++        block = bytearray(PAGE)
++        struct.pack_into('<QQII', block, 8, 123, 9, 0x4000000d, 0)
++        block[32:36] = b'APSB'
++        block[240:256] = identity.bytes
++        struct.pack_into('<Q', block, 192, 1)
++        block[:8] = apfs_checksum(block[8:])
++        with tempfile.TemporaryDirectory() as td:
++            path = Path(td) / 'container'
++            path.write_bytes(bytes(PAGE) + block + bytes(PAGE))
++            self.assertEqual(mark_empty_xart(path, PAGE, 2 * PAGE, str(identity)), 1)
++            result = path.read_bytes()
++            changed = bytearray(result[PAGE:2 * PAGE])
++            self.assertEqual(struct.unpack_from('<H', changed, 964)[0], 0x100)
++            self.assertEqual(changed[:8], apfs_checksum(changed[8:]))
++            changed[:8] = block[:8]
++            struct.pack_into('<H', changed, 964, 0)
++            self.assertEqual(changed, block)
++            self.assertEqual(result[:PAGE], bytes(PAGE))
++            struct.pack_into('<Q', block, 184, 1)
++            block[:8] = apfs_checksum(block[8:])
++            path.write_bytes(bytes(PAGE) + block + bytes(PAGE))
++            before = path.read_bytes()
++            with self.assertRaisesRegex(ValueError, 'new empty'):
++                mark_empty_xart(path, PAGE, 2 * PAGE, str(identity))
++            self.assertEqual(path.read_bytes(), before)
++
++    def test_seed_identity_matches_driver_format(self):
++        import hashlib
++        logical = 210 << 30
++        self.assertEqual(len(empty_seed(logical)), 32)
++        self.assertEqual(seed_digest(logical), hashlib.sha256(b'SHNGSEED2' + struct.pack('<Q', logical)).hexdigest())
++        block = header(logical // PAGE, seed_digest(logical))
++        self.assertEqual(struct.unpack_from('<I', block, 60)[0], zlib.crc32(block[:60]))
++
++    def test_store_bitmap_and_sparse_userdata_placement(self):
++        with tempfile.TemporaryDirectory() as td:
++            directory = Path(td)
++            layout = self.fixture(directory)
++            read_layout(directory, layout['system']['uuid'], 3)
++            out = directory / 'out'
++            spec = dict(first_lba=100, last_lba=100 + (5 << 30) // PAGE - 1, lba_bytes=PAGE, log_reserve_mib=1024)
++            ctx = SimpleNamespace(tree=SCRIPTS.parent, work=out, args=SimpleNamespace(apfs_container=str(directory), object=[]),
++                                  board=dict(payload=dict(runtime=dict(data_gib=3)), root=dict(os_volume_uuid=layout['system']['uuid'])))
++            image = userdata.build_container(ctx, spec)
++            report = json.loads((out / 'userdata/userdata-root.json').read_text())
++            expected = (4 << 30) - (directory / 'data-store.img').stat().st_size
++            self.assertEqual(report['store_offset'], expected)
++            with image.open('rb') as handle:
++                manifest = handle.read(PAGE)
++                self.assertEqual(struct.unpack_from('<IIQ', manifest, 8), (3, 0, PAGE))
++                handle.seek(expected + layout['window_offset'] + 32)
++                self.assertEqual(handle.read(4), b'NXSB')
++                handle.seek((4 << 30) - PAGE)
++                self.assertEqual(handle.read(9), b'last-page')
++            self.assertEqual(image.stat().st_size, 4 << 30)
++            self.assertLess(image.stat().st_blocks * 512, 2 << 20)
++
++    def test_native_store_clones_at_its_userdata_offset(self):
++        with tempfile.TemporaryDirectory() as td:
++            directory = Path(td)
++            layout = self.fixture(directory)
++            store = directory / 'data-store.img'
++            base = (4 << 30) - store.stat().st_size
++            embedded = directory / 'embedded.img'
++            with embedded.open('wb') as target:
++                target.truncate(4 << 30)
++                copy_sparse(store, target, base)
++            embedded.replace(store)
++            layout['store_offset'] = base
++            (directory / 'disk.json').write_text(json.dumps(layout))
++            read_layout(directory, expected_gib=3)
++            ctx = SimpleNamespace(tree=SCRIPTS.parent, work=directory / 'out',
++                args=SimpleNamespace(apfs_container=str(directory), object=[]),
++                board=dict(payload=dict(runtime=dict(data_gib=3))))
++            spec = dict(first_lba=0, last_lba=(5 << 30) // PAGE - 1, log_reserve_mib=1024)
++            image = userdata.build_container(ctx, spec)
++            with image.open('rb') as target, store.open('rb') as source:
++                self.assertEqual(target.read(8), b'SHNGROOT')
++                self.assertEqual(source.read(8), bytes(8))
++                target.seek(base)
++                self.assertEqual(target.read(8), b'SHNGDATA')
++            self.assertLess(image.stat().st_blocks * 512, 2 << 20)
++
++    def test_foreign_seed_size_and_root_are_refused(self):
++        with tempfile.TemporaryDirectory() as td:
++            directory = Path(td)
++            self.fixture(directory)
++            with self.assertRaisesRegex(ValueError, 'System UUID'):
++                read_layout(directory, 'wrong')
++            with self.assertRaisesRegex(ValueError, 'size'):
++                read_layout(directory, expected_gib=4)
++            (directory / 'scratch-data.img').write_bytes(b'foreign')
++            with self.assertRaisesRegex(ValueError, 'empty packed seed'):
++                read_layout(directory)
++
++    def test_missing_superblock_or_role_is_refused(self):
++        with tempfile.TemporaryDirectory() as td:
++            directory = Path(td)
++            layout = self.fixture(directory)
++            with (directory / 'data-store.img').open('r+b') as handle:
++                handle.seek(PAGE)
++                handle.write(b'\0')
++            with self.assertRaisesRegex(ValueError, 'superblock'):
++                read_layout(directory)
++            self.fixture(directory)
++            del layout['xart']
++            (directory / 'disk.json').write_text(json.dumps(layout))
++            with self.assertRaisesRegex(ValueError, 'xart'):
++                read_layout(directory)
++
++    def test_addon_routing_and_traversal(self):
++        def pack(name):
++            raw, body = name.encode() + b'\0', zlib.compress(b'payload')
++            row = struct.pack('<IIQQ', len(raw), 0o755, 7, len(body)) + raw + bytes(-len(raw) % 8)
++            row += body + bytes(-len(body) % 8)
++            return struct.pack('<8sIIQ', b'NGPUADD2', 1, 0, 24 + len(row)) + row
++        with tempfile.TemporaryDirectory() as td:
++            file = Path(td) / 'addon'
++            file.write_bytes(pack('sbin/BlueTool'))
++            self.assertEqual(addon_entries(file)[0], ('sbin/BlueTool', 0o755, b'payload'))
++            self.assertEqual(addon_path('sbin/BlueTool', True), 'usr/sbin/BlueTool')
++            self.assertEqual(addon_path('Library/LaunchDaemons/wifi.plist', False), 'Library/LaunchDaemons/wifi.plist')
++            self.assertEqual(addon_path('GPUBundles/Metal.bundle/Contents/MacOS/Metal', True),
++                             'System/Library/Extensions/Metal.bundle/Contents/MacOS/Metal')
++            file.write_bytes(pack('../escape'))
++            with self.assertRaisesRegex(ValueError, 'path'):
++                addon_entries(file)
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/scripts/unixnu/cli.py b/scripts/unixnu/cli.py
+index 67e42d9..356a53a 100644
+--- a/scripts/unixnu/cli.py
++++ b/scripts/unixnu/cli.py
+@@ -45,6 +45,7 @@ def common():
+     p.add_argument('--unique-chip-id', metavar='HEX', help='platform seed for the device tree; or UNIXNU_UNIQUE_CHIP_ID')
+     p.add_argument('--ipsw', metavar='PATH_OR_URL', help='the target IPSW: a local file or an https URL (default: url of board.toml [ipsw]); or UNIXNU_IPSW')
+     p.add_argument('--dry-run', action='store_true', help='userdata: check sizes and pins, write nothing')
++    p.add_argument('--apfs-container', metavar='DIR', help='native APFS container directory for userdata and payload, made by scripts/make-macos-disk.py')
+     p.add_argument('--object', action='append', default=[], metavar='NAME=FILE[:OFFSET]',
+                    help='userdata: add a data object the kernel reads itself (policy table, firmware), '
+                         'the bytes of FILE from OFFSET on (repeatable)')
+diff --git a/scripts/unixnu/payload.py b/scripts/unixnu/payload.py
+index e009c18..7e6889c 100644
+--- a/scripts/unixnu/payload.py
++++ b/scripts/unixnu/payload.py
+@@ -80,7 +80,7 @@ def check_native_root(kernel, arguments, vmm_present=False):
+         key, separator, value = argument.partition('=')
+         if separator:
+             values.setdefault(key, []).append(value)
+-    if '1' not in values.get('native-ufs-root', []):
++    if not any(value in ('1', '2') for value in values.get('native-ufs-root', [])):
+         return
+     if values.get('pmgr') != ['2']:
+         raise Error('native UFS root boot needs exactly one pmgr=2; the unchanged target AMFI otherwise panics with No PMGR')
+@@ -134,6 +134,14 @@ def build(ctx, kernel=None):
+     if not spec:
+         raise Error('board.toml has no [payload]')
+     args = ctx.args
++    if spec.get('runtime', {}).get('container_layout'):
++        import sys
++        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++        from macos_container import bind_payload
++        try:
++            bind_payload(ctx)
++        except (ValueError, KeyError, OSError) as error:
++            raise Error(f'container: {error}') from error
+     kernel = expand(kernel or getattr(args, 'kernel', None) or ctx.work / 'kernel/kernel.macho')
+     if not kernel.is_file():
+         raise Error(f'kernel not found: {kernel}; run "unixnu build kernel" or pass --kernel FILE')
+@@ -164,6 +172,8 @@ def build(ctx, kernel=None):
+             raise Error('board.toml [payload] has no skip_setup_tool')
+         data = skip_setup_seed(ctx, data, spec['skip_setup_tool'], [str(arg) for arg in spec.get('skip_setup_args', [])])
+     addon = expand(args.gpu_addon) if getattr(args, 'gpu_addon', None) else None
++    if spec.get('runtime', {}).get('container_layout'):
++        addon = None
+     if addon and (not addon.is_file() or addon.read_bytes()[:8] != b'NGPUADD2'):
+         raise Error(f'GPU addon not found or not made by scripts/make-gpu-addon.py: {addon}')
+     policy_path = spec.get('root_policies')
+diff --git a/scripts/unixnu/runtime.py b/scripts/unixnu/runtime.py
+index e4bd719..17e95c5 100644
+--- a/scripts/unixnu/runtime.py
++++ b/scripts/unixnu/runtime.py
+@@ -60,6 +60,15 @@ def prepare(ctx, kernel_build=False):
+     out = ctx.work / 'runtime'
+     out.mkdir(parents=True, exist_ok=True)
+     seed = Path(args.data_ramdisk).expanduser().resolve() if args.data_ramdisk else out / 'data.dbr'
++    container = spec.get('container_layout', False)
++    if container:
++        sys.path.insert(0, str(ctx.tree / 'scripts'))
++        from macos_container import empty_seed, container_bytes
++        expected_seed = empty_seed(container_bytes(spec))
++        if not seed.exists():
++            seed.write_bytes(expected_seed)
++        if seed.read_bytes() != expected_seed:
++            raise Error('native APFS container requires its empty packed seed')
+     init = bool(getattr(args, 'init_data', False))
+     if init and args.data_ramdisk:
+         raise Error('--init-data cannot replace --data-ramdisk; use one first-install seed or reuse the original')
+@@ -75,7 +84,7 @@ def prepare(ctx, kernel_build=False):
+         raise Error('No preserved Data seed. Pass --data-ramdisk FILE for an existing installation, '
+                     'or --init-data for a FIRST installation; a missing cache never regenerates Data automatically')
+     previous = out / 'inputs.json'
+-    if not args.data_ramdisk and seed.is_file() and previous.is_file():
++    if not container and not args.data_ramdisk and seed.is_file() and previous.is_file():
+         expected = json.loads(previous.read_text())['inputs']['data_ramdisk']['sha256']
+         if sha256_file(seed) != expected:
+             raise Error('Saved Data seed differs from its recorded SHA-256; restore the original installation seed')
+@@ -109,7 +118,11 @@ def prepare(ctx, kernel_build=False):
+         source = Ipsw(ctx)
+         if not seed.is_file() or (want_addon and not addon) or spec.get('wifi_launchd_cache') or spec.get('bluetooth_tool') or spec.get('appsync'):
+             request['os_image'] = str(source.disk_image('OS'))
+-        if want_addon and not addon and spec.get('target') == 'macos27':
++        if container and want_addon and not addon and spec.get('target') == 'macos27':
++            request['prime_images'] = [dict(name=name, image=str(source.disk_image(component)), prefix=prefix)
++                for name, component, prefix in [('OS', 'OS', '/'), ('SystemOS', 'Cryptex1,SystemOS', '/'),
++                    ('App', 'Cryptex1,AppOS', '/System/Volumes/Preboot/Cryptexes/App')]]
++        if not container and want_addon and not addon and spec.get('target') == 'macos27':
+             prefixes = {'OS': '/', 'SystemOS': '/System/Cryptexes/OS', 'App': '/System/Cryptexes/App'}
+             request['prime_images'] = [dict(name=window['name'], image=str(source.disk_image(window['component'])),
+                                           prefix=prefixes[window['name']])
+@@ -128,7 +141,7 @@ def prepare(ctx, kernel_build=False):
+         seed = Path(generated['data_ramdisk'])
+         trust, addon = generated['trust_cache'], generated['gpu_addon']
+         owner = trust
+-    identity = bind_seed(ctx, seed, kernel_build)
++    identity = None if container else bind_seed(ctx, seed, kernel_build)
+     args.data_ramdisk, args.gpu_addon = str(seed), (str(addon) if addon else None)
+     if owner:
+         args.owner_trust_cache = str(trust)
+diff --git a/scripts/unixnu/userdata.py b/scripts/unixnu/userdata.py
+index 9a4f34a..d95549b 100644
+--- a/scripts/unixnu/userdata.py
++++ b/scripts/unixnu/userdata.py
+@@ -1,5 +1,9 @@
+ """Userdata payload: the raw image for the device's `userdata` partition.
+ 
++The apfs-container layout uses a version 3 SHNGROOT prefix with no windows,
++followed by a SHNGDATA store below the fixed log reserve. Older profiles use
++the verified-window layouts below.
++
+ It holds the unchanged OS and SystemOS disk images of the IPSW, byte for byte, behind a small manifest
+ (the SHNGROOT layout the native UFS root driver reads):
+ 
+@@ -87,6 +91,8 @@ def build(ctx, dry_run=False):
+     spec = ctx.board.get('userdata')
+     if not spec:
+         raise Error('board.toml has no [userdata]')
++    if spec.get('layout') == 'apfs-container':
++        return build_container(ctx, spec, dry_run)
+     if platform.system() == 'Darwin':
+         tool('hdiutil', 'the disk images are attached with macOS hdiutil')
+     source = Ipsw(ctx)
+@@ -183,3 +189,55 @@ def build(ctx, dry_run=False):
+     log(f'userdata: {image}')
+     log(f'flash it yourself with: {data["flash_command"]}')
+     return image
++
++
++def build_container(ctx, spec, dry_run=False):
++    import sys
++    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++    from macos_container import copy_sparse, read_layout, container_bytes
++    directory = getattr(ctx.args, 'apfs_container', None)
++    if not directory:
++        raise Error('APFS userdata requires --apfs-container DIR from scripts/make-macos-disk.py')
++    directory = Path(directory).expanduser().resolve()
++    runtime = ctx.board['payload']['runtime']
++    try:
++        layout = read_layout(directory, expected_bytes=container_bytes(runtime),
++                             expected_source_uuid=spec.get('source_system_uuid'))
++    except (ValueError, KeyError, OSError) as error:
++        raise Error(f'container: {error}') from error
++    if getattr(ctx.args, 'object', None):
++        raise Error('APFS container userdata accepts no legacy root objects')
++    capacity = (spec['last_lba'] - spec['first_lba'] + 1) * spec.get('lba_bytes', 4096)
++    reserve = spec.get('log_reserve_mib', 1024) << 20
++    store = directory / 'data-store.img'
++    source_offset = layout.get('store_offset', 0)
++    offset = capacity - reserve - (store.stat().st_size - source_offset)
++    if offset < 4096 + (1024 * 4096) or offset % 4096:
++        raise Error('container store overlaps the reserved userdata prefix')
++    log(f'userdata: APFS container at {offset:#x}, {layout["bytes"] >> 30} GiB, log reserve {reserve >> 20} MiB')
++    if dry_run:
++        return None
++    out, image, report = paths(ctx)
++    out.mkdir(parents=True, exist_ok=True)
++    header = bytearray(4096)
++    header[:8] = b'SHNGROOT'
++    struct.pack_into('<IIQ', header, 8, 3, 0, 4096)
++    header[4064:] = hashlib.sha256(header[:4064]).digest()
++    if source_offset:
++        if source_offset != offset:
++            raise Error('container store offset differs from the board userdata geometry')
++        image.unlink(missing_ok=True)
++        command = ['/bin/cp', '-c'] if sys.platform == 'darwin' else ['cp', '--reflink=auto', '--sparse=always']
++        subprocess.run([*command, store, image], check=True)
++        with image.open('r+b') as target:
++            target.write(header)
++    else:
++        with image.open('wb') as target:
++            target.truncate(capacity - reserve)
++            target.write(header)
++            copy_sparse(store, target, offset)
++    report.write_text(json.dumps(dict(layout='apfs-container', container=layout, store_offset=offset,
++        userdata_bytes=capacity, log_reserve_bytes=reserve, image_bytes=image.stat().st_size,
++        flash_command=f'fastboot flash userdata {image}', hardware_tested=False), indent=2) + '\n')
++    log(f'userdata: {image}')
++    return image

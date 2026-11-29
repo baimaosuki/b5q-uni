@@ -38,9 +38,9 @@ int main(){Store s;const char *why=nullptr;assert(select(h,table,62275584,s,&why
  memcpy(table,saved,sizeof table);checksum();memcpy(table+36*128,table+35*128,128);checksum();assert(!select(h,table,62275584,s));
  memcpy(table,saved,sizeof table);checksum();table[7]^=1;assert(!select(h,table,62275584,s));
  memcpy(table,saved,sizeof table);checksum();assert(select(h,table,62275584,s));
- uint8_t nx[4096]{};memcpy(nx+32,"NXSB",4);put32(nx+36,4096);put64(nx+40,blocks);nx[72]=1;
+ uint8_t nx[4096]{};memcpy(nx+32,"NXSB",4);put32(nx+36,4096);put64(nx+40,pages);nx[72]=1;
  auto seal=[&](){uint64_t a=0,b=0,mod=0xffffffffULL;for(unsigned i=8;i<4096;i+=4){a=(a+le32(nx+i))%mod;b=(b+a)%mod;}uint64_t c=(mod-(a+b)%mod)%mod;put64(nx,c|((mod-(a+c)%mod)%mod)<<32);};
- seal();assert(container(nx,s));nx[100]^=1;assert(!container(nx,s));nx[100]^=1;put64(nx+40,blocks+reserveBlocks);seal();assert(!container(nx,s));
+ seal();assert(container(nx,s));nx[100]^=1;assert(!container(nx,s));nx[100]^=1;put64(nx+40,pages+reserveBlocks);seal();assert(!container(nx,s));
 }
 '''
  p=t/'geometry.cpp';p.write_text(code);exe=t/'geometry'

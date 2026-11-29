@@ -2,7 +2,7 @@
 """Check real Apple-compiled P5 objects and the paired firmware, not host stand-ins."""
 from pathlib import Path
 import argparse,hashlib,importlib.util,json,struct,subprocess,sys,tempfile
-R=Path(__file__).resolve().parents[2];sys.path[:0]=[str(R/'UniXNU-b5q/scripts'),str(R/'UniXNU/scripts'),str(R/'sources/UniXNU/kits/XnuPrelink')]
+R=Path(__file__).resolve().parents[2];sys.path[:0]=[str(R/'UniXNU-b5q/scripts'),str(R/'UniXNU/scripts'),str(R/'UniXNU/kits/XnuPrelink')]
 from b5q_abi import object_symbols,object_vtable,macho
 from kc_image import Image
 from unixnu.boot_template import loader_pe

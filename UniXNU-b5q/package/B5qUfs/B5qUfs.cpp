@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// Samsung DT-backed UFS warm-handoff, serial read-only queue, authenticated roots.
+// Samsung DT-backed warm handoff with the selected upstream UFS transport.
 // Root commands stay read-only; B5qLogUfs adds only validated journal-slot writes.
 #include <IOKit/IOService.h>
 #include <IOKit/IODeviceTreeSupport.h>
@@ -12,6 +12,7 @@
 #include <libkern/crypto/sha2.h>
 #include <kern/thread.h>
 #include <kern/clock.h>
+#include <machine/machine_routines.h>
 #include "B5qLogProtocol.h"
 #include "B5qLogCore.h"
 #include "B5qLogArgs.h"
@@ -26,11 +27,12 @@
 #include "B5qVerifiedRead.h"
 #include "B5qDataFormat.h"
 #include "B5qDataSeed.h"
+#include "B5qUnifiedFormat.h"
 using namespace B5qFormat;
 extern "C" const struct vr_crypto vr_xnu_crypto;
 namespace {
 using namespace B5qUfsProtocol;
-constexpr uint32_t dmaBytes=0x25000,maxTransfer=128*1024;
+constexpr uint32_t maxTransfer=128*1024;
 constexpr uint32_t fatalStatus=0x71880U;
 struct Transport {
  IOMemoryMap *hcMap=nullptr,*gccMap=nullptr;
@@ -50,6 +52,9 @@ static Transport host;
 static B5qData::Identity dataIdentity;
 static bool dataRequested=false;
 static uint32_t dataMode=B5qData::tailMode;
+static bool nativeContainer=false;
+static B5qUnified::Store nativeStore;
+static uint8_t nativeGptHash[32];
 static uint32_t read32(uintptr_t p,unsigned off) { return *reinterpret_cast<volatile uint32_t*>(p+off); }
 static void write32(uintptr_t p,unsigned off,uint32_t n) { __asm__ volatile("dsb sy":::"memory");*reinterpret_cast<volatile uint32_t*>(p+off)=n;__asm__ volatile("dsb sy":::"memory"); }
 static uintptr_t map(uint64_t physical,uint64_t size,IOMemoryMap **keep) {
@@ -58,6 +63,7 @@ static uintptr_t map(uint64_t physical,uint64_t size,IOMemoryMap **keep) {
 }
 static void clean(void *p,size_t n) { uintptr_t a=uintptr_t(p)&~63ULL;for(uintptr_t end=uintptr_t(p)+n;a<end;a+=64)__asm__ volatile("dc civac, %0"::"r"(a):"memory");__asm__ volatile("dsb sy":::"memory"); }
 static bool waitValue(unsigned reg,uint32_t mask,uint32_t value,unsigned loops) { for(unsigned i=0;i<loops;++i){if((read32(host.hc,reg)&mask)==value)return true;IODelay(10);}return false; }
+#include "B5qMainlineTransport.h"
 // Keep the full last response in the panic itself: IOLog can be covered by it.
 #define B5Q_STATE_FORMAT "stage=%s lun=%u op=%x lba=%llx scsi=%x flags=%x resp=%x res=%x sense=%06x/%u pwr=%x/%x cap=%llx bs=%u gpt=%s root=%s matches=%u poison=%u HCE=%x HCS=%x IS=%x DB=%x OCS=%x rsp=%x phys=%llx reuse=%u scan=[%s,%s,%s,%s,%s,%s,%s,%s]"
 #define B5Q_STATE_VALUES host.stage,host.commandLun,host.opcode,static_cast<unsigned long long>(host.commandLba),host.status.scsi,host.status.flags,host.status.response,host.status.residual,host.status.sense,host.status.senseKnown,host.power.before,host.power.after,static_cast<unsigned long long>(host.blocks),host.blockSize,host.gptReason,host.rootName,host.matches,host.poisoned,host.hc?read32(host.hc,0x34):0,host.hc?read32(host.hc,0x30):0,host.hc?read32(host.hc,0x20):0,host.hc?read32(host.hc,0x58):0,host.lastOcs,host.lastResponse,static_cast<unsigned long long>(host.physical),host.reuseSmmu,host.scan[0],host.scan[1],host.scan[2],host.scan[3],host.scan[4],host.scan[5],host.scan[6],host.scan[7]
@@ -87,76 +93,55 @@ static bool startTransport() {
  host.stage="stop transfer queue";
  write32(host.hc,0x60,0);
  if(!waitValue(0x60,1,0,10000)||read32(host.hc,0x58))return false;
- host.stage="DMA buffer allocation";
- host.memory=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,static_cast<IOOptionBits>(kIODirectionInOut)|static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous)|static_cast<IOOptionBits>(kIOMemoryMapperNone),dmaBytes,4096);
- if(!host.memory)return false;
- host.dma=static_cast<uint8_t*>(host.memory->getBytesNoCopy());
- IOByteCount contiguous=0;
- host.physical=host.memory->getPhysicalSegment(0,&contiguous,kIOMemoryMapperNone);
- host.stage="DMA address width";
- if(!host.dma||!host.physical||(host.physical&4095)||contiguous<dmaBytes||(!(read32(host.hc,0)&(1U<<24))&&host.physical+dmaBytes>0x100000000ULL))return false;
- host.stage=host.reuseSmmu?"firmware SMMU reuse":"configure UFS stream";
- // No EL1 apps_smmu register access or fallback mapping.
- host.lock=IOLockAlloc();
- if(!host.lock)return false;
- bzero(host.dma,dmaBytes);
- clean(host.dma,dmaBytes);
+ host.stage="mainline slot pool allocation";
+ host.lock=IOLockAlloc();if(!host.lock||!b5qQueuePrepare())return false;
  host.stage="start transfer queue";
- // Serialize/poll one slot while preserving error enables.
- write32(host.hc,0x24,read32(host.hc,0x24)&~1U);
- write32(host.hc,0x50,uint32_t(host.physical));
- write32(host.hc,0x54,uint32_t(host.physical>>32));
- write32(host.hc,0x20,1);
- write32(host.hc,0x60,1);
- bool ready=(read32(host.hc,0x60)&1)&&read32(host.hc,0x50)==uint32_t(host.physical)&&read32(host.hc,0x54)==uint32_t(host.physical>>32);
- if(ready)transportDiagnostic("ready");
+ write32(host.hc,0x24,0);
+ write32(host.hc,0x50,uint32_t(gListPhys));
+ write32(host.hc,0x54,uint32_t(gListPhys>>32));
+ write32(host.hc,0x20,1);write32(host.hc,0x60,1);
+ bool ready=(read32(host.hc,0x60)&1)&&read32(host.hc,0x50)==uint32_t(gListPhys)&&read32(host.hc,0x54)==uint32_t(gListPhys>>32);
+ gHost.ready=ready;
+ if(ready){b5qQueueEnableInterrupt();transportDiagnostic("ready");}
  return ready;
 }
-// Serial queue completion is shared by SCSI, NOP and read-only queries.
-static bool submit() {
- clean(host.dma,dmaBytes);write32(host.hc,0x20,1);write32(host.hc,0x58,1);
- bool done=waitValue(0x58,1,0,200000);clean(host.dma,dmaBytes);
- auto *utrd=reinterpret_cast<uint32_t*>(host.dma);auto *rsp=host.dma+commandOffset+responseOffset;
- host.lastOcs=utrd[2]&255;host.lastResponse=rsp[0];
- host.status={};host.status.type=rsp[0];host.status.flags=rsp[1];host.status.response=rsp[6];host.status.scsi=rsp[7];host.status.residual=be32(rsp+12);
- if(!done||(read32(host.hc,0x20)&fatalStatus)||host.lastOcs){host.poisoned=true;transportDiagnostic("DMA completion failure");return false;}
- return true;
-}
+
 // The only power command is exact START STOP UNIT ACTIVE to Device WLUN D0.
 // TUR/capacity/READ are confined to normal LUNs; there are no block writes.
 static int command(uint8_t lun,const uint8_t cdb[16],uint32_t bytes,void *output,Status *completion=nullptr) {
  if(completion)*completion={};
  if(host.poisoned||!allowed(lun,cdb,bytes)||(bytes&&!output))return -1;
- IOLockLock(host.lock);
- if(host.poisoned||read32(host.hc,0x58)||(read32(host.hc,0x20)&fatalStatus)){host.poisoned=true;IOLockUnlock(host.lock);return -1;}
- host.commandLun=lun;host.opcode=cdb[0];host.commandLba=cdb[0]==0x28?be32(cdb+2):cdb[0]==0x88?(uint64_t(be32(cdb+2))<<32)|be32(cdb+6):0;
- host.stage=cdb[0]==0x1b?"START STOP UNIT ACTIVE":cdb[0]==0?"TEST UNIT READY":cdb[0]==0x28?"READ10":cdb[0]==0x88?"READ16":"READ CAPACITY";
- bzero(host.dma,dmaBytes);auto *utrd=reinterpret_cast<uint32_t*>(host.dma);auto *ucd=host.dma+commandOffset;
- if(!B5qUfsProtocol::command(utrd,ucd,host.physical,lun,cdb,bytes)){IOLockUnlock(host.lock);return -1;}
- if(!submit()){IOLockUnlock(host.lock);return -1;}
- bool valid=response(ucd+responseOffset,host.lastOcs,lun,bytes,host.status);int result=-1;
- if(!valid)host.poisoned=true;
- else if(host.status.scsi)result=host.status.scsi;
- else if(host.status.exact){result=0;if(bytes)memcpy(output,host.dma+dataOffset,bytes);}
- else result=-2; // GOOD with short/overflow data is unusable, never copied.
- if(result)transportDiagnostic(valid?"SCSI command rejected":"invalid SCSI response");
- if(completion)*completion=host.status;
- write32(host.hc,0x20,1);IOLockUnlock(host.lock);return result;
+ bool pooled;const UfsSlot slot=hostSlotTake(&pooled);
+ host.commandLun=lun;host.opcode=cdb[0];
+ uint32_t scsi=0xffff;
+ IOReturn status=hostScsiDir(slot,lun,cdb,16,bytes?2:0,bytes,2000000,&scsi);
+ uint8_t rsp[512];memcpy(rsp,slot.ucd+kRspOffset,sizeof(rsp));rsp[3]=0;
+ const uint32_t ocs=*reinterpret_cast<volatile uint32_t *>(slot.utrd+8)&0xff;
+ Status parsed;bool valid=!gHost.poisoned&&response(rsp,ocs,lun,bytes,parsed);
+ int result=-1;
+ if(valid) {
+  if(parsed.scsi)result=parsed.scsi;
+  else if(status==kIOReturnSuccess&&parsed.exact) {result=0;if(bytes)memcpy(output,slot.data,bytes);}
+ }
+ if(!valid){gHost.poisoned=true;host.poisoned=true;}
+ host.status=parsed;host.lastOcs=ocs;host.lastResponse=rsp[0];
+ if(completion)*completion=parsed;
+ hostSlotGive(slot,pooled);return result;
 }
+static uint8_t unitDescriptor[480];
+static unsigned unitDescriptorBytes=0;
 static bool control(uint8_t type,uint8_t idn,uint8_t index,uint32_t *value=nullptr) {
- if(host.poisoned)return false;IOLockLock(host.lock);
- if(read32(host.hc,0x58)||(read32(host.hc,0x20)&fatalStatus)){host.poisoned=true;IOLockUnlock(host.lock);return false;}
- host.commandLun=(type==0||value)?0xff:index;host.opcode=type;host.commandLba=0;
- host.stage=type==0?"NOP OUT":value?"bCurrentPowerMode":"Unit descriptor";
- bzero(host.dma,dmaBytes);auto *utrd=reinterpret_cast<uint32_t*>(host.dma);auto *ucd=host.dma+commandOffset;
- if(!controlRequest(utrd,ucd,host.physical,type,idn,index,value!=nullptr)){IOLockUnlock(host.lock);return false;}
- bool ok=submit();
- if(ok){Control result=controlResponse(ucd+responseOffset,type,idn,index,value!=nullptr);if(!result.valid)host.poisoned=true;ok=result.success;if(ok&&value)*value=result.value;}
- if(!ok)transportDiagnostic("NOP/query rejected");write32(host.hc,0x20,1);IOLockUnlock(host.lock);return ok;
+ if(host.poisoned||gHost.poisoned)return false;
+ IOReturn result=kIOReturnBadArgument;
+ if(type==0)result=hostNop();
+ else if(type==0x16&&value)result=hostQueryRead(3,idn,value);
+ else if(type==0x16)result=hostQueryReadDesc(idn,index,unitDescriptor,sizeof(unitDescriptor),&unitDescriptorBytes);
+ return result==kIOReturnSuccess;
 }
+
 static int readinessCommand(uint8_t lun,const uint8_t cdb[16],uint32_t bytes,Status &status) { return command(lun,cdb,bytes,nullptr,&status); }
 static void pauseMs(unsigned ms) { IOSleep(ms); }
-static bool transportHealthy() { return !host.poisoned; }
+static bool transportHealthy() { return !host.poisoned&&!gHost.poisoned; }
 static bool wakeDevice() {
  Wake result=wake(host.power,[]{return control(0,0,0);},[](uint32_t &power){return control(0x16,2,0,&power);},readinessCommand,pauseMs,transportHealthy);
  if(result==Wake::Ready)return true;
@@ -168,8 +153,8 @@ static bool normalUnit(uint8_t lun) {
  if(lun>7||host.poisoned)return false;
  host.gptReason="unit-query";
  if(!control(0x16,2,lun))return false;
- const uint8_t *unit=host.dma+commandOffset+responseOffset+32;
- unsigned length=(unsigned(host.dma[commandOffset+responseOffset+10])<<8)|host.dma[commandOffset+responseOffset+11];
+ const uint8_t *unit=unitDescriptor;
+ unsigned length=unitDescriptorBytes;
  if(unit[0]<0x13||unit[0]>length||unit[1]!=2||unit[2]!=lun){host.gptReason="unit-layout";return false;}
  if(unit[3]!=1){host.gptReason="unit-disabled";return false;}
  if(unit[4]!=0){host.gptReason="boot-unit-excluded";return false;}
@@ -179,9 +164,13 @@ static bool normalUnit(uint8_t lun) {
 static bool readLba(uint8_t lun,uint64_t lba,uint32_t count,void *out,bool metadata=false) {
  if(lun>7||!count||count>maxTransfer/4096||!host.capacity[lun]||lba>=host.capacity[lun]||count>host.capacity[lun]-lba)return false;
  if(metadata){if(host.selected||lba<1||lba>264||count>265-lba)return false;}
- else if(!host.selected||lun!=host.lun||lba<firstLba||lba>lastLba||count>lastLba-lba+1)return false;
+ else {
+  const uint64_t first=nativeContainer?B5qUnified::first:firstLba;
+  const uint64_t last=nativeContainer?B5qUnified::last:lastLba;
+  if(!host.selected||lun!=host.lun||lba<first||lba>last||count>last-lba+1)return false;
+ }
  uint8_t cdb[16];if(!readCdb(cdb,lba,count))return false;
- return readRetry([&](Status &status){return command(lun,cdb,count*4096,out,&status);},pauseMs,transportHealthy);
+ return hostRead4k(lun,lba,count,out)==kIOReturnSuccess;
 }
 static bool rootRead(uint64_t offset,uint64_t bytes,void *out) {
  if(offset%4096||bytes%4096||!inside(offset,bytes,partitionBytes))return false;auto *p=static_cast<uint8_t*>(out);
@@ -214,9 +203,15 @@ static bool selectLun() {
   if(!table){host.gptReason="gpt-table-allocation";IOFree(block,4096);return false;}
   bool ok=true;
   for(size_t at=0;at<allocated;){uint32_t take=uint32_t(allocated-at>maxTransfer?maxTransfer:allocated-at);if(!readLba(lun,g.entriesLba+at/4096,take/4096,table+at,true)){ok=false;host.gptReason="gpt-table-read";break;}at+=take;}
-  if(ok&&target(table,g,&host.gptReason)){
+  const bool match=ok && (nativeContainer?
+    (lun==0 && B5qUnified::select(block,table,last+1,nativeStore,&host.gptReason)):
+    target(table,g,&host.gptReason));
+  if(match){
    ++found;selected=lun;host.gptReason="matched";
-   if(dataRequested && (lun!=0 || !B5qData::selectMode(block,table,g,dataMode,last+1,dataIdentity))) {
+   if(nativeContainer && !vr_xnu_crypto.sha256(block,4096,nativeGptHash)) {
+    IOFree(table,allocated);IOFree(block,4096);return false;
+   }
+   if(!nativeContainer && dataRequested && (lun!=0 || !B5qData::selectMode(block,table,g,dataMode,last+1,dataIdentity))) {
     host.gptReason="persistent-data-GPT-identity";IOFree(table,allocated);IOFree(block,4096);return false;
    }
   }
@@ -225,7 +220,8 @@ static bool selectLun() {
  IOFree(block,4096);
  if(found!=1||host.poisoned){if(found>1)host.gptReason="duplicate-lun-match";return false;}
  host.lun=selected;host.selected=true;host.gptReason="matched";
- IOLog("B5qUfs: unique macosroot on LUN %u, [%llu,%llu], read-only\n",selected,firstLba,lastLba);return true;
+ IOLog("B5qUfs: unique %s on LUN %u, [%llu,%llu]\n",nativeContainer?"native-container":"macosroot",selected,
+   nativeContainer?B5qUnified::first:firstLba,nativeContainer?B5qUnified::last:lastLba);return true;
 }
 struct Root { Entry image,table;vr_view policy;vm_offset_t allocation;vm_size_t allocated;uint8_t digest[48];char uuid[37];bool verified; };
 static Root roots[3];
@@ -302,7 +298,22 @@ static void publish(void *context,wait_result_t) {
 }
 }
 #include "B5qDataBlock.h"
+#include "B5qNativeStore.h"
 extern "C" void b5q_ufs_start(IOService *provider) {
+ unsigned rootMode=0,container=0;
+ PE_parse_boot_argn("b5q-root",&rootMode,sizeof(rootMode));
+ PE_parse_boot_argn("root-container",&container,sizeof(container));
+ nativeContainer=rootMode==2 && container==1;
+ if(rootMode==2 || container==1) {
+  unsigned mode=0;PE_parse_boot_argn("data-persist",&mode,sizeof(mode));
+  if(!nativeContainer || mode!=2)fail("native container requires b5q-root=2 root-container=1 data-persist=2");
+  dataRequested=true;
+  if(!startTransport() || !wakeDevice() || !selectLun() || !b5qNativeStoreStart())
+   fail("native container geometry/prefix/store validation");
+  if(!b5qNativeStorePowerStart(provider))fail("native container power-tree shutdown registration");
+  nabuLogStart();
+  return; // RamBlock#5 publishes the native disk after IOBSD; no legacy root windows.
+ }
  unsigned data=0;PE_parse_boot_argn("b5q-data-ufs",&data,sizeof(data));
  if(data>2)fail("invalid persistent Data mode");
  dataRequested=data!=0;

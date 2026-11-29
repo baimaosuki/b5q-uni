@@ -8,6 +8,14 @@ using namespace B5qFormat;
 constexpr uint64_t first=3406336, last=59654134, reserveLast=62275574;
 constexpr uint64_t reserveBlocks=2621440, blocks=last-first+1;
 constexpr uint64_t bytes=blocks*4096ULL;
+// ShengUfs#10 + UniXNU#242: one checksummed SHNGROOT v3 prefix,
+// then the RamBlock SHNGDATA header/bitmap and native APFS disk. The
+// independent ESP journal needs no reserve inside this partition.
+constexpr uint64_t pages=56245056, bitmapBlocks=(pages+32767)/32768;
+constexpr uint64_t windowBlocks=1+bitmapBlocks+pages;
+constexpr uint64_t storeFirst=last+1-windowBlocks;
+constexpr uint64_t logicalBytes=pages*4096ULL;
+static_assert(storeFirst-first==1025,"Upstream root prefix and 4 MiB guard");
 static_assert(reserveLast-last==reserveBlocks,"Exactly ten GiB remains outside APFS");
 static const uint8_t apfsType[16]={0xef,0x57,0x34,0x7c,0x00,0x00,0xaa,0x11,0xaa,0x11,0x00,0x30,0x65,0x43,0xec,0xac};
 struct Store {uint64_t start=0,count=0;uint8_t disk[16]={},partition[16]={},container[16]={};bool valid=false;};
@@ -37,7 +45,7 @@ inline bool select(const uint8_t *h,const uint8_t *table,uint64_t capacity,Store
  out.start=first;out.count=blocks;out.valid=true;if(why)*why="unified-geometry-only";return true;
 }
 inline bool container(const uint8_t *p,Store &out){
- if(!out.valid||!equal(p+32,"NXSB",4)||le32(p+36)!=4096||le64(p+40)!=blocks||!nonzero(p+72,16))return false;
+ if(!out.valid||!equal(p+32,"NXSB",4)||le32(p+36)!=4096||le64(p+40)!=pages||!nonzero(p+72,16))return false;
  uint64_t a=0,b=0;constexpr uint64_t mod=0xffffffffULL;
  for(unsigned at=8;at<4096;at+=4){a=(a+le32(p+at))%mod;b=(b+a)%mod;}
  const uint64_t c=(mod-(a+b)%mod)%mod,d=(mod-(a+c)%mod)%mod;

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only
- * Qualcomm eUSB2 PHY and PMIC repeater bring-up sequences for 19.2 MHz, as in Linux
- * drivers/phy/phy-snps-eusb2.c and drivers/phy/qualcomm/phy-qcom-eusb2-repeater.c. The reference is TCSR_USB2_CLKREF_EN, whose parent
+ * Samsung SM8550 eUSB2 PHY sequence for the b5q 38.4 MHz reference, as in
+ * drivers/usb/phy/phy-msm-snps-eusb2.c@36ffdaa5. The reference is TCSR_USB2_CLKREF_EN, whose parent
  * RPMH_CXO_CLK is xo_board (76.8 MHz) divided by 2 on SM8550. */
 #ifndef QCOM_EUSB2_PHY_H
 #define QCOM_EUSB2_PHY_H
@@ -18,7 +18,7 @@ static const struct QcomMaskedWrite kQcomEusb2Init[] = {
     {0x5c, 0xff, 0xc8},                 /* CFG_CTRL_2: PLL_FB_DIV_7_0 */
     {0x60, 0x0f, 0x00},                 /* CFG_CTRL_3: PLL_FB_DIV_11_8 */
     {0x60, 0xf0, 0x00},                 /* CFG_CTRL_3: PLL_REF_DIV */
-    {0x58, 0xfe, 0x00},                 /* CFG_CTRL_1: PLL_CPBIAS_CNTRL */
+    {0x58, 0xfe, 0x02},                 /* Samsung: 1 << PLL_CPBIAS_CNTRL_SHIFT(1) */
     {0x68, 0xfc, 0x20},                 /* CFG_CTRL_4: PLL_INT_CNTRL 8 */
     {0x68, 0x03, 0x01},                 /* CFG_CTRL_4: PLL_GMP_CNTRL */
     {0x6c, 0x1f, 0x10},                 /* CFG_CTRL_5: PLL_PROP_CNTRL */

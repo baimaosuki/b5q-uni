@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build actual macOS IOBlockStorageDevice + RamBlock, with Samsung b5q read-only root transport."""
+"""Build actual macOS IOBlockStorageDevice + RamBlock, with Samsung b5q native-container transport."""
 import importlib.util,os,shutil,subprocess
 from pathlib import Path
 from b5q_compile import ROOT,compile,archive,late,report
@@ -28,7 +28,7 @@ ram_source=out/'NativeRamBlock.cpp'
 from b5q_ramblock import prepare_source
 ram_patch=Path(__file__).with_name('b5q-volatile-data-4g.patch')
 prepare_source(ramblock/ram_source.name,ram_source)
-includes+=['-iquote',str(ramblock)]
+includes+=['-iquote',str(ramblock),'-I',str(ROOT/'kits/b5q/B5qUfs/upstream')]
 sources=[base,ram_source,ROOT/'kits/b5q/B5qRamStorage.cpp',ROOT/'kits/b5q/B5qPower.cpp',ROOT/'kits/b5q/B5qAbsentBoard.cpp',ROOT/'kits/b5q/B5qUfs/B5qUfs.cpp',ROOT/'kits/b5q/B5qRootBinding.cpp',ROOT/'kits/VerifiedRoot/src/verified_root.c',ROOT/'kits/VerifiedRoot/adapters/xnu_crypto.c']
 objects=[]
 for source in sources:
@@ -38,5 +38,5 @@ for source in sources:
 import json,sys
 objects += [Path(p) for p in json.loads(subprocess.check_output([sys.executable,str(ROOT/'scripts/build-b5q-pmgr.py')],text=True))]
 path=archive(out/'libRamBlock.a',objects)
-report(path,objects,[*sources,ramblock/ram_source.name,ram_patch,Path(__file__).with_name('b5q-storage-provider.patch')],dict(ufs_controller=True,persistent_block_writes="validated Data window and ESP journal slots",root_partition="macosroot",original_storage_class_size_checked_at_runtime=True))
-print('PASS: macOS source storage ABI, actual RamBlock and VerifiedRoot; b5q authenticated read-only macosroot driver linked; root read-only; isolated ESP journal writer enabled')
+report(path,objects,[*sources,ramblock/ram_source.name,ram_patch,Path(__file__).with_name('b5q-storage-provider.patch')],dict(ufs_controller=True,persistent_block_writes="validated Data window and ESP journal slots",root_partition="userdata",layout="native APFS System/Data group",transport="ShengUfs02a67a79 pooled transport; firmware SMMU",root_authentication="explicit CSR-authorized unsealed development System",original_storage_class_size_checked_at_runtime=True))
+print('PASS: macOS source storage ABI, actual RamBlock/native APFS; b5q pooled userdata store and isolated ESP journal writer linked; System read-only; hardware unverified')

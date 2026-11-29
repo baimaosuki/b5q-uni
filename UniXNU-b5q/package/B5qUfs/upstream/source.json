@@ -1,0 +1,21 @@
+{
+  "repository": "https://github.com/UniXNU/ShengUfs",
+  "commit": "02a67a796f0ce193e48ad7a6de286db0ac256793",
+  "scope": "Generic upstream production transport headers only, with the separately recorded slot-local residual fix; no NativeUfs hardware/SMMU driver or sheng geometry",
+  "files": {
+    "RootCommands.h": "b472cde44b80c389a176cc80b4675f6d553bfaf39f7d4987bae19ba1c0144b2e",
+    "RootTransportLayout.h": "5f52df07f7db0c47feccd9234ddc2cfad0057c3ce54cc4e2746a01fb05f44d5c",
+    "CompletionWait.h": "d676a7f442f377712326b752489658364dbc4dc9f2e6f2360fac79ce8b7829bb",
+    "RootDiagnostics.h": "0ad96da909e87d161b17694e32768a9d84500da96f975dcc6913535c413fde29",
+    "TransferPoll.h": "742df51cdce6d06df6bf93294176f01305c9d1359c8ffdfb99daff7b76a1ece3"
+  },
+  "adaptations": [
+    {
+      "file": "RootCommands.h",
+      "sha256": "3b489d02b986974f4c32a31a9bbd3aae4bf3ee855b67559f708ca453fed3765c",
+      "patch": "UniXNU-b5q/patches/components/sheng-ufs-slot-response.patch",
+      "patch_sha256": "9bd3ba920ffaedd1edd359815d17da99b4b1ca43538e4add5854fc2c059673eb",
+      "reason": "The concurrent response decision must use this slot response, not the shared diagnostic snapshot."
+    }
+  ]
+}

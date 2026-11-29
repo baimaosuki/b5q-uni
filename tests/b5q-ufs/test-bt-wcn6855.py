@@ -6,7 +6,7 @@ firmware names and expected fallback count. Production Linux is byte-identical.
 """
 import importlib.util,os,subprocess,tempfile
 from pathlib import Path
-R=Path(__file__).resolve().parents[2];C=R/'sources/UniXNU-sheng/drivers/QcaBluetooth'
+R=Path(__file__).resolve().parents[2];C=R/'UniXNU/drivers/QcaBluetooth'
 spec=importlib.util.spec_from_file_location('bt_recipe',R/'UniXNU-b5q/scripts/b5q_bluetooth.py')
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 with tempfile.TemporaryDirectory(prefix='b5q-bt6855-') as td:

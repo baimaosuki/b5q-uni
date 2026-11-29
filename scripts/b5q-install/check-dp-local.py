@@ -10,7 +10,7 @@ assert len(tests)==26,'Explicitly review new/removed DP host groups'
 inputs=tests+sorted((R/'UniXNU-b5q/package').glob('B5qDp*.h'))+[
  R/'UniXNU-b5q/package/QcomDwc3.cpp',R/'UniXNU-b5q/package/B5qUsbBoard.cpp',R/'UniXNU-b5q/package/B5qDpLink.cpp',R/'UniXNU-b5q/package/B5qDpIrq.cpp',
  R/'UniXNU-b5q/package/B5qDpDisplay.cpp',R/'UniXNU-b5q/scripts/build-b5q-gop-27.py',R/'UniXNU-b5q/scripts/legacy-display-26C5035r.json',
- R/'sources/UniXNU/drivers/GopFramebuffer/NativeLegacyDisplay.cpp',R/'sources/UniXNU/drivers/GopFramebuffer/NativeLegacyRequest.h']
+ R/'UniXNU/drivers/GopFramebuffer/NativeLegacyDisplay.cpp',R/'UniXNU/drivers/GopFramebuffer/NativeLegacyRequest.h']
 def snapshot():return {str(p.relative_to(R)):hashlib.sha256(p.read_bytes()).hexdigest()for p in inputs}
 before=snapshot()
 def run(path):

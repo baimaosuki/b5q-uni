@@ -38,12 +38,14 @@ diff --git a/GpuScanoutPresenter.h b/GpuScanoutPresenter.h
 index 8c64a98..a67ea3d 100644
 --- a/GpuScanoutPresenter.h
 +++ b/GpuScanoutPresenter.h
-@@ -30,4 +30,5 @@ struct Scanout {
+@@ -30,6 +30,7 @@ struct Scanout {
      size_t bytes;     // whole extent, a multiple of the page size
      size_t stride;    // bytes per row
      uint32_t width, height;
 +    uint32_t rotation=0; // degrees, physical scanout remains portrait
  };
+ 
+ struct Frame {
 @@ -58,7 +59,7 @@ public:
          if (frame.format != NGP_BGRX8888) return kBadFrame;
          const size_t page = (size_t)getpagesize(), row = (size_t)frame.width * 4;
@@ -99,6 +101,40 @@ index 8c64a98..a67ea3d 100644
      bool validScanout() const {
          const size_t page = (size_t)getpagesize();
          return scanout_.base && !((uintptr_t)scanout_.base & (page - 1)) && scanout_.bytes && !(scanout_.bytes & (page - 1)) &&
+diff --git a/bridge/NativeMetalCapabilities.rs b/bridge/NativeMetalCapabilities.rs
+index f1ac813..614d58d 100644
+--- a/bridge/NativeMetalCapabilities.rs
++++ b/bridge/NativeMetalCapabilities.rs
+@@ -73,8 +73,10 @@ pub fn mac_family_enabled() -> bool {
+     !matches!(std::env::var("METAL2VULKAN_MAC_FAMILY").as_deref(), Ok("0"))
+ }
+ 
++// b5q SDR scanout: Apple2/3 imply XR10 formats554/550 which this runtime rejects.
++// Keep independent capabilities and the upstream Mac-family toggle unchanged.
+ pub fn supports_family(arg: u64, mac_family: bool) -> bool {
+-    [1001, 1002, 1003, 3001, 3002].contains(&arg)
++    [1001, 3001, 3002].contains(&arg)
+         || (mac_family && [2001, 2002, 3003].contains(&arg))
+ }
+ 
+@@ -239,7 +241,7 @@ mod tests {
+ 
+     #[test]
+     fn mac_family_toggle_controls_mac_and_common3_families() {
+-        for base in [1001, 1002, 1003, 3001, 3002] {
++        for base in [1001, 3001, 3002] {
+             assert!(supports_family(base, false), "base family {base}");
+             assert!(supports_family(base, true), "base family {base}");
+         }
+@@ -247,7 +249,7 @@ mod tests {
+             assert!(!supports_family(mac, false), "mac family {mac} withheld");
+             assert!(supports_family(mac, true), "mac family {mac} enabled");
+         }
+-        for unsupported in [1004, 1005, 1009, 5001] {
++        for unsupported in [1002, 1003, 1004, 1005, 1009, 5001] {
+             assert!(!supports_family(unsupported, true), "family {unsupported} must stay off");
+         }
+     }
 diff --git a/shaders/scanout_convert.ll b/shaders/scanout_convert.ll
 index 010993b..daeffbf 100644
 --- a/shaders/scanout_convert.ll

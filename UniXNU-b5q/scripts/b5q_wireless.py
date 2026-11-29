@@ -30,7 +30,7 @@ def build(tree,package,out):
     from b5q_compile import compile
     tree,package,out=map(Path,(tree,package,out));out.mkdir(parents=True,exist_ok=True)
     reference=checkout(tree,'UniXNU-sheng','https://github.com/UniXNU/UniXNU-sheng.git',NETWORK_REVISION)
-    bt=checkout(tree,'QcaBluetooth','https://github.com/UniXNU/QcaBluetooth.git','effe4ec5c57cd400a5f818b21c9903fef237edbc')
+    bt=checkout(tree,'QcaBluetooth','https://github.com/UniXNU/QcaBluetooth.git','a47409377c4f150fa8a92e5c6199a1c9bb376e2b')
     module=checkout(tree,'Ath12kWifi','https://github.com/UniXNU/Ath12kWifi.git','f087c7ddac07e945f20d199dbaf6c95c6db3346a')
     # The upstream fetcher clones source[ref] then checks source[commit]. A
     # release branch may move; materialize the reviewed commit first without
@@ -57,7 +57,7 @@ def build(tree,package,out):
     if not result['passed'] or result['core_only']:raise ValueError('Full ath11k build required')
     objects += list(map(Path,result['objects']))
     (out/'wireless-build.json').write_text(json.dumps(dict(hardware_verified=False,
-        bluetooth_revision='effe4ec5c57cd400a5f818b21c9903fef237edbc',native_network_revision=NETWORK_REVISION,
+        bluetooth_revision='a47409377c4f150fa8a92e5c6199a1c9bb376e2b',native_network_revision=NETWORK_REVISION,
         ath11k_linux_revision='458c6079fc1d41d564c37679c8ace02cd83ee817',
         source_sha256={str(p):hashlib.sha256(p.read_bytes()).hexdigest()for p in sources},
         objects={str(p):hashlib.sha256(p.read_bytes()).hexdigest()for p in objects}),indent=2)+'\n')

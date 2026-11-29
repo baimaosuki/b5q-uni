@@ -1,77 +1,34 @@
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -9461,21 +9461,22 @@
- static void
- native_owner_macos_addon_sbin(proc_t p, user_addr_t scratch)
- {
--	static const char *const binds[][2] = {{"/private/var/ngpu/lib", "/usr/lib"}, {"/private/var/ngpu/sbin", "/usr/sbin"}};
--	int status = 0;
--	for (size_t i = 0; i < sizeof(binds) / sizeof(binds[0]); ++i) {
--		vnode_t directory = NULLVP;
--		int error = vnode_lookup(binds[i][0], 0, &directory, vfs_context_current());
--		if (error == ENOENT) {
--			continue;   /* the addon ships nothing for this directory */
--		}
--		if (!error) {
--			const int is_directory = vnode_vtype(directory) == VDIR;
--			vnode_put(directory);
--			error = is_directory ? native_cryptex_os_bind(p, scratch, binds[i][0], binds[i][1], MNT_UNION) : ENOTDIR;
--		}
--		printf("owner Data: addon %s over %s: %d\n", binds[i][0], binds[i][1], error);
--		if (error && !status) status = error;
--	}
--	native_owner_addon_sbin_status = status;
-+	/* Board-signed brightness daemon uses the existing read-only union. */
-+	static const char *const binds[][2] = {{"/private/var/ngpu/lib", "/usr/lib"}, {"/private/var/ngpu/sbin", "/usr/sbin"}, {"/private/var/ngpu/libexec", "/usr/libexec"}};
-+	int status = 0;
-+	for (size_t i = 0; i < sizeof(binds) / sizeof(binds[0]); ++i) {
-+		vnode_t directory = NULLVP;
-+		int error = vnode_lookup(binds[i][0], 0, &directory, vfs_context_current());
-+		if (error == ENOENT) {
-+			continue;   /* the addon ships nothing for this directory */
-+		}
-+		if (!error) {
-+			const int is_directory = vnode_vtype(directory) == VDIR;
-+			vnode_put(directory);
-+			error = is_directory ? native_cryptex_os_bind(p, scratch, binds[i][0], binds[i][1], MNT_UNION) : ENOTDIR;
-+		}
-+		printf("owner Data: addon %s over %s: %d\n", binds[i][0], binds[i][1], error);
-+		if (error && !status) status = error;
-+	}
-+	native_owner_addon_sbin_status = status;
- }
-@@ -9630,6 +9630,25 @@ b5q_wireless_runtime_prepare(proc_t p, user_addr_t scratch)
+@@ -9160,6 +9160,22 @@
  	}
  }
  
-+/* Only publish the signed native macOS HAL when the board selected its
-+ * audio feature. The presence of an addon never asserts hardware readiness. */
++/* The native APFS Data volume already contains the signed HAL. Do not
++ * reintroduce the old union mount or infer physical audio readiness. */
 +extern bool b5q_audio_runtime_enabled(void) __attribute__((weak_import));
 +static void
-+b5q_media_runtime_prepare(proc_t p, user_addr_t scratch)
++b5q_media_runtime_prepare(void)
 +{
++	unsigned native = 0;
++	if (PE_parse_boot_argn("root-container", &native, sizeof(native)) && native == 1) return;
 +	if (!b5q_audio_runtime_enabled || !b5q_audio_runtime_enabled()) return;
-+	static const char source[] = "/private/var/ngpu/Library/Audio/Plug-Ins/HAL";
-+	static const char point[] = "/Library/Audio/Plug-Ins/HAL";
-+	static const char own[] = "/Library/Audio/Plug-Ins/HAL/B5qAudio.driver/Contents/Info.plist";
-+	static volatile int stage, status;
-+	/* Create only owner Data parents before mounting the read-only view. */
-+	status = native_gpu_addon_parents(p, scratch, "/Library/Audio/Plug-Ins/HAL/.b5q");
-+	if (!status)
-+		native_gpu_addon_mount(p, scratch, 0x600, source, sizeof(source), point, sizeof(point),
-+		    point, own, &stage, &status);
-+	printf("B5qMedia: audio HAL view=%d/%d\n", stage, status);
++	vnode_t vp = NULLVP;
++	int error = vnode_lookup("/Library/Audio/Plug-Ins/HAL/B5qAudio.driver/Contents/Info.plist",
++	    0, &vp, vfs_context_current());
++	if (!error) vnode_put(vp);
++	printf("B5qMedia: audio HAL native status=%d\n", error);
 +}
 +
- static void
- native_owner_macos_boot_shims(proc_t p, user_addr_t scratch)
+ static int
+ load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path, user_addr_t envp)
  {
-@@ -9759,6 +9778,7 @@ native_owner_macos_data_prepare(proc_t p, user_addr_t scratch)
- 	if (!error) native_owner_macos_gpu_addon(p, scratch);
- 	if (!error) native_owner_macos_addon_sbin(p, scratch);
- 	if (!error) b5q_wireless_runtime_prepare(p, scratch);
-+	if (!error) b5q_media_runtime_prepare(p, scratch);
- 	if (!error) native_owner_macos_boot_shims(p, scratch);
- 	if (!error) native_gpu_addon_release();
- done:
+@@ -9310,6 +9324,7 @@
+ 	if (cache_error) panic("root container prepare failed: %d", cache_error);
+ #endif
+ 	b5q_wireless_runtime_prepare(p, (user_addr_t)scratch_addr);
++	b5q_media_runtime_prepare();
+ #if defined(XNU_OWNER_DATA_MOUNT) && XNU_OWNER_DATA_MOUNT
+ 	boot_progress_stage("Data mount enter");
+ 	int data_error = native_owner_data_prepare(p, (user_addr_t)scratch_addr);

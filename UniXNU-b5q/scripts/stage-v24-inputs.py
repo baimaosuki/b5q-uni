@@ -28,6 +28,8 @@ tomllib.loads(text)
 board.write_text(text)
 source=next(a.artifact.rglob('package.manifest.json')).parent
 archive=next(source.glob('tree/build/adreno740/libAdreno740.a'));shutil.copyfile(archive,inputs/archive.name)
+receipt=archive.with_suffix('.json')
+if receipt.is_file():shutil.copyfile(receipt,inputs/receipt.name)
 a.data_out.mkdir(parents=True,exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='b5q-gpu-reuse-')as td:
  payload=source/'payload/payload.img'

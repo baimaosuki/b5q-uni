@@ -1,0 +1,788 @@
+diff --git a/DarwinBootPkg/Driver/B5qDpDma.h b/DarwinBootPkg/Driver/B5qDpDma.h
+new file mode 100644
+index 0000000..ae2525d
+--- /dev/null
++++ b/DarwinBootPkg/Driver/B5qDpDma.h
+@@ -0,0 +1,39 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/* b5q original DT cont_splash/earlymap contract, explicitly selected by
++ * the owner. The producer validates real GOP/SSPP occupancy; no SMMU
++ * register access, mapping change or DisplayDxe patch is involved. */
++#ifndef B5Q_DP_DMA_H
++#define B5Q_DP_DMA_H
++#define B5Q_DP_DMA_PROTOCOL_GUID {0x16d34ec5,0x82cc,0x481e,{0xa7,0x66,0x31,0x9e,0x57,0x20,0x15,0xb5}}
++#define B5Q_DP_SPLASH_BASE 0xb8000000ULL
++#define B5Q_DP_SPLASH_END  0xbab00000ULL
++#define B5Q_DP_ALIGNMENT  0x200000ULL
++#define B5Q_DP_MIN_POOL   0x1000000ULL
++typedef struct {
++ UINT32 Version,PrimaryChecked,SidMask,Reserved;
++ UINT64 FrameBufferBase,FrameBufferBytes,PrimaryEnd,PoolBase,PoolBytes,Alignment,PrepareStatus,RetentionStatus;
++} B5Q_DP_DMA_STATE;
++STATIC_ASSERT(sizeof(B5Q_DP_DMA_STATE)==80,"DP DMA handoff ABI");
++STATIC inline BOOLEAN B5qDpPool(B5Q_DP_DMA_STATE *S,UINT64 Base,UINT64 Bytes,UINT64 PrimaryEnd)
++{
++ if(!S||Base<B5Q_DP_SPLASH_BASE||Base>=B5Q_DP_SPLASH_END||!Bytes||Bytes>B5Q_DP_SPLASH_END-Base||
++    PrimaryEnd<Base+Bytes||PrimaryEnd>B5Q_DP_SPLASH_END)return FALSE;
++ UINT64 Pool=(PrimaryEnd+B5Q_DP_ALIGNMENT-1)&~(B5Q_DP_ALIGNMENT-1);
++ if(Pool>B5Q_DP_SPLASH_END||B5Q_DP_SPLASH_END-Pool<B5Q_DP_MIN_POOL)return FALSE;
++ S->Version=1;S->PrimaryChecked=1;S->SidMask=0x00021c00;S->Reserved=0;
++ S->FrameBufferBase=Base;S->FrameBufferBytes=Bytes;S->PrimaryEnd=PrimaryEnd;
++ S->PoolBase=Pool;S->PoolBytes=B5Q_DP_SPLASH_END-Pool;S->Alignment=B5Q_DP_ALIGNMENT;
++ return TRUE;
++}
++STATIC inline BOOLEAN B5qDpPoolValid(CONST B5Q_DP_DMA_STATE *S)
++{
++ B5Q_DP_DMA_STATE Expected={0};
++ return S&&S->Version==1&&S->PrimaryChecked==1&&S->SidMask==0x00021c00&&!S->Reserved&&
++  !S->PrepareStatus&&!S->RetentionStatus&&B5qDpPool(&Expected,S->FrameBufferBase,S->FrameBufferBytes,S->PrimaryEnd)&&
++  S->PoolBase==Expected.PoolBase&&S->PoolBytes==Expected.PoolBytes&&S->Alignment==B5Q_DP_ALIGNMENT;
++}
++#ifdef EFIAPI
++typedef VOID(EFIAPI *B5Q_DP_DMA_PREPARE)(B5Q_DP_DMA_STATE *);
++typedef struct {UINT64 Revision;B5Q_DP_DMA_PREPARE Prepare;} B5Q_DP_DMA_PROTOCOL;
++#endif
++#endif
+diff --git a/DarwinBootPkg/Driver/B5qDpDmaLoader.h b/DarwinBootPkg/Driver/B5qDpDmaLoader.h
+new file mode 100644
+index 0000000..8c6ae8e
+--- /dev/null
++++ b/DarwinBootPkg/Driver/B5qDpDmaLoader.h
+@@ -0,0 +1,55 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++#ifndef B5Q_DP_DMA_LOADER_H
++#define B5Q_DP_DMA_LOADER_H
++#include "B5qDpDma.h"
++typedef struct {UINTN Ready,State;UINT32 Features;} B5Q_DP_DMA_ADT;
++STATIC BOOLEAN FindDpDmaNode(CONST UINT8 *Data,UINTN Size,UINTN *At,UINTN Depth,UINTN Parent,B5Q_DP_DMA_ADT *Adt)
++{
++ if(Depth>32||*At>Size||Size-*At<8)return FALSE;
++ UINT32 Props=ReadUnaligned32((CONST UINT32*)(Data+*At)),Children=ReadUnaligned32((CONST UINT32*)(Data+*At+4));*At+=8;
++ CONST UINT8 *Node=NULL;UINTN Len=0;B5Q_DP_DMA_ADT Candidate={MAX_UINTN,MAX_UINTN,0};
++ for(UINT32 I=0;I<Props;I++) {
++  if(*At>Size||Size-*At<36)return FALSE;CONST CHAR8 *Name=(CONST CHAR8*)(Data+*At);
++  if(AsciiStrnLenS(Name,32)==32)return FALSE;
++  UINT32 N=ReadUnaligned32((CONST UINT32*)(Data+*At+32))&0x7fffffff;*At+=36;if(N>Size-*At)return FALSE;
++  if(AsciiStrCmp(Name,"name")==0){Node=Data+*At;Len=N;}
++  if(AsciiStrCmp(Name,"b5q-feature-mask")==0){if(N!=4)return FALSE;Candidate.Features=ReadUnaligned32((CONST UINT32*)(Data+*At));}
++  UINTN *Slot=NULL;UINTN Expected=0;
++  if(AsciiStrCmp(Name,"b5q-dp-dma-ready")==0){Slot=&Candidate.Ready;Expected=4;}
++  if(AsciiStrCmp(Name,"b5q-dp-dma-state")==0){Slot=&Candidate.State;Expected=sizeof(B5Q_DP_DMA_STATE);}
++  if(Slot){if(*Slot!=MAX_UINTN||N!=Expected||!IsZeroBuffer(Data+*At,N))return FALSE;*Slot=*At;}
++  *At+=N;if(*At>MAX_UINTN-3)return FALSE;*At=ALIGN_VALUE(*At,4);if(*At>Size)return FALSE;
++ }
++ UINTN Path=3;if(!Depth)Path=0;
++ if(Depth==1&&Parent==0&&Node&&Len==7&&CompareMem(Node,"chosen",7)==0)Path=1;
++ if(Candidate.Ready!=MAX_UINTN||Candidate.State!=MAX_UINTN){
++  if(Path!=1||Adt->Ready!=MAX_UINTN||Candidate.Ready==MAX_UINTN||Candidate.State==MAX_UINTN)return FALSE;*Adt=Candidate;
++ }
++ if(Children>(Size-*At)/8)return FALSE;
++ for(UINT32 I=0;I<Children;I++)if(!FindDpDmaNode(Data,Size,At,Depth+1,Path,Adt))return FALSE;
++ return TRUE;
++}
++STATIC VOID GetDpDmaResult(CONST CHAR8 *Args,UINT32 Features,B5Q_DP_DMA_STATE *State)
++{
++ ZeroMem(State,sizeof(*State));State->Version=1;State->PrepareStatus=State->RetentionStatus=EFI_NOT_STARTED;
++ UINT32 Enabled=0,Mask=Features;
++ if(MediaUnsignedArg(Args,"b5q-f=",&Mask)){}
++ if(!MediaUnsignedArg(Args,"b5q-dp=",&Enabled))Enabled=(Mask>>6)&1;
++ if(Enabled!=1)return;
++ EFI_GUID Guid=B5Q_DP_DMA_PROTOCOL_GUID;B5Q_DP_DMA_PROTOCOL *Protocol=NULL;
++ EFI_STATUS Status=gBS->LocateProtocol(&Guid,NULL,(VOID**)&Protocol);
++ if(!EFI_ERROR(Status)&&Protocol&&Protocol->Revision==1&&Protocol->Prepare){Protocol->Prepare(State);return;}
++ State->PrepareStatus=EFI_ERROR(Status)?Status:EFI_INCOMPATIBLE_VERSION;
++}
++STATIC VOID WriteDpDmaResult(UINT8 *Tree,CONST B5Q_DP_DMA_ADT *Adt,CONST B5Q_DP_DMA_STATE *Input,
++ CONST EFI_MEMORY_DESCRIPTOR *Map,UINTN Bytes,UINTN Stride,UINT64 Owned,UINT64 OwnedBytes,BOOLEAN HasExclusions)
++{
++ B5Q_DP_DMA_STATE State=*Input;UINT32 Ready=0;State.RetentionStatus=0;
++ if(B5qDpPoolValid(&State)){
++  BOOLEAN Retained=UsbDmaPagesRetained(Map,Bytes,Stride,State.PoolBase,State.PoolBytes);
++  if(Retained&&!HasExclusions)Retained=(State.PoolBase+State.PoolBytes<=Owned||State.PoolBase>=Owned+OwnedBytes);
++  State.RetentionStatus=Retained?EFI_SUCCESS:EFI_COMPROMISED_DATA;Ready=Retained?1:0;
++ }else State.RetentionStatus=EFI_COMPROMISED_DATA;
++ CopyMem(Tree+Adt->Ready,&Ready,4);CopyMem(Tree+Adt->State,&State,sizeof(State));
++}
++#endif
+diff --git a/DarwinBootPkg/Driver/B5qMediaDma.h b/DarwinBootPkg/Driver/B5qMediaDma.h
+new file mode 100644
+index 0000000..10dcbec
+--- /dev/null
++++ b/DarwinBootPkg/Driver/B5qMediaDma.h
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++#ifndef B5Q_MEDIA_DMA_H
++#define B5Q_MEDIA_DMA_H
++#define B5Q_MEDIA_DMA_PROTOCOL_GUID \
++ {0x061f797d,0x3cda,0x473e,{0x8e,0x2b,0xd9,0xe1,0x0c,0xe6,0x25,0xd3}}
++#define B5Q_MEDIA_AUDIO 1U
++#define B5Q_MEDIA_VIDEO 2U
++#define B5Q_MEDIA_NOT_RUN 0xffffffffU
++typedef struct {
++ UINT32 Version,Kind,Sid[2];
++ UINT64 Locate;
++ UINT32 Create,Configure,Attach[2],Map,Reserved;
++ UINT64 PoolBase,PoolBytes,Iova,TableBase,TableBytes,PrepareStatus,RetentionStatus;
++} B5Q_MEDIA_DMA_RESULT;
++typedef VOID(EFIAPI *B5Q_MEDIA_PREPARE)(UINT32 Kind,OUT B5Q_MEDIA_DMA_RESULT *);
++typedef struct {UINT64 Revision;B5Q_MEDIA_PREPARE Prepare;} B5Q_MEDIA_DMA_PROTOCOL;
++STATIC_ASSERT(sizeof(B5Q_MEDIA_DMA_RESULT)==104,"Media DMA wire ABI");
++#endif
+diff --git a/DarwinBootPkg/Driver/B5qMediaDmaLoader.h b/DarwinBootPkg/Driver/B5qMediaDmaLoader.h
+new file mode 100644
+index 0000000..7272430
+--- /dev/null
++++ b/DarwinBootPkg/Driver/B5qMediaDmaLoader.h
+@@ -0,0 +1,112 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++#ifndef B5Q_MEDIA_DMA_LOADER_H
++#define B5Q_MEDIA_DMA_LOADER_H
++#include "B5qMediaDma.h"
++typedef struct {UINTN Ready,State;UINT32 Features;} B5Q_MEDIA_DMA_ADT;
++// Selection follows the kernel feature contract: explicit subsystem option,
++// then the menu's compact mask, then the /chosen default. Never DMA readiness.
++STATIC BOOLEAN MediaUnsignedArg(CONST CHAR8 *Line,CONST CHAR8 *Name,UINT32 *Value)
++{
++ if(!Line)return FALSE;
++ UINTN Length=AsciiStrLen(Name);BOOLEAN Found=FALSE;
++ while(*Line) {
++  while(*Line==' ')Line++;
++  CONST CHAR8 *End=Line;while(*End&&*End!=' ')End++;
++  if((UINTN)(End-Line)>=Length&&AsciiStrnCmp(Line,Name,Length)==0) {
++   UINT32 N=0;BOOLEAN Valid=End>Line+Length;
++   for(CONST CHAR8 *P=Line+Length;P<End;P++) {
++    if(*P<'0'||*P>'9'||N>429496729U||(N==429496729U&&*P>'5')){Valid=FALSE;break;}
++    N=N*10+(UINT32)(*P-'0');
++   }
++   // Malformed selected overrides fail closed rather than enabling defaults.
++   Found=TRUE;*Value=Valid?N:0;
++  }
++  Line=End;
++ }
++ return Found;
++}
++STATIC BOOLEAN MediaArgEnabled(CONST CHAR8 *Line,UINT32 Kind,UINT32 Mask)
++{
++ UINT32 Value=0;
++ if(MediaUnsignedArg(Line,Kind==B5Q_MEDIA_AUDIO?"audio=":"sheng-video=",&Value))
++  return Kind==B5Q_MEDIA_AUDIO?(Value==1||Value==3):Value==1;
++ MediaUnsignedArg(Line,"b5q-f=",&Mask);
++ return (Mask&(Kind==B5Q_MEDIA_AUDIO?16U:32U))!=0;
++}
++STATIC BOOLEAN FindMediaDmaNode(CONST UINT8 *Data,UINTN Size,UINTN *At,UINTN Depth,UINTN Parent,B5Q_MEDIA_DMA_ADT Adt[2])
++{
++ if(Depth>32||*At>Size||Size-*At<8)return FALSE;
++ UINT32 Properties=ReadUnaligned32((CONST UINT32*)(Data+*At));
++ UINT32 Children=ReadUnaligned32((CONST UINT32*)(Data+*At+4));*At+=8;
++ CONST UINT8 *NodeName=NULL;UINTN NodeLength=0;UINT32 Features=0;BOOLEAN HasFeatures=FALSE;
++ B5Q_MEDIA_DMA_ADT Candidate[2]={{MAX_UINTN,MAX_UINTN,0},{MAX_UINTN,MAX_UINTN,0}};
++ CONST CHAR8 *Names[2][2]={{"b5q-audio-dma-ready","b5q-audio-dma-state"},{"b5q-video-dma-ready","b5q-video-dma-state"}};
++ for(UINT32 I=0;I<Properties;I++) {
++  if(*At>Size||Size-*At<36)return FALSE;
++  CONST CHAR8 *Name=(CONST CHAR8*)(Data+*At);
++  if(AsciiStrnLenS(Name,32)==32)return FALSE;
++  UINT32 Length=ReadUnaligned32((CONST UINT32*)(Data+*At+32))&0x7fffffff;
++  *At+=36;if(Length>Size-*At)return FALSE;
++  if(AsciiStrCmp(Name,"name")==0){NodeName=Data+*At;NodeLength=Length;}
++  if(AsciiStrCmp(Name,"b5q-feature-mask")==0) {
++   if(HasFeatures||Length!=4)return FALSE;
++   HasFeatures=TRUE;Features=ReadUnaligned32((CONST UINT32*)(Data+*At));
++  }
++  for(UINTN K=0;K<2;K++)for(UINTN J=0;J<2;J++)if(AsciiStrCmp(Name,Names[K][J])==0) {
++   UINTN *Slot=J?&Candidate[K].State:&Candidate[K].Ready;
++   if(*Slot!=MAX_UINTN||Length!=(J?sizeof(B5Q_MEDIA_DMA_RESULT):4)||!IsZeroBuffer(Data+*At,Length))return FALSE;
++   *Slot=*At;
++  }
++  *At+=Length;if(*At>MAX_UINTN-3)return FALSE;*At=ALIGN_VALUE(*At,4);if(*At>Size)return FALSE;
++ }
++ UINTN Path=3;if(!Depth)Path=0;
++ if(Depth==1&&Parent==0&&NodeLength==7&&NodeName&&CompareMem(NodeName,"chosen",7)==0)Path=1;
++ for(UINTN K=0;K<2;K++)if(Candidate[K].Ready!=MAX_UINTN||Candidate[K].State!=MAX_UINTN) {
++  if(Path!=1||Adt[K].Ready!=MAX_UINTN||Candidate[K].Ready==MAX_UINTN||Candidate[K].State==MAX_UINTN)return FALSE;
++  Adt[K]=Candidate[K];Adt[K].Features=Features;
++ }
++ if(HasFeatures&&Path!=1)return FALSE;
++ if(Children>(Size-*At)/8)return FALSE;
++ for(UINT32 I=0;I<Children;I++)if(!FindMediaDmaNode(Data,Size,At,Depth+1,Path,Adt))return FALSE;
++ return TRUE;
++}
++STATIC VOID GetMediaDmaResult(CONST CHAR8 *Args,UINT32 Kind,UINT32 Features,B5Q_MEDIA_DMA_RESULT *R)
++{
++ ZeroMem(R,sizeof(*R));R->Version=1;R->Kind=Kind;
++ const BOOLEAN Audio=Kind==B5Q_MEDIA_AUDIO;
++ R->Sid[0]=Audio?0x00801001:0x1940;R->Sid[1]=Audio?0x1061:0x1947;
++ R->Locate=R->PrepareStatus=R->RetentionStatus=EFI_NOT_STARTED;
++ R->Create=R->Configure=R->Attach[0]=R->Attach[1]=R->Map=B5Q_MEDIA_NOT_RUN;
++ if(!MediaArgEnabled(Args,Kind,Features))return;
++ EFI_GUID Guid=B5Q_MEDIA_DMA_PROTOCOL_GUID;B5Q_MEDIA_DMA_PROTOCOL *Protocol=NULL;
++ EFI_STATUS Status=gBS->LocateProtocol(&Guid,NULL,(VOID**)&Protocol);
++ if(!EFI_ERROR(Status)) {
++  if(Protocol&&Protocol->Revision==1&&Protocol->Prepare){Protocol->Prepare(Kind,R);return;}
++  Status=EFI_INCOMPATIBLE_VERSION;
++ }
++ R->PrepareStatus=Status;
++}
++STATIC VOID WriteMediaDmaResult(UINT8 *Tree,CONST B5Q_MEDIA_DMA_ADT *Adt,
++ CONST B5Q_MEDIA_DMA_RESULT *Result,CONST EFI_MEMORY_DESCRIPTOR *Map,UINTN Size,UINTN Stride,
++ UINT64 Owned,UINT64 OwnedBytes,BOOLEAN HasExclusions,UINT32 Kind)
++{
++ B5Q_MEDIA_DMA_RESULT S=*Result;UINT32 Ready=0;
++ CONST BOOLEAN Audio=Kind==B5Q_MEDIA_AUDIO;
++ UINT64 Bytes=Audio?0x200000ULL:0x8000000ULL,Iova=Audio?0xa0000000ULL:0x40000000ULL;
++ if(S.Version==1&&S.Kind==Kind&&!S.Reserved&&!S.Locate&&!S.Create&&!S.Configure&&
++    !S.Attach[0]&&!S.Attach[1]&&!S.Map&&!S.PrepareStatus&&
++    S.Sid[0]==(Audio?0x00801001U:0x1940U)&&S.Sid[1]==(Audio?0x1061U:0x1947U)&&
++    S.PoolBytes==Bytes&&S.Iova==Iova&&!(S.PoolBase&0x1fffff)&&
++    S.PoolBase>=0x80000000ULL&&S.PoolBase<=0x100000000ULL-Bytes&&
++    S.TableBytes==0x20000&&S.TableBase&&!(S.TableBase&4095)&&S.TableBase<=0x100000000ULL-S.TableBytes&&
++    (S.TableBase+S.TableBytes<=S.PoolBase||S.TableBase>=S.PoolBase+S.PoolBytes)) {
++  BOOLEAN Retained=UsbDmaPagesRetained(Map,Size,Stride,S.PoolBase,S.PoolBytes)&&
++   UsbDmaPagesRetained(Map,Size,Stride,S.TableBase,S.TableBytes);
++  if(Retained&&!HasExclusions)Retained=
++   (S.PoolBase+S.PoolBytes<=Owned||S.PoolBase>=Owned+OwnedBytes)&&
++   (S.TableBase+S.TableBytes<=Owned||S.TableBase>=Owned+OwnedBytes);
++  S.RetentionStatus=Retained?EFI_SUCCESS:EFI_COMPROMISED_DATA;Ready=Retained?1:0;
++ }
++ CopyMem(Tree+Adt->Ready,&Ready,4);CopyMem(Tree+Adt->State,&S,sizeof(S));
++}
++#endif
+diff --git a/DarwinBootPkg/Driver/B5qPcieDma.h b/DarwinBootPkg/Driver/B5qPcieDma.h
+new file mode 100644
+index 0000000..e39bed1
+--- /dev/null
++++ b/DarwinBootPkg/Driver/B5qPcieDma.h
+@@ -0,0 +1,30 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++#ifndef B5Q_PCIE_DMA_H
++#define B5Q_PCIE_DMA_H
++#define B5Q_PCIE_DMA_PROTOCOL_GUID \
++  {0x610234d8,0x0a0d,0x4d3b,{0x9b,0xac,0xce,0xe7,0x73,0x28,0x3e,0x76}}
++#define B5Q_PCIE_DMA_IOVA 0xa0000000ULL
++#define B5Q_PCIE_DMA_BYTES 0x04000000ULL
++#define B5Q_PCIE_DMA_ALIGN 0x00400000ULL
++#define B5Q_PCIE_DMA_NOT_RUN 0xffffffffU
++// Original firmware IORT names PCIE0 and masks SID1400 by007f, including1401.
++typedef struct {
++  UINT32 Version;
++  UINT32 SidMask;
++  UINT64 Locate;
++  UINT32 Create;
++  UINT32 Configure;
++  UINT32 Attach;
++  UINT32 Map;
++  UINT64 PoolBase;
++  UINT64 PoolBytes;
++  UINT64 Iova;
++  UINT64 TableBase;
++  UINT64 TableBytes;
++  UINT64 PrepareStatus;
++  UINT64 RetentionStatus;
++} B5Q_PCIE_DMA_RESULT;
++typedef VOID (EFIAPI *B5Q_PCIE_DMA_PREPARE)(OUT B5Q_PCIE_DMA_RESULT *);
++typedef struct {UINT64 Revision; B5Q_PCIE_DMA_PREPARE Prepare;} B5Q_PCIE_DMA_PROTOCOL;
++STATIC_ASSERT(sizeof(B5Q_PCIE_DMA_RESULT)==88,"PCIe DMA wire ABI");
++#endif
+diff --git a/DarwinBootPkg/Driver/B5qPcieDmaLoader.h b/DarwinBootPkg/Driver/B5qPcieDmaLoader.h
+new file mode 100644
+index 0000000..488cb69
+--- /dev/null
++++ b/DarwinBootPkg/Driver/B5qPcieDmaLoader.h
+@@ -0,0 +1,88 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++#ifndef B5Q_PCIE_DMA_LOADER_H
++#define B5Q_PCIE_DMA_LOADER_H
++#include "B5qPcieDma.h"
++typedef struct {UINTN Ready,State;} B5Q_PCIE_DMA_ADT;
++STATIC BOOLEAN PcieArgEnabled(CONST CHAR8 *Line)
++{
++  if(!Line)return FALSE;
++  BOOLEAN Enabled=FALSE;
++  while(*Line) {
++    while(*Line==' ')Line++;
++    CONST CHAR8 *End=Line;while(*End && *End!=' ')End++;
++    if(End-Line>5 && AsciiStrnCmp(Line,"wifi=",5)==0) {
++      BOOLEAN Valid=TRUE,Nonzero=FALSE;
++      for(CONST CHAR8 *P=Line+5;P<End;P++){if(*P<'0'||*P>'9')Valid=FALSE;Nonzero|=*P!='0';}
++      Enabled=Valid&&Nonzero;
++    }
++    Line=End;
++  }
++  return Enabled;
++}
++STATIC BOOLEAN FindPcieDmaNode(CONST UINT8 *Data,UINTN Size,UINTN *At,UINTN Depth,UINTN Parent,B5Q_PCIE_DMA_ADT *Adt)
++{
++  if(Depth>32 || *At>Size || Size-*At<8)return FALSE;
++  UINT32 Properties=ReadUnaligned32((CONST UINT32*)(Data+*At));
++  UINT32 Children=ReadUnaligned32((CONST UINT32*)(Data+*At+4));*At+=8;
++  CONST UINT8 *NodeName=NULL;UINTN NodeLength=0;
++  B5Q_PCIE_DMA_ADT Candidate={MAX_UINTN,MAX_UINTN};
++  for(UINT32 I=0;I<Properties;I++) {
++    if(*At>Size || Size-*At<36)return FALSE;
++    CONST CHAR8 *Name=(CONST CHAR8*)(Data+*At);
++    if(AsciiStrnLenS(Name,32)==32)return FALSE;
++    UINT32 Length=ReadUnaligned32((CONST UINT32*)(Data+*At+32))&0x7fffffff;
++    *At+=36;if(Length>Size-*At)return FALSE;
++    if(AsciiStrCmp(Name,"name")==0){NodeName=Data+*At;NodeLength=Length;}
++    UINTN *Slot=NULL,Expected=0;
++    if(AsciiStrCmp(Name,"b5q-pcie-dma-ready")==0){Slot=&Candidate.Ready;Expected=4;}
++    if(AsciiStrCmp(Name,"b5q-pcie-dma-state")==0){Slot=&Candidate.State;Expected=sizeof(B5Q_PCIE_DMA_RESULT);}
++    if(Slot){if(*Slot!=MAX_UINTN || Length!=Expected || !IsZeroBuffer(Data+*At,Length))return FALSE;*Slot=*At;}
++    *At+=Length;if(*At>MAX_UINTN-3)return FALSE;*At=ALIGN_VALUE(*At,4);if(*At>Size)return FALSE;
++  }
++  UINTN Path=3;
++  if(!Depth)Path=0;
++  if(Depth==1 && Parent==0 && NodeLength==7 && NodeName && CompareMem(NodeName,"chosen",7)==0)Path=1;
++  if(Candidate.Ready!=MAX_UINTN || Candidate.State!=MAX_UINTN) {
++    if(Path!=1 || Adt->Ready!=MAX_UINTN || Candidate.Ready==MAX_UINTN || Candidate.State==MAX_UINTN)return FALSE;
++    *Adt=Candidate;
++  }
++  if(Children>(Size-*At)/8)return FALSE;
++  for(UINT32 I=0;I<Children;I++)if(!FindPcieDmaNode(Data,Size,At,Depth+1,Path,Adt))return FALSE;
++  return TRUE;
++}
++STATIC VOID GetPcieDmaResult(CONST CHAR8 *Args,B5Q_PCIE_DMA_RESULT *Result)
++{
++  ZeroMem(Result,sizeof(*Result));Result->Version=2;Result->SidMask=0x007f1400;
++  Result->Locate=EFI_NOT_STARTED;Result->PrepareStatus=EFI_NOT_STARTED;Result->RetentionStatus=EFI_NOT_STARTED;
++  Result->Create=Result->Configure=Result->Attach=Result->Map=B5Q_PCIE_DMA_NOT_RUN;
++  if(!PcieArgEnabled(Args))return;
++  EFI_GUID Guid=B5Q_PCIE_DMA_PROTOCOL_GUID;B5Q_PCIE_DMA_PROTOCOL *Protocol=NULL;
++  EFI_STATUS Status=gBS->LocateProtocol(&Guid,NULL,(VOID**)&Protocol);
++  if(!EFI_ERROR(Status)) {
++    if(Protocol && Protocol->Revision==1 && Protocol->Prepare){Protocol->Prepare(Result);return;}
++    Status=EFI_INCOMPATIBLE_VERSION;
++  }
++  Result->PrepareStatus=Status;
++}
++STATIC VOID WritePcieDmaResult(UINT8 *Tree,CONST B5Q_PCIE_DMA_ADT *Adt,
++  CONST B5Q_PCIE_DMA_RESULT *Result,CONST EFI_MEMORY_DESCRIPTOR *Map,UINTN Size,UINTN Stride,
++  UINT64 Owned,UINT64 OwnedBytes,BOOLEAN HasExclusions)
++{
++  B5Q_PCIE_DMA_RESULT State=*Result;UINT32 Ready=0;
++  if(State.PrepareStatus==EFI_SUCCESS && State.Version==2 && State.SidMask==0x007f1400 &&
++     State.Locate==EFI_SUCCESS && !State.Create && !State.Configure && !State.Attach && !State.Map &&
++     State.Iova==B5Q_PCIE_DMA_IOVA && State.PoolBytes==B5Q_PCIE_DMA_BYTES &&
++     !(State.PoolBase&(B5Q_PCIE_DMA_ALIGN-1)) && State.PoolBase>=0x80000000ULL &&
++     State.PoolBase<=0x100000000ULL-State.PoolBytes && State.TableBytes==32*EFI_PAGE_SIZE &&
++     State.TableBase<=MAX_UINT64-State.TableBytes &&
++     (State.TableBase+State.TableBytes<=State.PoolBase || State.TableBase>=State.PoolBase+State.PoolBytes)) {
++    BOOLEAN Retained=UsbDmaPagesRetained(Map,Size,Stride,State.PoolBase,State.PoolBytes)&&
++      UsbDmaPagesRetained(Map,Size,Stride,State.TableBase,State.TableBytes);
++    if(Retained && !HasExclusions)Retained=
++      (State.PoolBase+State.PoolBytes<=Owned || State.PoolBase>=Owned+OwnedBytes)&&
++      (State.TableBase+State.TableBytes<=Owned || State.TableBase>=Owned+OwnedBytes);
++    State.RetentionStatus=Retained?EFI_SUCCESS:EFI_COMPROMISED_DATA;Ready=Retained?1:0;
++  }
++  CopyMem(Tree+Adt->Ready,&Ready,sizeof(Ready));CopyMem(Tree+Adt->State,&State,sizeof(State));
++}
++#endif
+diff --git a/DarwinBootPkg/Driver/B5qUsbDma.h b/DarwinBootPkg/Driver/B5qUsbDma.h
+new file mode 100644
+index 0000000..84ab5e5
+--- /dev/null
++++ b/DarwinBootPkg/Driver/B5qUsbDma.h
+@@ -0,0 +1,57 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++#ifndef B5Q_USB_DMA_H
++#define B5Q_USB_DMA_H
++
++#define B5Q_USB_DMA_PROTOCOL_GUID \
++  { 0x16470a49, 0x4aa3, 0x42f0, { 0x85, 0xeb, 0xca, 0x49, 0x3b, 0xb5, 0x8a, 0x08 } }
++#define B5Q_USB_DMA_PROTOCOL_REVISION 2
++#define B5Q_USB_DMA_SID 0x40
++#define B5Q_USB_DMA_BASE 0x80000000ULL
++#define B5Q_USB_DMA_LIMIT 0x1000000000ULL
++#define B5Q_USB_DMA_NOT_RUN MAX_UINT32
++
++// v27 XNU wire layout. The map result represents the firmware table builder.
++typedef struct {
++  UINT32 Version;
++  UINT32 Sid;
++  UINT64 Locate;
++  UINT32 Create;
++  UINT32 Configure;
++  UINT32 Attach;
++  UINT32 Map;
++  UINT64 OwnedBase;
++  UINT64 OwnedBytes;
++} B5Q_USB_DMA_STATE;
++
++typedef struct {
++  UINT64 PrepareStatus;
++  UINT64 TableBase;
++  UINT64 TableBytes;
++  UINT64 MappedBytes;
++  UINT64 RetentionStatus;
++  UINT32 Delete;
++  UINT32 HalRevision;
++  UINT32 UsedPages;
++  UINT32 Flush;
++  UINT64 CoverageStatus;
++} B5Q_USB_DMA_DIAGNOSTICS;
++
++typedef struct {
++  B5Q_USB_DMA_STATE State;
++  B5Q_USB_DMA_DIAGNOSTICS Diagnostics;
++} B5Q_USB_DMA_RESULT;
++
++typedef VOID (EFIAPI *B5Q_USB_DMA_PREPARE) (
++  IN UINT64 OwnedBase, IN UINT64 OwnedBytes, OUT B5Q_USB_DMA_RESULT *Result
++  );
++
++typedef struct {
++  UINT64 Revision;
++  B5Q_USB_DMA_PREPARE Prepare;
++} B5Q_USB_DMA_PROTOCOL;
++
++STATIC_ASSERT (sizeof (B5Q_USB_DMA_STATE) == 48, "XNU USB DMA state ABI");
++STATIC_ASSERT (OFFSET_OF (B5Q_USB_DMA_STATE, OwnedBase) == 32, "XNU USB DMA range ABI");
++STATIC_ASSERT (sizeof (B5Q_USB_DMA_DIAGNOSTICS) == 64, "USB DMA diagnostics ABI");
++
++#endif
+diff --git a/DarwinBootPkg/Driver/B5qUsbDmaLoader.h b/DarwinBootPkg/Driver/B5qUsbDmaLoader.h
+new file mode 100644
+index 0000000..a4851a2
+--- /dev/null
++++ b/DarwinBootPkg/Driver/B5qUsbDmaLoader.h
+@@ -0,0 +1,175 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++#ifndef B5Q_USB_DMA_LOADER_H
++#define B5Q_USB_DMA_LOADER_H
++
++#include "B5qUsbDma.h"
++
++typedef struct {
++  UINTN Ready;
++  UINTN State;
++  UINTN Diagnostics;
++} B5Q_USB_DMA_ADT;
++
++STATIC BOOLEAN
++FindUsbDmaProperty (
++  CONST CHAR8 *Name, CONST UINT8 *Value, UINTN Offset, UINT32 Length, B5Q_USB_DMA_ADT *Adt
++  )
++{
++  UINTN *Property;
++  UINTN Expected;
++  if (AsciiStrCmp (Name, "b5q-usb-dma-ready") == 0) {
++    Property = &Adt->Ready;
++    Expected = sizeof (UINT32);
++  } else if (AsciiStrCmp (Name, "b5q-usb-dma-state") == 0) {
++    Property = &Adt->State;
++    Expected = sizeof (B5Q_USB_DMA_STATE);
++  } else if (AsciiStrCmp (Name, "b5q-usb-dma-diagnostics") == 0) {
++    Property = &Adt->Diagnostics;
++    Expected = sizeof (B5Q_USB_DMA_DIAGNOSTICS);
++  } else {
++    return TRUE;
++  }
++  if ((*Property != MAX_UINTN) || (Length != Expected) || !IsZeroBuffer (Value, Length)) {
++    return FALSE;
++  }
++  *Property = Offset;
++  return TRUE;
++}
++
++STATIC VOID
++GetUsbDmaResult (UINT64 Address, UINT64 WindowSize, B5Q_USB_DMA_RESULT *Result)
++{
++  EFI_GUID Guid = B5Q_USB_DMA_PROTOCOL_GUID;
++  B5Q_USB_DMA_PROTOCOL *Protocol = NULL;
++  ZeroMem (Result, sizeof (*Result));
++  Result->State = (B5Q_USB_DMA_STATE){
++    1, B5Q_USB_DMA_SID, EFI_NOT_STARTED, B5Q_USB_DMA_NOT_RUN, B5Q_USB_DMA_NOT_RUN,
++    B5Q_USB_DMA_NOT_RUN, B5Q_USB_DMA_NOT_RUN, Address, WindowSize
++  };
++  Result->Diagnostics.RetentionStatus = EFI_NOT_STARTED;
++  Result->Diagnostics.Delete = B5Q_USB_DMA_NOT_RUN;
++  EFI_STATUS Status = gBS->LocateProtocol (&Guid, NULL, (VOID **)&Protocol);
++  if (Status == EFI_SUCCESS) {
++    if ((Protocol == NULL) || (Protocol->Revision != B5Q_USB_DMA_PROTOCOL_REVISION) ||
++        (Protocol->Prepare == NULL)) {
++      Status = EFI_INCOMPATIBLE_VERSION;
++    } else {
++      Protocol->Prepare (Address, WindowSize, Result);
++      return;
++    }
++  }
++  Result->Diagnostics.PrepareStatus = Status;
++}
++
++STATIC BOOLEAN
++UsbDmaPagesRetained (
++  CONST EFI_MEMORY_DESCRIPTOR *Map, UINTN MapSize, UINTN Stride, UINT64 Base, UINT64 Bytes
++  )
++{
++  if ((Base < B5Q_USB_DMA_BASE) || (Base >= B5Q_USB_DMA_LIMIT) || (Bytes == 0) ||
++      (Bytes > B5Q_USB_DMA_LIMIT - Base) || (((Base | Bytes) & (EFI_PAGE_SIZE - 1)) != 0) ||
++      (Stride < sizeof (*Map)) || (MapSize % Stride != 0)) {
++    return FALSE;
++  }
++  for (UINTN Offset = 0; Offset < MapSize; Offset += Stride) {
++    CONST EFI_MEMORY_DESCRIPTOR *Entry = (CONST VOID *)((CONST UINT8 *)Map + Offset);
++    if ((Entry->Type == EfiReservedMemoryType) && (Base >= Entry->PhysicalStart) &&
++        (Entry->NumberOfPages <= (MAX_UINT64 - Entry->PhysicalStart) / EFI_PAGE_SIZE) &&
++        (Base + Bytes <= Entry->PhysicalStart + Entry->NumberOfPages * EFI_PAGE_SIZE)) {
++      return TRUE;
++    }
++  }
++  return FALSE;
++}
++
++// Read only retained page-table RAM, never SMMU registers. Every next-table
++// pointer must stay inside the allocated/used pool before it is dereferenced.
++STATIC BOOLEAN
++UsbDmaIdentityRange (CONST B5Q_USB_DMA_DIAGNOSTICS *Diag, UINT64 Base, UINT64 Bytes)
++{
++  if (!Bytes) { return TRUE; }
++  if ((Base < B5Q_USB_DMA_BASE) || (Bytes > B5Q_USB_DMA_LIMIT - Base) ||
++      (Base >= B5Q_USB_DMA_LIMIT) || ((Base | Bytes) & 0xfff) ||
++      (Base < Diag->TableBase + Diag->TableBytes && Diag->TableBase < Base + Bytes)) { return FALSE; }
++  UINT64 End = Base + Bytes;
++  while (Base < End) {
++    UINT64 Table = Diag->TableBase;
++    BOOLEAN Leaf = FALSE;
++    for (UINTN Level = 0; Level < 4; ++Level) {
++      if ((Table & 0xfff) || Table < Diag->TableBase ||
++          Table - Diag->TableBase >= (UINT64)Diag->UsedPages * EFI_PAGE_SIZE) { return FALSE; }
++      UINTN Shift = 39 - 9 * Level;
++      UINT64 Entry = ReadUnaligned64 ((CONST UINT64 *)(UINTN)(Table + ((Base >> Shift) & 511) * 8));
++      if (!(Entry & 1)) { return FALSE; }
++      if (Level < 3 && (Entry & 3) == 3) { Table = Entry & 0x0000fffffffff000ULL; continue; }
++      if (!Level || (Level == 3 ? (Entry & 3) != 3 : (Entry & 3) != 1)) { return FALSE; }
++      UINT64 Mask = (1ULL << Shift) - 1;
++      if (((Entry & 0x0000fffffffff000ULL & ~Mask) | (Base & Mask)) != Base ||
++          ((Entry >> 2) & 7) != 2 || ((Entry >> 6) & 3) != 1 ||
++          ((Entry >> 8) & 3) != 3 || !(Entry & (1ULL << 10))) { return FALSE; }
++      UINT64 Next = (Base | Mask) + 1;
++      Base = MIN (End, Next); Leaf = TRUE; break;
++    }
++    if (!Leaf) { return FALSE; }
++  }
++  return TRUE;
++}
++
++STATIC BOOLEAN
++UsbDmaCoverage (
++  CONST B5Q_USB_DMA_DIAGNOSTICS *Diag, UINT64 Address, UINT64 WindowSize,
++  CONST UINT8 *Excluded, UINTN ExcludedCount, CONST UINT8 *Outside, UINTN OutsideCount
++  )
++{
++  if (!Diag->UsedPages || Diag->UsedPages > Diag->TableBytes / EFI_PAGE_SIZE ||
++      !WindowSize || WindowSize > MAX_UINT64 - Address) { return FALSE; }
++  UINT64 Cursor = Address, End = Address + WindowSize;
++  for (UINTN I = 0; I < ExcludedCount; ++I) {
++    UINT64 Base = DarwinRangeBase (Excluded, I), Bytes = DarwinRangeSize (Excluded, I);
++    if (Base < Cursor || Base > End || Bytes > End - Base ||
++        !UsbDmaIdentityRange (Diag, Cursor, Base - Cursor)) { return FALSE; }
++    Cursor = Base + Bytes;
++  }
++  if (!UsbDmaIdentityRange (Diag, Cursor, End - Cursor)) { return FALSE; }
++  for (UINTN I = 0; I < OutsideCount; ++I) {
++    if (!UsbDmaIdentityRange (Diag, DarwinRangeBase (Outside, I), DarwinRangeSize (Outside, I))) { return FALSE; }
++  }
++  return TRUE;
++}
++
++STATIC VOID
++WriteUsbDmaResult (
++  UINT8 *Tree, CONST B5Q_USB_DMA_ADT *Adt, CONST B5Q_USB_DMA_RESULT *Result,
++  CONST EFI_MEMORY_DESCRIPTOR *Map, UINTN MapSize, UINTN Stride,
++  UINT64 Address, UINT64 WindowSize, BOOLEAN HasExclusions,
++  CONST UINT8 *Excluded, UINTN ExcludedCount, CONST UINT8 *Outside, UINTN OutsideCount
++  )
++{
++  B5Q_USB_DMA_STATE StateValue = Result->State;
++  B5Q_USB_DMA_DIAGNOSTICS DiagValue = Result->Diagnostics;
++  B5Q_USB_DMA_STATE *State = &StateValue;
++  B5Q_USB_DMA_DIAGNOSTICS *Diag = &DiagValue;
++  UINT32 Ready = 0;
++  if ((Diag->PrepareStatus == EFI_SUCCESS) &&
++      (State->Version == 1) && (State->Sid == B5Q_USB_DMA_SID) && (State->Locate == EFI_SUCCESS) &&
++      (State->Create == 0) && (State->Configure == 0) && (State->Attach == 0) && (State->Map == 0) &&
++      (State->OwnedBase == Address) && (State->OwnedBytes == WindowSize) && (Diag->Flush == 0)) {
++    BOOLEAN Retained = UsbDmaPagesRetained (Map, MapSize, Stride, Diag->TableBase, Diag->TableBytes);
++    if (Retained && !HasExclusions) {
++      Retained = (Diag->TableBase + Diag->TableBytes <= Address) || (Address + WindowSize <= Diag->TableBase);
++    }
++    Diag->RetentionStatus = Retained ? EFI_SUCCESS : EFI_COMPROMISED_DATA;
++    if (!Retained) {
++      State->Map = (UINT32)(EFI_COMPROMISED_DATA & MAX_UINT32);
++    }
++    BOOLEAN Covered = Retained && UsbDmaCoverage (Diag, Address, WindowSize, Excluded, ExcludedCount, Outside, OutsideCount);
++    Diag->CoverageStatus = Covered ? EFI_SUCCESS : EFI_COMPROMISED_DATA;
++    if (!Covered) { State->Map = (UINT32)(EFI_COMPROMISED_DATA & MAX_UINT32); }
++    Ready = Covered ? 1 : 0;
++  }
++  CopyMem (Tree + Adt->Ready, &Ready, sizeof (Ready));
++  CopyMem (Tree + Adt->State, State, sizeof (*State));
++  CopyMem (Tree + Adt->Diagnostics, Diag, sizeof (*Diag));
++}
++
++#endif
+diff --git a/DarwinBootPkg/Driver/DarwinBoot.c b/DarwinBootPkg/Driver/DarwinBoot.c
+index 7cd7cb4..c63b176 100644
+--- a/DarwinBootPkg/Driver/DarwinBoot.c
++++ b/DarwinBootPkg/Driver/DarwinBoot.c
+@@ -20,6 +20,10 @@
+ #include "WindowSize.h"
+ #include "MemoryWindow.h"
+ #include "LoaderInputs.h"
++#include "B5qUsbDmaLoader.h"
++#include "B5qPcieDmaLoader.h"
++#include "B5qMediaDmaLoader.h"
++#include "B5qDpDmaLoader.h"
+ 
+ #define WINDOW_SIZE  SIZE_256MB
+ #define BLOCK_SIZE   SIZE_2MB
+@@ -286,7 +290,7 @@ ParseKernel (CONST UINT8 *Data, UINTN Size, KERNEL *Kernel)
+ 
+ STATIC
+ BOOLEAN
+-AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset)
++AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN ParentPath, UINTN *RamdiskOffset, UINTN *TrustCacheOffset, UINTN *AddonOffset, UINTN *PolicyOffset, UINT64 *WindowSize, BOOLEAN *KeepPacked, UINTN *ExcludedOffset, UINTN *ExcludedCapacity, UINTN *InputsOffset, B5Q_USB_DMA_ADT *UsbAdt)
+ {
+   UINT32 Properties;
+   UINT32 Children;
+@@ -303,6 +307,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
+   UINTN  InputsCandidate;
+   CONST UINT8 *Name;
+   UINTN  NameLength;
++  B5Q_USB_DMA_ADT UsbCandidate = { MAX_UINTN, MAX_UINTN, MAX_UINTN };
+ 
+   Name = NULL;
+   NameLength = 0;
+@@ -368,6 +373,9 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
+           !IsZeroBuffer (Data + *Offset, Length)) { return FALSE; }
+       InputsCandidate = *Offset;
+     }
++    if (!FindUsbDmaProperty ((CONST CHAR8 *)(Data + *Offset - 36), Data + *Offset, *Offset, Length, &UsbCandidate)) {
++      return FALSE;
++    }
+     *Offset += Length;
+     if (ALIGN_VALUE (*Offset, 4) > Size) { return FALSE; }
+     *Offset = ALIGN_VALUE (*Offset, 4);
+@@ -406,9 +414,17 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
+     if ((Path != 1) || (*InputsOffset != MAX_UINTN)) { return FALSE; }
+     *InputsOffset = InputsCandidate;
+   }
++  if ((UsbCandidate.Ready != MAX_UINTN) || (UsbCandidate.State != MAX_UINTN) ||
++      (UsbCandidate.Diagnostics != MAX_UINTN)) {
++    if ((Path != 1) || (UsbAdt->Ready != MAX_UINTN) || (UsbCandidate.Ready == MAX_UINTN) ||
++        (UsbCandidate.State == MAX_UINTN) || (UsbCandidate.Diagnostics == MAX_UINTN)) {
++      return FALSE;
++    }
++    *UsbAdt = UsbCandidate;
++  }
+   if (Children > (Size - *Offset) / 8) { return FALSE; }
+   for (Index = 0; Index < Children; Index++) {
+-    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, WindowSize, KeepPacked, ExcludedOffset, ExcludedCapacity, InputsOffset)) { return FALSE; }
++    if (!AdtNode (Data, Size, Offset, Depth + 1, Path, RamdiskOffset, TrustCacheOffset, AddonOffset, PolicyOffset, WindowSize, KeepPacked, ExcludedOffset, ExcludedCapacity, InputsOffset, UsbAdt)) { return FALSE; }
+   }
+   return TRUE;
+ }
+@@ -814,6 +830,14 @@ Boot (
+   UINT64                          Video[6];
+   LAYOUT                          Layout;
+   UINTN                           ExcludedOffset;
++  B5Q_USB_DMA_ADT                  UsbAdt = { MAX_UINTN, MAX_UINTN, MAX_UINTN };
++  B5Q_USB_DMA_RESULT               UsbResult;
++  B5Q_PCIE_DMA_ADT                 PcieAdt = { MAX_UINTN, MAX_UINTN };
++  B5Q_PCIE_DMA_RESULT              PcieResult;
++  B5Q_MEDIA_DMA_ADT                MediaAdt[2]={{MAX_UINTN,MAX_UINTN,0},{MAX_UINTN,MAX_UINTN,0}};
++  B5Q_MEDIA_DMA_RESULT             MediaResult[2];
++  B5Q_DP_DMA_ADT                   DpAdt={MAX_UINTN,MAX_UINTN,0};
++  B5Q_DP_DMA_STATE                 DpResult;
+   UINTN                           ExcludedCapacity;
+   UINTN                           ExcludedCount;
+   UINT8                           *Excluded;
+@@ -893,7 +917,7 @@ Boot (
+   OutsideOffset = MAX_UINTN;
+   OutsideCapacity = 0;
+   if (!FindOutsideTable (Tree, TreeSize, &OutsideOffset, &OutsideCapacity)) { OutsideOffset = MAX_UINTN; }
+-  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
++  if (!AdtNode (Tree, TreeSize, &Offset, 0, 3, &RamdiskOffset, &TrustCacheOffset, &AddonOffset, &PolicyOffset, &WindowSize, &KeepPacked, &ExcludedOffset, &ExcludedCapacity, &InputsOffset, &UsbAdt) || (Offset != TreeSize)) { Status = EFI_COMPROMISED_DATA; goto Fail; }
+   if (KeepPacked && (!RamdiskPacked || (RamdiskOffset == MAX_UINTN))) { Status = EFI_COMPROMISED_DATA; goto Fail; }
+   if (WindowSize == 0) { WindowSize = WINDOW_SIZE; }
+   if (Kernel.Base > MAX_UINT64 - WindowSize) { Status = EFI_LOAD_ERROR; goto Fail; }
+@@ -1029,15 +1053,34 @@ Boot (
+   Root->Close (Root); Root = NULL;
+   // Every file is read; the block device is asked once more, and only for a tree that wants the record.
+   if (InputsOffset != MAX_UINTN) { LocateInputs (Request, Inputs); }
++  UINTN PcieOffset = 0;
++  if (!FindPcieDmaNode ((CONST UINT8 *)(UINTN)TreeAddress, TreeSize, &PcieOffset, 0, 3, &PcieAdt) || PcieOffset != TreeSize) {
++    Status = EFI_COMPROMISED_DATA; goto Fail;
++  }
++  if (PcieAdt.Ready != MAX_UINTN) { GetPcieDmaResult (CommandLine, &PcieResult); }
++  UINTN MediaOffset=0;
++  if(!FindMediaDmaNode((CONST UINT8 *)(UINTN)TreeAddress,TreeSize,&MediaOffset,0,3,MediaAdt)||MediaOffset!=TreeSize) {
++    Status=EFI_COMPROMISED_DATA;goto Fail;
++  }
++  for(UINTN K=0;K<2;K++)if(MediaAdt[K].Ready!=MAX_UINTN)GetMediaDmaResult(CommandLine,(UINT32)K+1,MediaAdt[K].Features,&MediaResult[K]);
++  UINTN DpOffset=0;
++  if(!FindDpDmaNode((CONST UINT8 *)(UINTN)TreeAddress,TreeSize,&DpOffset,0,3,&DpAdt)||DpOffset!=TreeSize){Status=EFI_COMPROMISED_DATA;goto Fail;}
++  if(DpAdt.Ready!=MAX_UINTN)GetDpDmaResult(CommandLine,DpAdt.Features,&DpResult);
+   Status = GetMap (&Map, &Capacity, &MapSize, &Key, &Stride);
+   if (EFI_ERROR (Status)) { goto Fail; }
++  if (UsbAdt.Ready != MAX_UINTN) {
++    GetUsbDmaResult (Address, WindowSize, &UsbResult);
++    DEBUG ((DEBUG_ERROR, "DARWINBOOT: USB DMA prepare=%r table=0x%lx+0x%lx mapped=0x%lx\n",
++            (EFI_STATUS)UsbResult.Diagnostics.PrepareStatus, UsbResult.Diagnostics.TableBase,
++            UsbResult.Diagnostics.TableBytes, UsbResult.Diagnostics.MappedBytes));
++  }
+   Print (L"DARWINBOOT: ARM64 va=0x%lx pa=0x%lx args=0x%lx entry=0x%lx owned=0x%lx\n",
+          Kernel.Base, Address, ArgsAddress, Address + Kernel.Entry - Kernel.Base, (UINT64)WindowSize);
+-  ReleaseOutsidePayload = (InputsOffset != MAX_UINTN) && (OutsideOffset != MAX_UINTN) &&
++  ReleaseOutsidePayload = (UsbAdt.Ready == MAX_UINTN) && (InputsOffset != MAX_UINTN) && (OutsideOffset != MAX_UINTN) &&
+                           !DarwinBootArgDisabled (CommandLine, "payload-disk-outside=0");
+   if (InputsOffset != MAX_UINTN) {
+     // The inputs as this map gives them; the records XNU reads come from the map ExitBootServices accepts.
+-    DarwinDescribeInputs (Map, &MapSize, Capacity, Stride, Address, WindowSize, ExcludedOffset != MAX_UINTN, Inputs);
++    DarwinDescribeInputs (Map, &MapSize, Capacity, Stride, Address, WindowSize, (ExcludedOffset != MAX_UINTN) && (UsbAdt.Ready == MAX_UINTN), Inputs);
+     if (ReleaseOutsidePayload) {
+       DarwinReleaseOutsidePayload (Map, &MapSize, Capacity, Stride, Address, WindowSize, Inputs);
+     }
+@@ -1118,7 +1161,7 @@ Boot (
+     // No boot service runs between this map and ExitBootServices, so the records and the tables describe the
+     // memory XNU gets and the free memory outside it.
+     if (InputsOffset != MAX_UINTN) {
+-      DarwinDescribeInputs (Map, &MapSize, Capacity, Stride, Address, WindowSize, Excluded != NULL, Inputs);
++      DarwinDescribeInputs (Map, &MapSize, Capacity, Stride, Address, WindowSize, (Excluded != NULL) && (UsbAdt.Ready == MAX_UINTN), Inputs);
+       if (ReleaseOutsidePayload) {
+         DarwinReleaseOutsidePayload (Map, &MapSize, Capacity, Stride, Address, WindowSize, Inputs);
+       }
+@@ -1133,6 +1176,21 @@ Boot (
+       if (Attempt == 0) { Status = EFI_LOAD_ERROR; goto Fail; }
+       CpuDeadLoop ();
+     }
++    if (UsbAdt.Ready != MAX_UINTN) {
++      WriteUsbDmaResult ((UINT8 *)(UINTN)TreeAddress, &UsbAdt, &UsbResult, Map, MapSize, Stride,
++                         Address, WindowSize, Excluded != NULL, Excluded, ExcludedCount,
++                         OutsideOffset == MAX_UINTN ? NULL : (CONST UINT8 *)(UINTN)(TreeAddress + OutsideOffset),
++                         OutsideOffset == MAX_UINTN ? 0 : OutsideCount);
++    }
++    if (PcieAdt.Ready != MAX_UINTN) {
++      WritePcieDmaResult ((UINT8 *)(UINTN)TreeAddress, &PcieAdt, &PcieResult, Map, MapSize, Stride,
++                          Address, WindowSize, ExcludedOffset != MAX_UINTN);
++    }
++    for(UINTN K=0;K<2;K++)if(MediaAdt[K].Ready!=MAX_UINTN) {
++      WriteMediaDmaResult((UINT8 *)(UINTN)TreeAddress,&MediaAdt[K],&MediaResult[K],Map,MapSize,Stride,
++                         Address,WindowSize,ExcludedOffset!=MAX_UINTN,(UINT32)K+1);
++    }
++    if(DpAdt.Ready!=MAX_UINTN)WriteDpDmaResult((UINT8 *)(UINTN)TreeAddress,&DpAdt,&DpResult,Map,MapSize,Stride,Address,WindowSize,Excluded!=NULL);
+     Status = gBS->ExitBootServices (mImage, Key);
+     if (!EFI_ERROR (Status)) {
+       if (Excluded == NULL) {
+diff --git a/DarwinBootPkg/Driver/LoaderInputs.h b/DarwinBootPkg/Driver/LoaderInputs.h
+index edc4e01..d5982d6 100644
+--- a/DarwinBootPkg/Driver/LoaderInputs.h
++++ b/DarwinBootPkg/Driver/LoaderInputs.h
+@@ -289,6 +289,8 @@ DarwinBootArgDisabled (CONST CHAR8 *CommandLine, CONST CHAR8 *Token)
+ // whether it lies inside the window [Base, Base + Size). With Release, the whole pages of a verified input of a
+ // releasable type that lie inside the window become usable memory in the loader's copy of the map, so the
+ // excluded-range table written from the copy leaves them out. A range the copy has no room for stays excluded.
++// A loader with an active USB DMA snapshot passes Release=FALSE: input pages
++// absent from that snapshot must never become allocatable via synthetic loader data.
+ STATIC
+ VOID
+ DarwinDescribeInputs (
