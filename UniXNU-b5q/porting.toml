@@ -4149,3 +4149,10 @@ reference = "../artifacts/b5q-mainline-release/active-loader-proof.json"
 revision = "ad92ea7b11f853c0cb1af44b8908aafd08226fe0"
 command = "Inspect actual reused FD FFS DRIVER/no-DEPEX; compare native UEFI dispatcher and DarwinBootEntry; ASan/UBSan host actual Entry/Unload branches and complete AARCH64 EDK2 driver link"
 result = "Identified embedded firmware loader already publishes UniXNULoader, causing ESP driver to return EFI_ALREADY_STARTED. Standalone-only board patch now replaces one compatible existing protocol through ReinstallProtocolInterface and restores the old interface on unload; duplicates/unknown revisions/errors refused. No FD, HAL producer, SMMU or kernel changes; no second full CI needed. Exact patch SHA c0371fdf1f319e2255cbf130bca61773260909a23512a45bea28a56f8b1e1cd1."
+
+[[area.evidence]]
+kind = "source"
+reference = "reports/native-system-parallel-source-audit.json"
+revision = "1d485f5"
+command = "Independent manual ARM native-system workflow: verify completed runtime artifact digest and each input SHA, then process IPSW with native APFS tools; no kernel build dependency"
+result = "Runtime completed in46302681635 despite final four-symbol linker failure. Separate actual-System image job reuses its exact addon/trust and32B seed instead of rebuilding graphics or waiting for XNU. Native image and hardware evidence remain pending."

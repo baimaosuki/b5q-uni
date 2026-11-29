@@ -1,0 +1,27 @@
+{
+  "status": "SOURCE_VERIFIED_PENDING_ARM_IMAGE",
+  "source_sha256": {
+    ".github/workflows/b5q-native-system.yml": "1206670e98061c2f3081da44357a91dfb437a91b2f635535b220c51867e55ee8",
+    "UniXNU-b5q/scripts/stage-b5q-native-runtime.py": "d987252c05cc2b307f830a3652b710255e85bd8bb2e89bf6ad31dc13d7cc4857",
+    "UniXNU-b5q/porting.toml": "104655314f7ffc8ecb47104deb3258b44c10af7eb2a4e16692170c75701b0da0"
+  },
+  "source_runtime_run": 46302681635,
+  "source_runtime_commit": "ad92ea7b11f853c0cb1af44b8908aafd08226fe0",
+  "kernel_build": false,
+  "firmware_build": false,
+  "hardware_verified": false,
+  "actual_production_runtime_stage_test": {
+    "source_run": 46302681635,
+    "source_commit": "ad92ea7b11f853c0cb1af44b8908aafd08226fe0",
+    "artifact_id": 15327880867,
+    "artifact_sha256": "6d860eb90f9ba6ae3d73a24d36f335a116dfb2533bc8447aad98381445cef761",
+    "original_metadata": {
+      "inputs_sha256": "5079ad5c94acf229dfa731cdaf21ba44b19243e3cdc71008615c4f883b90082b",
+      "generated_sha256": "c44c86ac31267847d21539949190547ec7b8cc3f2fa55ad71d812a25f2d99e1a"
+    },
+    "input_SHA_verified": true,
+    "kernel_link_success_required": false,
+    "runtime_recompiled": false,
+    "passed": true
+  }
+}
