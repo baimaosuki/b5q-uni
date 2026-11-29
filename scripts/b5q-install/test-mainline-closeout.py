@@ -55,6 +55,24 @@ int main(){uint8_t data[4096]{};Disk disk;B5qNativeStorePower service;IOService 
 }
 '''
  host('native-write-sync-and-power-tree-shutdown',code,t)
+ native_store=(R/'UniXNU-b5q/package/B5qUfs/B5qNativeStore.h').read_text()
+ code=r'''
+#include <cassert>
+#include <cstdint>
+static bool nativeRoot,explicitFua;static unsigned writeCalls;static int writeResult=1;
+static bool PE_parse_boot_argn(const char*,uint32_t *v,unsigned){*v=explicitFua;return explicitFua;}
+struct Policy{static bool rootContainer(){return nativeRoot;}
+'''+body(prepared,'  static bool fuaRequested()')+r'''
+};
+extern "C" int native_ufs_store_write(uint64_t b,uint32_t n,const void *p){assert(b==4&&n==2&&p);++writeCalls;return writeResult;}
+'''+body(native_store,'extern "C" int native_ufs_store_write_cached(')+r'''
+int main(){uint8_t p[8192]{};nativeRoot=true;explicitFua=false;assert(Policy::fuaRequested());
+ nativeRoot=false;assert(!Policy::fuaRequested());explicitFua=true;assert(Policy::fuaRequested());
+ assert(native_ufs_store_write_cached(4,2,p)==1&&writeCalls==1);writeResult=0;
+ assert(native_ufs_store_write_cached(4,2,p)==0&&writeCalls==2);
+}
+'''
+ host('native-forces-FUA-and-optional-write-ABI-propagates-real-IO',code,t)
  transport=(R/'UniXNU-b5q/package/B5qUfs/B5qMainlineTransport.h').read_text()
  code=r'''
 #include <cassert>

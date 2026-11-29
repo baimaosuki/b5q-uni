@@ -1,6 +1,13 @@
 diff --git a/NativeRamBlock.cpp b/NativeRamBlock.cpp
 --- a/NativeRamBlock.cpp
 +++ b/NativeRamBlock.cpp
+@@ -113,1 +113,5 @@
+-  static bool fuaRequested() { uint32_t v = 0; return PE_parse_boot_argn("data-fua", &v, sizeof v) && v == 1; }
++  static bool fuaRequested() {
++    if (rootContainer()) return true;
++    uint32_t v = 0;
++    return PE_parse_boot_argn("data-fua", &v, sizeof v) && v == 1;
++  }
 @@ -339,7 +339,11 @@
    IOReturn doSynchronizeCache() override {
      if (!online) return kIOReturnNotReady;

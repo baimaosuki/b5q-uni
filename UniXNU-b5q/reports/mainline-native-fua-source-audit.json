@@ -1,0 +1,78 @@
+{
+  "status": "HOST_VERIFIED_PENDING_ARM_LINK",
+  "previous_run": 46308573129,
+  "source_sha256": {
+    "UniXNU-b5q/package/B5qUfs/B5qNativeStore.h": "00b57cfb24f6f5a54a1b3c15c74dbd451da185350c64bd9060303b278de6fdfd",
+    "UniXNU-b5q/patches/components/ramblock-native-shutdown.patch": "7b1cc60ed6b69a50c2bff3af98e2f98e0af2adc0fdce940b00a20db6908257c9",
+    "scripts/b5q-install/test-mainline-closeout.py": "b7de8f328eace7298f7e6c6b35f546e849ab8b4af26352a197e273a357fbd648",
+    ".github/workflows/b5q-p0-p5.yml": "5bdd8a01364275326fd1bba63f4184f54c728a2c796cfe08ae81ed3efeba2128",
+    "UniXNU-b5q/porting.toml": "b3d933faeeffb830e41ca97ced89946e3e84ff259ea40520df68d2988a58076d"
+  },
+  "target_proof": {
+    "passed": true,
+    "strong_definitions": {
+      "_native_ufs_store_gpt_check": [
+        "B5qUfs.o"
+      ],
+      "_native_ufs_store_mode": [
+        "B5qUfs.o"
+      ],
+      "_native_ufs_store_open": [
+        "B5qUfs.o"
+      ],
+      "_native_ufs_store_read": [
+        "B5qUfs.o"
+      ],
+      "_native_ufs_store_sync": [
+        "B5qUfs.o"
+      ],
+      "_native_ufs_store_write": [
+        "B5qUfs.o"
+      ],
+      "_native_ufs_store_write_cached": [
+        "B5qUfs.o"
+      ]
+    },
+    "RamBlock_native_FUA_forced": true,
+    "optional_cached_API": "real FUA write adapter, no refusal stub",
+    "objects": {
+      "B5qUfs.o": "65c63c4d1e163d85cd3879e1e2cc37ecf73b88031d9b6660a931d70b6b95fabe",
+      "B5qAbsentBoard.o": "107e8dad944d7bc0ff715150d2d9af1b3158c9e10ab5c3b256293100a4f75b34",
+      "NativeRamBlock.o": "74b353edcb0a3e2be4927bb9e29b87b58a537245eea4bc095aff08e0e583da7e"
+    },
+    "hardware_verified": false
+  },
+  "closeout": {
+    "passed": true,
+    "hardware_verified": false,
+    "checks": [
+      {
+        "name": "native-write-sync-and-power-tree-shutdown",
+        "passed": true
+      },
+      {
+        "name": "native-forces-FUA-and-optional-write-ABI-propagates-real-IO",
+        "passed": true
+      },
+      {
+        "name": "actual-UFS-16-8-1-allocation-and-exclusive-IRQ-enable",
+        "passed": true
+      },
+      {
+        "name": "rotation-CPU-and-GPU-confirmed-presentation-time",
+        "passed": true
+      },
+      {
+        "name": "actual-SDR-family-contract-rejects-Apple2-3-preserves-Mac-toggle",
+        "passed": true
+      },
+      {
+        "name": "native-pre-mount-no-Data-access-and-upstream-BGRA-VMM-policy",
+        "passed": true
+      }
+    ]
+  },
+  "hardware_verified": false,
+  "kernel_core_source_changed": false,
+  "system_image_changed": false
+}

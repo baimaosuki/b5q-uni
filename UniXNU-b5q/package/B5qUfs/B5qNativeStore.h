@@ -73,6 +73,12 @@ extern "C" int native_ufs_store_read(uint64_t b,uint32_t n,void *p) {
 extern "C" int native_ufs_store_write(uint64_t b,uint32_t n,const void *p) {
  return b5qNativeStoreIo(B5qData::Direction::Write,b,n,const_cast<void *>(p));
 }
+// Keep the upstream optional ABI linkable. b5q has no non-FUA writer: even
+// this entry completes through the real FUA transport. Native RamBlock forces
+// fuaRequested(), so it never advertises or enables cached writeback.
+extern "C" int native_ufs_store_write_cached(uint64_t b,uint32_t n,const void *p) {
+ return native_ufs_store_write(b,n,p);
+}
 extern "C" int native_ufs_store_sync(void) {
  return b5qNativeStoreIo(B5qData::Direction::Sync,0,0,nullptr);
 }

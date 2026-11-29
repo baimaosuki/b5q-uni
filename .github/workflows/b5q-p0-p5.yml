@@ -417,6 +417,7 @@ jobs:
             UniXNU/out/b5q/**/runtime/inputs.json
             UniXNU/out/b5q/**/package.manifest.json
             UniXNU/out/b5q/**/batch2-package.json
+            ${{ inputs.native_system_run && '!UniXNU/out/b5q/**/native-system/extent-*.bin' || '' }}
           if-no-files-found: warn
           compression-level: 1
           retention-days: 30

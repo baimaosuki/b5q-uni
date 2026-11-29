@@ -4170,3 +4170,10 @@ reference = "reports/mainline-storage-link-source-audit.json"
 revision = "01dfdf92968dd19f44d13707c2dbb4faa756f856"
 command = "Actual finalARM46306939662 duplicate-symbol log; arm64e compile both B5qAbsentBoard.cpp and real B5qUfs.cpp with full symbol closure/PAC; enumerate strong native_ufs_store definitions"
 result = "Six old no-provider stubs duplicated the real native transport; remove them and obsolete cached-write export, retaining actual provider only and no writeback advertisement. Both targetobjects compile zero warnings,402UFS imports resolved,no duplicate externals; each6store ABI symbol is defined exactly once by B5qUfs, cached symbol absent. Checker now always includes previously missed B5qAbsentBoard. Manualworkflow defaults reuse_firmware=true because dispatch has no head_commit.message; reuse originalFD unchanged."
+
+[[area.evidence]]
+kind = "host"
+reference = "reports/mainline-native-fua-source-audit.json"
+revision = "522884ce30fb5aa1b7402dbf87bfda46dbdee3b1"
+command = "Final46308573129 linker shows optional cached symbol still required despite weak_import; target compile NativeRamBlock+realUFS+AbsentBoard together; actual FUA policy/real write callback ASan/UBSan regression"
+result = "Preserve optional cached ABI through real native_ufs_store_write FUA path, propagate actual success/failure; rootContainer forces fuaRequested=true so native writeback cannot enable. All7 store definitions uniquely in B5qUfs,allNativeRamBlock imports resolve,target3objects no duplicate externals; shutdown/FUA/rotation regression PASS. Reused-system CI excludes identical18GB extents from finalkernelartifact; native metadata and originalartifact SHA remain checked locally, avoiding a second15GB networktransfer."
