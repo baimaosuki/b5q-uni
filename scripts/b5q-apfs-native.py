@@ -49,7 +49,7 @@ def run(out):
     try:
         image=out/'fixture.sparseimage';system=out/'system';data=out/'data';scratch=out/'scratch'
         system.mkdir();data.mkdir();scratch.mkdir()
-        command('create',['hdiutil','create','-size','1g','-type','SPARSE','-layout','GPTSPUD',
+        command('create',['hdiutil','create','-size','8g','-type','SPARSE','-layout','GPTSPUD',
                           '-fs','APFS','-volname','B5QFixtureScratch',str(image)])
         attached_info=command('attach',['hdiutil','attach','-nobrowse','-owners','on',
                                        '-mountpoint',str(scratch),'-plist',str(image)],True)
@@ -67,15 +67,22 @@ def run(out):
         sysdev=info['DeviceIdentifier']
         if not re.fullmatch(r'disk\d+s\d+',sysdev)or info['APFSContainerReference']!=container:
             raise ValueError('New System volume is outside the fixture container')
-        # A 1GiB native container permits two volumes. The temporary format
-        # volume is no longer needed; remove ONLY its returned fixture node.
+        # The temporary format volume is no longer needed; remove ONLY its
+        # returned fixture node. Group setup may need auxiliary APFS volumes,
+        # so the sparse container has ample logical capacity without a full write.
         if scratchdev==sysdev:raise ValueError('scratch/System device alias')
         command('scratch-remove',['sudo','-n','diskutil','apfs','deleteVolume',scratchdev])
         # Record a marker before making this disposable System volume readonly.
         marker=system/'b5q-system-marker';marker.write_bytes(b'immutable fixture\n')
         marker_sha=hashlib.sha256(marker.read_bytes()).hexdigest()
-        command('data-create',['sudo','-n','diskutil','apfs','addVolume',container,'APFS',
-                               'B5QFixtureData','-role','D','-groupWith',sysdev,'-mountpoint',str(data)])
+        try:
+            command('data-create',['sudo','-n','diskutil','apfs','addVolume',container,'APFS',
+                                   'B5QFixtureData','-role','D','-groupWith',sysdev,'-mountpoint',str(data)])
+        except RuntimeError:
+            command('failed-topology',['diskutil','apfs','list','-plist',container],True)
+            command('failed-group-log',['log','show','--last','2m','--style','compact','--predicate',
+                    'process == "diskmanagementd" AND (eventMessage CONTAINS[c] "APFS" OR eventMessage CONTAINS[c] "group")'])
+            raise
         data_info=command('data-info',['diskutil','info','-plist',str(data)],True)
         datadev=data_info['DeviceIdentifier']
         topology=command('apfs-topology',['diskutil','apfs','list','-plist',container],True)
