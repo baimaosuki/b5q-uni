@@ -3845,4 +3845,4 @@ next_action = ["Run only b5q-apfs-native.yml on main, retain first failure or na
 [[area.evidence]]
 kind = "source"
 reference = "https://keith.github.io/xcode-man-pages/diskutil.8.html"
-result = "Actual SDK26.5 diskutil.8 confirms documented role/groupWith/listVolumeGroups/readOnly syntax; native fixture pending"
+result = "Run46233163546 native Data-first/System-groupWith creation, real group readback and readonly mount PASS: sameAPFSVolumeGroupID and actualSystem/Data roles. Local verifier expected nonexistent ReadOnlyVolume key; actual diskutil plist uses WritableVolume=false. Correct verifier only, retaining native EROFS/Data-write checks; full fixture rerun pending"

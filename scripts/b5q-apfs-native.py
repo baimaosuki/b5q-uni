@@ -101,7 +101,8 @@ def run(out):
         command('system-readonly',['sudo','-n','diskutil','mount','readOnly','nobrowse',
                                     '-mountPoint',str(system),sysdev])
         ro=command('system-final',['diskutil','info','-plist',str(system)],True)
-        if not ro.get('ReadOnlyVolume'):raise ValueError('System fixture did not mount readonly')
+        if ro.get('WritableVolume')is not False or ro.get('MountPoint')!=str(system):
+            raise ValueError('System fixture did not mount readonly')
         try:(system/'must-not-write').write_bytes(b'forbidden');raise AssertionError('readonly write unexpectedly succeeded')
         except OSError as e:
             if e.errno!=errno.EROFS:raise
