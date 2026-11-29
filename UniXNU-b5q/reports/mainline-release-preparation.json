@@ -1,0 +1,89 @@
+{
+  "status": "GPT_APPLIED_SYSTEM_IMAGE_PENDING_ARM_CI",
+  "ci_run": 46302681635,
+  "ci_commit": "ad92ea7b11f853c0cb1af44b8908aafd08226fe0",
+  "GPT": {
+    "started_at": "2026-11-29T19:57:19.967535+00:00",
+    "scope": "Explicit owner instruction: directly merge GPT before CI returns",
+    "writes": [
+      {
+        "first_lba": 62275575,
+        "blocks": 2,
+        "bytes": 8192,
+        "sha256": "6970b7c264ba14488bb690428fb438be77d6ecea901863eb54d556c2f5f275ac",
+        "readback_verified": true
+      },
+      {
+        "first_lba": 62275583,
+        "blocks": 1,
+        "bytes": 4096,
+        "sha256": "c08de6df16374ea4b7d86ee6162a8409990e0b38156bb944a9aeff699fc17589",
+        "readback_verified": true
+      },
+      {
+        "first_lba": 2,
+        "blocks": 2,
+        "bytes": 8192,
+        "sha256": "6970b7c264ba14488bb690428fb438be77d6ecea901863eb54d556c2f5f275ac",
+        "readback_verified": true
+      },
+      {
+        "first_lba": 1,
+        "blocks": 1,
+        "bytes": 4096,
+        "sha256": "f149ffea3037a2e30c6d0d72007a8cf354e998fa6e8223d61ab0f667754bab93",
+        "readback_verified": true
+      }
+    ],
+    "partition_content_written": false,
+    "protected_partitions_accessed": false,
+    "hardware_boot_verified": false,
+    "passed": true,
+    "both_GPT_CRC_valid": true,
+    "other_entries_byte_identical": true,
+    "partition_36": {
+      "first_lba": 3406336,
+      "last_lba": 59654134,
+      "bytes": 230390984704
+    },
+    "entry37_removed": true,
+    "tail_unallocated_bytes": 10737418240,
+    "kernel_partition_reread": "PASS after recovery restart; new Entry36 size and missing Entry37 verified",
+    "system_image": "Pending ARM CI; remain in TWRP",
+    "completed_at": "2026-11-29T19:57:45.485893+00:00",
+    "TWRP_restarted": true
+  },
+  "standalone_loader": {
+    "passed": true,
+    "firmware_rebuilt": false,
+    "kernel_rebuilt": false,
+    "standalone_loader_sha256": "6df59beeb9e4694744578a4e99fc5afc8d81de9d9485f57db1e4175aa90b16f9",
+    "patch_sha256": "c0371fdf1f319e2255cbf130bca61773260909a23512a45bea28a56f8b1e1cd1",
+    "host_actual_functions_ASan_UBSan": true,
+    "checks": [
+      "replace-single-compatible-protocol",
+      "unload-restores-previous",
+      "fresh-install-and-uninstall",
+      "duplicate-protocol-refused",
+      "unsupported-revision-refused",
+      "reinstall-error-preserves-original",
+      "already-current-refused"
+    ],
+    "AARCH64_full_EDK2_link": true,
+    "build_log_sha256": "636a93da75a5e15d0bc7c3d740201266b0d7a6be17009008f6168ab833ec39aa",
+    "hardware_verified": false
+  },
+  "kernel_and_runtime_inputs_changed": false,
+  "second_full_CI_required": false,
+  "hardware_boot_verified": false,
+  "evidence": {
+    "artifacts/b5q-mainline-release/gpt-write.json": "5ba74806d5f5ac76e86e2043f6e0abb0aba6444a155717f13b938c5f8ce20c1b",
+    "artifacts/b5q-mainline-release/active-loader-proof.json": "8f55d5c1718999ed3a4d89e393be8c4e0b35b25bb94e519928c853fb65d92a31",
+    "artifacts/b5q-mainline-release/loader-active-build.log": "636a93da75a5e15d0bc7c3d740201266b0d7a6be17009008f6168ab833ec39aa",
+    "artifacts/b5q-mainline-release/test-active-loader.cpp": "90a5af86d3bdb662719dd22006dae3331d2df79e69787c35a0a62dfa33a8884d"
+  },
+  "source_sha256": {
+    "UniXNU-b5q/patches/components/darwinboot-samsung-handoff.patch": "c0371fdf1f319e2255cbf130bca61773260909a23512a45bea28a56f8b1e1cd1",
+    "UniXNU-b5q/porting.toml": "d6188bdbdd3ecbe31e554751f5e597173f4a09fc08bea41c584dcb1557ec45a6"
+  }
+}

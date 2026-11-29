@@ -621,7 +621,7 @@ index 0000000..a4851a2
 +
 +#endif
 diff --git a/DarwinBootPkg/Driver/DarwinBoot.c b/DarwinBootPkg/Driver/DarwinBoot.c
-index 7cd7cb4..c63b176 100644
+index 7cd7cb4..bd0ede1 100644
 --- a/DarwinBootPkg/Driver/DarwinBoot.c
 +++ b/DarwinBootPkg/Driver/DarwinBoot.c
 @@ -20,6 +20,10 @@
@@ -773,6 +773,67 @@ index 7cd7cb4..c63b176 100644
      Status = gBS->ExitBootServices (mImage, Key);
      if (!EFI_ERROR (Status)) {
        if (Excluded == NULL) {
+@@ -1169,13 +1227,19 @@ Fail:
+ }
+ 
+ STATIC UNIXNU_LOADER_PROTOCOL mLoader = { UNIXNU_LOADER_REVISION, Boot };
++STATIC EFI_HANDLE mProtocolHandle;
++STATIC UNIXNU_LOADER_PROTOCOL *mPreviousLoader;
+ 
+ STATIC
+ EFI_STATUS
+ EFIAPI
+ Unload (EFI_HANDLE ImageHandle)
+ {
+-  return gBS->UninstallMultipleProtocolInterfaces (ImageHandle, &gUniXNULoaderProtocolGuid, &mLoader, NULL);
++  if (ImageHandle != mImage) { return EFI_INVALID_PARAMETER; }
++  if (mPreviousLoader != NULL) {
++    return gBS->ReinstallProtocolInterface (mProtocolHandle, &gUniXNULoaderProtocolGuid, &mLoader, mPreviousLoader);
++  }
++  return gBS->UninstallMultipleProtocolInterfaces (mProtocolHandle, &gUniXNULoaderProtocolGuid, &mLoader, NULL);
+ }
+ 
+ EFI_STATUS
+@@ -1187,12 +1251,36 @@ DarwinBootEntry (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
+   VOID                     *Existing;
+ 
+   (VOID)SystemTable;
+-  Status = gBS->LocateProtocol (&gUniXNULoaderProtocolGuid, NULL, &Existing);
+-  if (!EFI_ERROR (Status)) { return EFI_ALREADY_STARTED; }
+   Status = gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&Loaded);
+   if (EFI_ERROR (Status)) { return Status; }
+   mImage = ImageHandle;
+-  Status = gBS->InstallMultipleProtocolInterfaces (&ImageHandle, &gUniXNULoaderProtocolGuid, &mLoader, NULL);
++  Status = gBS->LocateProtocol (&gUniXNULoaderProtocolGuid, NULL, &Existing);
++  if (!EFI_ERROR (Status)) {
++    // The unchanged Samsung FD already dispatches its older DarwinBoot.
++    // Replace that protocol through standard boot services so the explicitly
++    // configured ESP driver is actually used. Keep the prior driver resident;
++    // unloading this image restores its original interface.
++    EFI_HANDLE *Handles = NULL;
++    UINTN Count = 0;
++    UNIXNU_LOADER_PROTOCOL *Previous = (UNIXNU_LOADER_PROTOCOL *)Existing;
++    if (Previous == &mLoader) { return EFI_ALREADY_STARTED; }
++    if (((Previous->Revision != UNIXNU_LOADER_REVISION_1) &&
++         (Previous->Revision != UNIXNU_LOADER_REVISION)) || (Previous->Boot == NULL)) {
++      return EFI_INCOMPATIBLE_VERSION;
++    }
++    Status = gBS->LocateHandleBuffer (ByProtocol, &gUniXNULoaderProtocolGuid, NULL, &Count, &Handles);
++    if (EFI_ERROR (Status)) { return Status; }
++    if (Count != 1) { FreePool (Handles); return EFI_UNSUPPORTED; }
++    mProtocolHandle = Handles[0];
++    FreePool (Handles);
++    Status = gBS->ReinstallProtocolInterface (mProtocolHandle, &gUniXNULoaderProtocolGuid, Previous, &mLoader);
++    if (!EFI_ERROR (Status)) { mPreviousLoader = Previous; }
++  } else if (Status == EFI_NOT_FOUND) {
++    mProtocolHandle = ImageHandle;
++    Status = gBS->InstallMultipleProtocolInterfaces (&mProtocolHandle, &gUniXNULoaderProtocolGuid, &mLoader, NULL);
++  } else {
++    return Status;
++  }
+   if (!EFI_ERROR (Status)) {
+     Loaded->Unload = Unload;
+     Print (L"DARWINBOOT: loader v2 installed EL%u\n", (UINT32)(DarwinCurrentEl () >> 2));
 diff --git a/DarwinBootPkg/Driver/LoaderInputs.h b/DarwinBootPkg/Driver/LoaderInputs.h
 index edc4e01..d5982d6 100644
 --- a/DarwinBootPkg/Driver/LoaderInputs.h

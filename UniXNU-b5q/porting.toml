@@ -4135,3 +4135,17 @@ reference = "reports/mainline-alignment-source-audit.json"
 revision = "a89acad9ba29d2144e2b6131e45f9600fea5ddeb"
 command = "python3 scripts/b5q-install/test-mainline-closeout.py; python3 scripts/b5q-install/test-mainline-ci-handoff.py; python3 scripts/b5q-install/test-native-launchd-policy.py; B5Q_GATE_WORK=artifacts/b5q-mainline-alignment-local python3 scripts/b5q-install/pre-ci-v33d.py"
 result = "Production-function regressions cover nativewrite->shutdowncallback->status1, syncfailure->status2, IRQIEisolation/allocationfallback, CPU/GPUrotationtimes, realCLI/runtime/dependencyhandoff, offlineDatawatchdog/Spotlight/emptyGUIplists. Hostownership modeled byfakeroot; actualmacOSBaseTools/nativeAPFS/fullXNUlink remainPENDING, never claimed. No commit,push,CI,image orphoneaction."
+
+[[area.evidence]]
+kind = "hardware"
+reference = "../artifacts/b5q-mainline-release/gpt-write.json"
+revision = "ad92ea7b11f853c0cb1af44b8908aafd08226fe0"
+command = "Explicit owner authorization: apply exact four GPT metadata regions in TWRP, backup copy first, read each region back, verify both CRCs and all unrelated entry bytes; recovery restart after BLKRRPART EBUSY"
+result = "PASS metadata only: Entry36 3406336..59654134, Entry37 removed, tail10737418240B unallocated; other entries byteidentical. ReceiptSHA256 6942c273edb6861ed34241689f836a3661e14cbf1b9020cc97143306497b8593. New native System/ESP remain pending CI46302681635; no macOS boot/hardware success claimed; protected partition contents untouched."
+
+[[area.evidence]]
+kind = "source"
+reference = "../artifacts/b5q-mainline-release/active-loader-proof.json"
+revision = "ad92ea7b11f853c0cb1af44b8908aafd08226fe0"
+command = "Inspect actual reused FD FFS DRIVER/no-DEPEX; compare native UEFI dispatcher and DarwinBootEntry; ASan/UBSan host actual Entry/Unload branches and complete AARCH64 EDK2 driver link"
+result = "Identified embedded firmware loader already publishes UniXNULoader, causing ESP driver to return EFI_ALREADY_STARTED. Standalone-only board patch now replaces one compatible existing protocol through ReinstallProtocolInterface and restores the old interface on unload; duplicates/unknown revisions/errors refused. No FD, HAL producer, SMMU or kernel changes; no second full CI needed. Exact patch SHA c0371fdf1f319e2255cbf130bca61773260909a23512a45bea28a56f8b1e1cd1."
