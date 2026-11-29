@@ -3829,3 +3829,20 @@ reference = "reports/review25-source-audit.json"
 revision = "b8460ff47998653f1de286496ed0157a31d01f36"
 command = "pre-ci-v33d.py;test-review25.py;check-dp-local.py;check-dp-target.py;check-xnu-patches.py;Rustarm64e;isolateddisplaytarget"
 result = "PASS host verification; no hardware access or experience qualification"
+
+[[area]]
+id = "review26-apfs-native-environment"
+status = "implemented"
+components = ["XNU"]
+paths = ["porting.toml"]
+inputs = ["SDK26.5 diskutil.8 documents native addVolume -role D -groupWith, changeVolumeRole S, listVolumeGroups -plist and mount readOnly", "Exact standalone scripts/b5q-apfs-native.py and .github/workflows/b5q-apfs-native.yml are the only executable changes of this preparatory commit"]
+configuration = ["Owner explicitly authorized APFS-only ARM CI preparation; all other Review26 source stays uncommitted", "Ephemeral GitHub macos-26 runner; only a freshly created workspace sparse image; no phone, firmware, XNU/product build or ESP"]
+procedure = ["Create1GiB disposable APFS image, use native System and Data roles and groupWith, read back native group/roles, mount System readonly, verify EROFS and real Data writes/free space", "Return native command outputs and JSON evidence, detach only the whole device returned by this attach and remove image after successful detach"]
+findings = ["GitHub ARM runner exists but has no persistent SSH endpoint. Native APFS evidence must run through a separately committed dispatch-only workflow", "Local Python syntax, ambiguous-role refusal and non-macOS refusal before writes PASS. Actual native APFS group fixture still PENDING; no complete Installer/boot validation claim", "SDK diskutil.8 is source evidence for the real APIs; the fixture does not fake APFS roles, target acceptance, root identity or block-level authentication"]
+completion = ["Preparatory source ready for explicitly authorized isolated native verification; production release remains forbidden until full scope completes"]
+limits = ["HOST_VERIFICATION_PENDING; no official Review26 kernel CI, ESP or phone action", "Native fixture PASS alone does not implement System/Data root migration or prove UURemote target acceptance"]
+next_action = ["Run only b5q-apfs-native.yml on main, retain first failure or native fixture evidence, continue full Installer implementation before production CI"]
+[[area.evidence]]
+kind = "source"
+reference = "https://keith.github.io/xcode-man-pages/diskutil.8.html"
+result = "Actual SDK26.5 diskutil.8 confirms documented role/groupWith/listVolumeGroups/readOnly syntax; native fixture pending"
