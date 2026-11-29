@@ -47,22 +47,29 @@ def run(out):
         if p.returncode:raise RuntimeError('Native command failed: '+name+'; see saved first-error output')
         return plistlib.loads(p.stdout)if plist else p.stdout
     try:
-        image=out/'fixture.sparseimage';system=out/'system';data=out/'data'
-        system.mkdir();data.mkdir()
+        image=out/'fixture.sparseimage';system=out/'system';data=out/'data';scratch=out/'scratch'
+        system.mkdir();data.mkdir();scratch.mkdir()
         command('create',['hdiutil','create','-size','1g','-type','SPARSE','-layout','GPTSPUD',
-                          '-fs','APFS','-volname','B5QFixtureSystem',str(image)])
+                          '-fs','APFS','-volname','B5QFixtureScratch',str(image)])
         attached_info=command('attach',['hdiutil','attach','-nobrowse','-owners','on',
-                                       '-mountpoint',str(system),'-plist',str(image)],True)
+                                       '-mountpoint',str(scratch),'-plist',str(image)],True)
         entities=attached_info['system-entities']
         attached=next(e['dev-entry']for e in entities if re.fullmatch(r'/dev/disk\d+',e.get('dev-entry','')))
-        info=command('system-before',['diskutil','info','-plist',str(system)],True)
-        sysdev=info['DeviceIdentifier'];container=info['APFSContainerReference']
-        if not re.fullmatch(r'disk\d+s\d+',sysdev)or not re.fullmatch(r'disk\d+',container):
+        info=command('scratch-info',['diskutil','info','-plist',str(scratch)],True)
+        container=info['APFSContainerReference']
+        if not re.fullmatch(r'disk\d+',container):
             raise ValueError('Unexpected freshly attached APFS identifiers')
+        # System role creation is a different native operation from changing
+        # an existing ordinary volume's role (native -69599 on this runner).
+        command('system-create',['sudo','-n','diskutil','apfs','addVolume',container,'APFS',
+                                 'B5QFixtureSystem','-role','S','-mountpoint',str(system)])
+        info=command('system-before',['diskutil','info','-plist',str(system)],True)
+        sysdev=info['DeviceIdentifier']
+        if not re.fullmatch(r'disk\d+s\d+',sysdev)or info['APFSContainerReference']!=container:
+            raise ValueError('New System volume is outside the fixture container')
         # Record a marker before making this disposable System volume readonly.
         marker=system/'b5q-system-marker';marker.write_bytes(b'immutable fixture\n')
         marker_sha=hashlib.sha256(marker.read_bytes()).hexdigest()
-        command('system-role',['diskutil','apfs','changeVolumeRole',sysdev,'S'])
         command('data-create',['sudo','-n','diskutil','apfs','addVolume',container,'APFS',
                                'B5QFixtureData','-role','D','-groupWith',sysdev,'-mountpoint',str(data)])
         data_info=command('data-info',['diskutil','info','-plist',str(data)],True)
