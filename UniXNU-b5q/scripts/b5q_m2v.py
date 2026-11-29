@@ -1,5 +1,6 @@
 """Qualified upstream Metal runtime patch order, shared by builds and host gates."""
 import os
+import hashlib
 import re
 import subprocess
 import tempfile
@@ -28,6 +29,25 @@ BOARD_PATCH = 'b5q-process-memory-policy.patch'
 RUNTIME_PATCHES = (*UPSTREAM_PATCHES, BOARD_PATCH)
 
 
+def qualified_source(source, patches):
+    """Preserve older cached sources and build in an exact-input sibling clone."""
+    source = Path(source)
+    revision = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
+    if revision != TRANSLATOR_COMMIT:
+        raise ValueError('Translator revision differs from the qualified source pin')
+    digest = hashlib.sha256(TRANSLATOR_COMMIT.encode())
+    for patch in patches:
+        digest.update(Path(patch).name.encode())
+        digest.update(Path(patch).read_bytes())
+    destination = source.with_name(source.name + '-b5q-' + digest.hexdigest()[:16])
+    if not destination.exists():
+        # Clone committed objects only; never copy or reset an older dirty cache.
+        subprocess.run(['git', 'clone', '--quiet', '--shared', '--no-checkout', str(source), str(destination)], check=True)
+        subprocess.run(['git', '-C', str(destination), 'checkout', '--quiet', '--detach', TRANSLATOR_COMMIT], check=True)
+    apply_runtime(destination, patches)
+    return destination
+
+
 def configure_builder(builder):
     """Keep the official builder; change only its qualified runtime patch list."""
     builder = Path(builder)
@@ -42,6 +62,26 @@ def configure_builder(builder):
         raise ValueError('Unqualified Metal runtime patch list')
     body = ''.join("    '" + name + "',\n" for name in RUNTIME_PATCHES)
     updated = text[:match.start(2)] + body + text[match.end(2):]
+    # The upstream entry point otherwise uses the restored legacy dirty tree
+    # before its first --manifest-only invocation. Keep the same Cargo outputs
+    # while selecting a source-qualified clone; explicit --source stays strict.
+    marker = '\n\ndef git_tree(*steps):'
+    hook = '''
+# B5Q_SOURCE_CACHE_V1: isolate source by exact runtime patches, preserving old caches.
+if SOURCE == (ROOT / '.cache/gpu-reference/metal2vulkan').resolve():
+    import importlib.util as _b5q_import
+    _b5q_device = Path(os.environ['UNIXNU_DEVICE'])
+    _b5q_spec = _b5q_import.spec_from_file_location('b5q_runtime_cache', _b5q_device / 'scripts/b5q_m2v.py')
+    _b5q_module = _b5q_import.module_from_spec(_b5q_spec)
+    _b5q_spec.loader.exec_module(_b5q_module)
+    SOURCE = _b5q_module.qualified_source(SOURCE, PATCHES)
+'''
+    if '# B5Q_SOURCE_CACHE_V1:' not in updated:
+        if updated.count(marker) != 1:
+            raise ValueError('Metal bridge source-cache hook ABI changed')
+        updated = updated.replace(marker, '\n' + hook + marker)
+    elif hook not in updated:
+        raise ValueError('Metal bridge source-cache hook changed')
     if updated != text:
         builder.write_text(updated)
 

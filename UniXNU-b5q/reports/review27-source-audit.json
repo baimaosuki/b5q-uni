@@ -88,6 +88,7 @@
   "source_paths": [
     "UniXNU-b5q/package/B5qDpBoard.h",
     "UniXNU-b5q/scripts/b5q_display.py",
+    "UniXNU-b5q/scripts/b5q_m2v.py",
     "UniXNU-b5q/patches/tools/b5q-m2v-upstream-turnip-opt-b1.patch",
     "UniXNU-b5q/porting.toml",
     "scripts/b5q-install/pre-ci-v33d.py",
@@ -95,30 +96,33 @@
     "scripts/b5q-install/test-review17.py",
     "scripts/b5q-install/test-review25.py",
     "scripts/b5q-install/test-mesa-prefix.py",
+    "scripts/b5q-install/test-m2v-upstream.py",
     "scripts/b5q-install/audit-review27.py",
     "tests/b5q-ufs/test-dp-board.py"
   ],
   "source_sha256": {
     "UniXNU-b5q/package/B5qDpBoard.h": "49d262b11de8a55d42200ad57e65d95bcdadf22c09dc3c93a7da1f8b57f8ba91",
     "UniXNU-b5q/scripts/b5q_display.py": "67ff989d3ae7f4169cd2ab98d53a5c26bff7177889f82c10b1d62dee18ac879e",
+    "UniXNU-b5q/scripts/b5q_m2v.py": "c3d9eca8f7dc58868a918c762465966064268d673d383d7c6e7ebaec472caff4",
     "UniXNU-b5q/patches/tools/b5q-m2v-upstream-turnip-opt-b1.patch": "33e846f08dbd1e6957d906e75d54e9015743a278a7c1766e0df6f9eeaae61417",
-    "UniXNU-b5q/porting.toml": "d3d2c434292aba34a6f1d3712bfee1a0e67cd30780143f8ec0793f5cfa20d9c8",
+    "UniXNU-b5q/porting.toml": "d0fef3b567e74e429e2febccf0629836a6c3dd222021fd4cacc865e649d699ac",
     "scripts/b5q-install/pre-ci-v33d.py": "3b936b1500c7b0a9ac0eb11cabb201b864f2ed5eeac3156517b22ee5f77382e9",
     "scripts/b5q-install/test-review16.py": "7b72279b12b4b18b2cb18d057fe84008d47a1557e43ae9be50d18ac8e18da940",
     "scripts/b5q-install/test-review17.py": "3a735f3ad24431d73d9e1dcbfa8009767154230602532c591128c5cf13c959a5",
     "scripts/b5q-install/test-review25.py": "e4397f3be89c1eeaace0506f5801302cddf3089e85a416b0c47514969dbe178e",
     "scripts/b5q-install/test-mesa-prefix.py": "39daf1234c0f985807c9c34b289576abfdc2873b98f757294ca9f1adac110ed2",
-    "scripts/b5q-install/audit-review27.py": "0e11c1d31082adecd8ca4daf0a4828081e3f9ded9dd06d1593ee6bf5bcb322c7",
+    "scripts/b5q-install/test-m2v-upstream.py": "a657cd0c41e46849013f126bfed84b13ba5fca536377127ca6ea30da7f5c702d",
+    "scripts/b5q-install/audit-review27.py": "ac8a5aa6a6fd399ab740d915a3825c421cdb4d93e73822933f2b3344c62b908b",
     "tests/b5q-ufs/test-dp-board.py": "1aa6b579bc863b35b08f039b22f8d9984b5da0c3d1f247c3dc5029f95a7fda59"
   },
   "local_gate": {
     "receipt": "artifacts/b5q-review27-local/gates.json",
-    "receipt_sha256": "6b3cf1b6cec8c422b670f7974c17884703034ff708da659b8de4799999a36f77"
+    "receipt_sha256": "03708bf4ff4114a30227c6e4a13b36cb39d3d75937c4e2a143b3e181dc628120"
   },
   "verification_receipts": {
-    "artifacts/b5q-review27-local/gates/v33d-local-gates.json": "7bfd513ef298da6c52e231fa5b75511fb1b0c7e4cd938756d9373e10f938d106",
-    "artifacts/b5q-p5-work/local-regression/report.json": "f18b4038d0e8c204b7247ae0da2da7b50e77bfec95ae8b8c8ea525a65d42f7f9",
-    "artifacts/b5q-p5-work/target/report.json": "95ea85d15d507dbce106427225751d523da0ca9a58897a7b99e62b4e565f4701",
+    "artifacts/b5q-review27-local/gates/v33d-local-gates.json": "fdcaa57079190551203ebf03c0a53813dc2d1d2b41e4128c4bb1231aa3dd8590",
+    "artifacts/b5q-p5-work/local-regression/report.json": "0904a411617fd3c2dd08bc5512df706a42c3cf16d32c8eb7b42fba2504fa108a",
+    "artifacts/b5q-p5-work/target/report.json": "8ce88f6b4f94ac7c1b22dfc7fc2e2049f13f2d7f7c9d8e9b463368bf2cc48768",
     "artifacts/b5q-review27-local/gates/mesa-prefix-tests.json": "249677258ffe029ddaebae4cce4d63b00c36fa0985442c3ca5c6b513f2813f28"
   },
   "minimum_rebuild_from_4ff300b": [
@@ -130,7 +134,6 @@
   "inherited_review26_rebuilds": "Existing ARM workflow must also build the already committed but not yet deployed Review26 kernel/runtime/Metal changes; retain matching XNU/Mesa/Cargo progress, firmware and Data seed.",
   "notes": [
     "Release source hash for porting.toml is replaced by the exact staged review-only snapshot.",
-    "Local Mesa checks compile actual begin/feedback consumer functions with mocked hardware types; full Mesa library link is required in ARM CI.",
-    "Generic gate source inventory includes three preexisting untracked recovery log parsers; their exact hashes are verified locally, no production script references them, and they are excluded from the release commit."
+    "Local Mesa checks compile actual begin/feedback consumer functions with mocked hardware types; full Mesa library link is required in ARM CI."
   ]
 }

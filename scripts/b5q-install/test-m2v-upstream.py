@@ -84,6 +84,23 @@ with tempfile.TemporaryDirectory(prefix='m2v-sync-', dir=W) as td:
     builder.write_text(builder.read_text().replace("    'b5q-process-memory-policy.patch',", "    'unknown.patch',"))
     refused(lambda: b5q_m2v.configure_builder(builder))
     passed('unknown-production-builder-patch-list-refused')
+    # Reproduce the actual CI failure: a pinned older dirty source cannot be
+    # reused as the new runtime. Preserve it and select a clean qualified clone.
+    legacy = tree / 'legacy-translator'
+    subprocess.run(['git', 'clone', '--quiet', '--shared', str(R / 'artifacts/b5q-review22-local/metal2vulkan'), legacy], check=True)
+    legacy_file = legacy / 'crates/metal2vulkan-runtime/src/floor.rs'
+    legacy_file.write_text(legacy_file.read_text() + '\n// old cached board runtime\n')
+    old_bytes = legacy_file.read_bytes()
+    selected = b5q_m2v.qualified_source(legacy, patches)
+    assert selected != legacy and legacy_file.read_bytes() == old_bytes
+    b5q_m2v.apply_runtime(selected, patches)
+    assert b5q_m2v.qualified_source(legacy, patches) == selected
+    passed('legacy-dirty-runtime-preserved-and-source-qualified-clone-idempotent')
+    selected_file = selected / 'crates/metal2vulkan-runtime/src/floor.rs'
+    selected_file.write_text(selected_file.read_text() + '\n// unrecorded edit\n')
+    refused(lambda: b5q_m2v.qualified_source(legacy, patches))
+    assert legacy_file.read_bytes() == old_bytes
+    passed('corrupt-source-qualified-cache-refused-without-touching-legacy')
 
 protected = json.loads((R / 'artifacts/b5q-review25-local/baseline.json').read_text())['protected_sha256']
 assert len(protected) == 70
