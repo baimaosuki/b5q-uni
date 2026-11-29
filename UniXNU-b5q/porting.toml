@@ -4068,3 +4068,21 @@ reference = "reports/review28-source-audit.json"
 revision = "0523038a59c2f649edaacaf2d36e1d2169a535dd"
 command = "Archive three untracked historical capture tools byte-for-byte under logs/b5q-busybox-review26/tools; B5Q_GATE_WORK=artifacts/b5q-review28-local/gates python3 scripts/b5q-install/pre-ci-v33d.py; python3 scripts/b5q-install/audit-review28.py; python3 scripts/b5q-release.py start --review review28"
 result = "PASS capture archival byteidentity and fresh complete pre-ci50/50 against the final source; current source-bound hashes have zero drift, Mesa13/13 and memory10/10 included, DP26/26 and483-slot ABI/PAC passed. All release-scope blockers cleared; authorize only the24-file main commit with reuse-firmware, ARM CI and ESP; no phone access."
+[[area]]
+id = "review28-payload-seed-trust"
+status = "implemented"
+components = ["AdrenoMetal"]
+paths = ["scripts/build-b5q-payload.py", "scripts/pair-b5q-seed-trust.py", "reports/review28-payload-source-audit.json"]
+inputs = ["Successful ARM CI46273764928 commit76c4bab22f40f7de74be1ca34c48a3e484ee973d", "Locked recovery seed bb959aea0c4ece46fc7903053786825dba44184ee010c9a722e1b8811387d4d2; absentd29c52a1b79e53b71022c973a071e1e5dc96830445f742263d68276cee3cb9b72"]
+configuration = ["No kernel/firmware/Mesa source change; local payload-only repair using verified returned binaries; original CI artifact immutable", "main only; no additional ARM CI for trust pairing; no phone access"]
+procedure = ["Extract exact locked seed with read-only APFS parser; validate absentd root ownership755/full SHA256 and signed page hashes", "Append only missing CodeDirectory with upstream trust-append-module; verify original modules and every other FAT member unchanged", "Run real payload/idempotence/refusal regressions, affected local gates, complete returned gates and original ESP/readback pipeline"]
+findings = ["New Metal source identity rebuilt owner trust solely from addon binaries; old board absentd lives in unchanged APFS recovery seed and was omitted. Existing returned APFS trust gate correctly rejected it", "Actual fix adds exactly one verified hash; subsequent pairing addszero; kernel/addon/seed/firmware and all other FAT assets remain byteidentical; preserve both original and derivedpayload hashes"]
+completion = ["Four real payload/refusal/idempotence checks PASS; refreshed P0-P4 source-bound baselines and pre-ci-v33b22/22 PASS; complete returned acceptance is required before ESP; hardware_verified=false"]
+limits = ["Original CI remains76c4bab; local packaging-source followup is separate and will use skip-ci to avoid redundant kernel/GPU rebuild", "No hardware validation or device access"]
+next_action = ["Complete source-bound gates, commit only packaging helper/buildhook/test/report and scoped porting with skip-ci/reuse-firmware, resume local acceptance and ESP from same CI"]
+[[area.evidence]]
+kind = "host"
+reference = "reports/review28-payload-source-audit.json"
+revision = "76c4bab22f40f7de74be1ca34c48a3e484ee973d"
+command = "python3 scripts/b5q-install/test-review28-seed-trust.py --ci artifacts/b5q-review28-ci-46273764928 --out artifacts/b5q-review28-paired-46273764928"
+result = "PASS four checks; signed immutable recovery executable verified, exactlyone missingcdhash appended, oldmodules/allotherassets unchanged, idempotent secondrun, malformedtrust rejected. Full original returned gate remains required before ESP."

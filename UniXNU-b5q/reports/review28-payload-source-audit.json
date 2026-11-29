@@ -1,0 +1,74 @@
+{
+  "review": "review28",
+  "status": "HOST_VERIFIED_PENDING_HARDWARE",
+  "hardware_verified": false,
+  "CI_run": 46273764928,
+  "CI_commit": "76c4bab22f40f7de74be1ca34c48a3e484ee973d",
+  "first_failure_log": "artifacts/b5q-review28-release/returned/APFS-existing-policy-account-trust.log",
+  "confirmed_cause": "Rebuilt Metal owner trust omitted the signed b5q-absentd executable retained in the unchanged locked recovery seed.",
+  "repair": "Append only its verified missing CodeDirectory to owner trust, preserving all existing modules and other payload assets; run before final manifest generation.",
+  "real_payload_tests": {
+    "passed": true,
+    "hardware_verified": false,
+    "checks": 4,
+    "malformed_trust_refused": true,
+    "real_seed_signature_verified": true,
+    "pairing_idempotent": true,
+    "original_CI_artifact_unchanged": true,
+    "only_trust_asset_changed": true,
+    "source_sha256": {
+      "UniXNU-b5q/scripts/pair-b5q-seed-trust.py": "2c1b8957b0ed0856cfbe7db98a11217afa98906a4160440b3f205a7e6150734d",
+      "scripts/b5q-install/test-review28-seed-trust.py": "2e43e964a352cfa148c82a15303e8f1f2d3afe422504df53ec76ac8282269b69"
+    },
+    "derivative_directory": "artifacts/b5q-review28-paired-46273764928",
+    "pairing": {
+      "passed": true,
+      "hardware_verified": false,
+      "appended_cdhashes": [
+        "828bb566402d31e6d5171ad26c04a139f9c4dcec"
+      ],
+      "executable_sha256": "29c52a1b79e53b71022c973a071e1e5dc96830445f742263d68276cee3cb9b72",
+      "executable_CodeDirectories": [
+        {
+          "slot": 0,
+          "offset": 34740,
+          "length": 459,
+          "version": 132096,
+          "flags": 2,
+          "platform": 0,
+          "code_limit": 34704,
+          "code_slots": 9,
+          "cdhash": "828bb566402d31e6d5171ad26c04a139f9c4dcec",
+          "page_hashes_valid": true
+        }
+      ],
+      "original_trust_modules_byte_identical": true,
+      "seed_sha256": "bb959aea0c4ece46fc7903053786825dba44184ee010c9a722e1b8811387d4d2",
+      "kernel_addon_seed_and_all_other_assets_byte_identical": true,
+      "before_payload_sha256": "25a33214c843b6a98af981fd4368e7557821bc02e51b9399ae7ca6b356004df3",
+      "after_payload_sha256": "4201f0e24d2d3af9dfda158c016a505b876dfe7ee7e9320d94710306d178e369"
+    }
+  },
+  "original_CI_unchanged": true,
+  "source_paths": [
+    "UniXNU-b5q/scripts/pair-b5q-seed-trust.py",
+    "UniXNU-b5q/scripts/build-b5q-payload.py",
+    "scripts/b5q-install/test-review28-seed-trust.py",
+    "UniXNU-b5q/porting.toml"
+  ],
+  "all_requested_work_complete": true,
+  "release_eligible": true,
+  "source_sha256": {
+    "UniXNU-b5q/scripts/pair-b5q-seed-trust.py": "bb57c4ba86e979a169a6b380657e60f13b4965045e7dc126e46db27df715be54",
+    "UniXNU-b5q/scripts/build-b5q-payload.py": "f7e81d0d96a56eef9dd4fbb84bd873200d71a76f1172c3b50b26b4484e8fbbb1",
+    "scripts/b5q-install/test-review28-seed-trust.py": "fa677e5a92053a71ae9468576e5f0bfc382fe29d22d8ef17079916e452639ec8",
+    "UniXNU-b5q/porting.toml": "3460ca26d44546a424c2b3dc6d271f5e52969a1b1abec7e1e4ab7ebde536f08b"
+  },
+  "local_gate": {
+    "receipt": "artifacts/b5q-review28-release/payload-gates/local-gates.json",
+    "receipt_sha256": "494e8920e7e505d4bfbcae44fd6ca8c731b5db719172ecdbdaab152096ddcb05"
+  },
+  "base_commit": "76c4bab22f40f7de74be1ca34c48a3e484ee973d",
+  "packaging_only_followup": true,
+  "additional_ARM_CI_required": false
+}

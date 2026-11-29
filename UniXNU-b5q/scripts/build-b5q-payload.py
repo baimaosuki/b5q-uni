@@ -48,6 +48,9 @@ if a.reuse_addon:
      '--input',str(addon_input),'--out',str(refreshed)],check=True)
  trust_args=['--gpu-addon',str(refreshed),'--owner-trust-cache',str(owner_trust)]
 subprocess.run([str(core/'unixnu'),'build','payload','--device',str(device),'--os','macos-27.3-26C5035r','--data-ramdisk',str(seed),*trust_args],cwd=core,env=env,check=True)
+subprocess.run([sys.executable,str(device/'scripts/pair-b5q-seed-trust.py'),'--unixnu',str(core),
+ '--payload',str(work/'payload/payload.img'),'--metadata',str(runtime/'data-seed.json'),
+ '--report',str(runtime/'seed-trust-pairing.json')],check=True)
 files={'kernel.macho':work/'kernel/kernel.macho','payload.img':work/'payload/payload.img'}
 modules=feeds.resolve(ctx);plan=patches.plan(ctx,modules)
 manifest=pipeline.write_manifest(ctx,modules,plan,files)
