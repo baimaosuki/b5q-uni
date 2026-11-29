@@ -56,8 +56,8 @@ def run(out):
         entities=attached_info['system-entities']
         attached=next(e['dev-entry']for e in entities if re.fullmatch(r'/dev/disk\d+',e.get('dev-entry','')))
         info=command('scratch-info',['diskutil','info','-plist',str(scratch)],True)
-        container=info['APFSContainerReference']
-        if not re.fullmatch(r'disk\d+',container):
+        container=info['APFSContainerReference'];scratchdev=info['DeviceIdentifier']
+        if not re.fullmatch(r'disk\d+',container)or not re.fullmatch(container+r's\d+',scratchdev):
             raise ValueError('Unexpected freshly attached APFS identifiers')
         # System role creation is a different native operation from changing
         # an existing ordinary volume's role (native -69599 on this runner).
@@ -67,6 +67,10 @@ def run(out):
         sysdev=info['DeviceIdentifier']
         if not re.fullmatch(r'disk\d+s\d+',sysdev)or info['APFSContainerReference']!=container:
             raise ValueError('New System volume is outside the fixture container')
+        # A 1GiB native container permits two volumes. The temporary format
+        # volume is no longer needed; remove ONLY its returned fixture node.
+        if scratchdev==sysdev:raise ValueError('scratch/System device alias')
+        command('scratch-remove',['sudo','-n','diskutil','apfs','deleteVolume',scratchdev])
         # Record a marker before making this disposable System volume readonly.
         marker=system/'b5q-system-marker';marker.write_bytes(b'immutable fixture\n')
         marker_sha=hashlib.sha256(marker.read_bytes()).hexdigest()
