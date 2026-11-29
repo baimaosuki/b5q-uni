@@ -59,37 +59,39 @@ def run(out):
         container=info['APFSContainerReference'];scratchdev=info['DeviceIdentifier']
         if not re.fullmatch(r'disk\d+',container)or not re.fullmatch(container+r's\d+',scratchdev):
             raise ValueError('Unexpected freshly attached APFS identifiers')
-        # System role creation is a different native operation from changing
-        # an existing ordinary volume's role (native -69599 on this runner).
-        command('system-create',['sudo','-n','diskutil','apfs','addVolume',container,'APFS',
-                                 'B5QFixtureSystem','-role','S','-mountpoint',str(system)])
-        info=command('system-before',['diskutil','info','-plist',str(system)],True)
-        sysdev=info['DeviceIdentifier']
-        if not re.fullmatch(r'disk\d+s\d+',sysdev)or info['APFSContainerReference']!=container:
-            raise ValueError('New System volume is outside the fixture container')
+        # Build from Data, then create its System sibling. Native Data->System
+        # grouping failed -69624 even at 8GiB; preserve that first evidence.
+        command('data-create',['sudo','-n','diskutil','apfs','addVolume',container,'APFS',
+                               'B5QFixtureData','-role','D','-mountpoint',str(data)])
+        data_info=command('data-info',['diskutil','info','-plist',str(data)],True)
+        datadev=data_info['DeviceIdentifier']
+        if not re.fullmatch(r'disk\d+s\d+',datadev)or data_info['APFSContainerReference']!=container:
+            raise ValueError('New Data volume is outside the fixture container')
         # The temporary format volume is no longer needed; remove ONLY its
         # returned fixture node. Group setup may need auxiliary APFS volumes,
         # so the sparse container has ample logical capacity without a full write.
-        if scratchdev==sysdev:raise ValueError('scratch/System device alias')
+        if scratchdev==datadev:raise ValueError('scratch/Data device alias')
         command('scratch-remove',['sudo','-n','diskutil','apfs','deleteVolume',scratchdev])
-        # Record a marker before making this disposable System volume readonly.
-        marker=system/'b5q-system-marker';marker.write_bytes(b'immutable fixture\n')
-        marker_sha=hashlib.sha256(marker.read_bytes()).hexdigest()
         try:
-            command('data-create',['sudo','-n','diskutil','apfs','addVolume',container,'APFS',
-                                   'B5QFixtureData','-role','D','-groupWith',sysdev,'-mountpoint',str(data)])
+            command('system-create',['sudo','-n','diskutil','apfs','addVolume',container,'APFS',
+                                     'B5QFixtureSystem','-role','S','-groupWith',datadev,'-mountpoint',str(system)])
         except RuntimeError:
             command('failed-topology',['diskutil','apfs','list','-plist',container],True)
             command('failed-group-log',['log','show','--last','2m','--style','compact','--predicate',
                     'process == "diskmanagementd" AND (eventMessage CONTAINS[c] "APFS" OR eventMessage CONTAINS[c] "group")'])
             raise
-        data_info=command('data-info',['diskutil','info','-plist',str(data)],True)
-        datadev=data_info['DeviceIdentifier']
+        sys_info=command('system-group-info',['diskutil','info','-plist',str(system)],True)
+        sysdev=sys_info['DeviceIdentifier']
+        if not re.fullmatch(r'disk\d+s\d+',sysdev)or sys_info['APFSContainerReference']!=container:
+            raise ValueError('New System volume is outside the fixture container')
+        data_info=command('data-group-info',['diskutil','info','-plist',datadev],True)
+        # Record a marker before making this disposable System volume readonly.
+        marker=system/'b5q-system-marker';marker.write_bytes(b'immutable fixture\n')
+        marker_sha=hashlib.sha256(marker.read_bytes()).hexdigest()
         topology=command('apfs-topology',['diskutil','apfs','list','-plist',container],True)
         groups=command('volume-groups',['diskutil','apfs','listVolumeGroups','-plist',container],True)
         if roles(topology,sysdev)!=['System']or roles(topology,datadev)!=['Data']:
             raise ValueError('Native APFS roles do not describe a System/Data pair')
-        sys_info=command('system-group-info',['diskutil','info','-plist',sysdev],True)
         group=sys_info.get('APFSVolumeGroupID')
         if not group or group!=data_info.get('APFSVolumeGroupID'):
             raise ValueError('Native APFS group identity missing or unequal; inspect saved native plists')
