@@ -1,0 +1,75 @@
+{
+  "status": "FLASHED_PENDING_HARDWARE_BOOT",
+  "finished_at": "2026-11-29T21:24:18.343213+00:00",
+  "ci": {
+    "run": 46309736254,
+    "commit": "d8dca65ab071d20dc0de33c8a8962a278f373de2",
+    "conclusion": "success",
+    "url": "https://github.com/baimaosuki/b5q-uni/actions/runs/46309736254"
+  },
+  "system_builder": {
+    "run": 46305889185,
+    "conclusion": "success",
+    "native_fsck_apfs_exit": 0,
+    "actual_System_Data_group_verified": true,
+    "actual_account_and_policy_verified": true,
+    "actual_installed_addon_files_verified": 70
+  },
+  "GPT": {
+    "passed": true,
+    "entry36": {
+      "first_lba": 3406336,
+      "last_lba": 59654134,
+      "bytes": 230390984704
+    },
+    "entry37_removed": true,
+    "tail_unallocated_bytes": 10737418240,
+    "all_unrelated_entries_byte_identical": true,
+    "post_system_and_ESP_metadata_readback": true
+  },
+  "images": {
+    "userdata_img": {
+      "path": "/home/baimao/zflip5/artifacts/b5q-mainline-release/images/userdata.img",
+      "logical_bytes": 230390984704,
+      "allocated_extent_bytes": 18309054464,
+      "full_allocated_extent_readback_verified": true,
+      "prefix_committed_last": true,
+      "identity": "transport.json maps SHA256 for every allocated extent; no misleading230GB zero scan"
+    },
+    "esp_img": {
+      "path": "/home/baimao/zflip5/artifacts/b5q-mainline-release/images/esp.img",
+      "bytes": 838860800,
+      "sha256": "35070f41f43d25069d47067c5d567d7925cb1a55fce8649e16a7e23f7b2506cf",
+      "full_device_readback_verified": true,
+      "FAT_sector_bytes": 4096,
+      "XNU2LOG_bytes": 33566720
+    }
+  },
+  "binary_gates": {
+    "full_gpu_source_identity": true,
+    "linked_PAC": true,
+    "actual_board_callbacks": true,
+    "media_DP_callback_PAC": true,
+    "wireless_closure": true,
+    "media_closure": true,
+    "DP483slot_ABI": true,
+    "POST_seal_idempotent": true,
+    "FAT_roundtrip": true,
+    "real_native_GPT_log_allocation": true,
+    "actual_logger16MiB": true
+  },
+  "firmware_reused": true,
+  "phone_state": "TWRP",
+  "rebooted_to_macos": false,
+  "hardware_boot_verified": false,
+  "protected_partition_contents_accessed": false,
+  "transfer_only_bytes_removed": 18309054464,
+  "receipts": {
+    "artifacts/b5q-mainline-release/gpt-write.json": "5ba74806d5f5ac76e86e2043f6e0abb0aba6444a155717f13b938c5f8ce20c1b",
+    "artifacts/b5q-mainline-release/system-flash.json": "65da6507d3f309ed572cf3d7c5038032b7ec01e451e7bfd7c99bacf81adff70e",
+    "artifacts/b5q-mainline-release/esp-flash.json": "9ca127750ddd8a0490e9fab6ecb127b8265c46c4b18c988616b3512f9f945a05",
+    "artifacts/b5q-mainline-release/native-system-ready.json": "831893164419baef31d3a669e5d927ae779728729a19ffe661f2bd14112d6173",
+    "artifacts/b5q-mainline-release/native-package.json": "3604dc22a2767f3404868305b9bb491e2eaa8cbbcab6181131cc7f5328c63f1f",
+    "artifacts/b5q-mainline-release/native-core-contract.json": "1429414a6b791b6f1a286c7236c19c4737814c9c0bb5a06c09de641f3cfaadab"
+  }
+}

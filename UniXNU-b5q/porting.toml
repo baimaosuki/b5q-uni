@@ -4177,3 +4177,10 @@ reference = "reports/mainline-native-fua-source-audit.json"
 revision = "522884ce30fb5aa1b7402dbf87bfda46dbdee3b1"
 command = "Final46308573129 linker shows optional cached symbol still required despite weak_import; target compile NativeRamBlock+realUFS+AbsentBoard together; actual FUA policy/real write callback ASan/UBSan regression"
 result = "Preserve optional cached ABI through real native_ufs_store_write FUA path, propagate actual success/failure; rootContainer forces fuaRequested=true so native writeback cannot enable. All7 store definitions uniquely in B5qUfs,allNativeRamBlock imports resolve,target3objects no duplicate externals; shutdown/FUA/rotation regression PASS. Reused-system CI excludes identical18GB extents from finalkernelartifact; native metadata and originalartifact SHA remain checked locally, avoiding a second15GB networktransfer."
+
+[[area.evidence]]
+kind = "hardware"
+reference = "reports/mainline-native-delivery.json"
+revision = "d8dca65ab071d20dc0de33c8a8962a278f373de2"
+command = "ARM46305889185 nativeIPSW System/Data construction; ARM46309736254 fullXNU/link/runtimepair/newDarwinBoot/payload; returnedSHA/PAC/ABI/sourceidentity/POST/FAT/nativeGPTlog checks; TWRP bounded37extent write+SHAreadback, prefixlast;800MiBESP write+fullSHAreadback"
+result = "FLASHED_PENDING_HARDWARE_BOOT: GPTEntry36 3406336..59654134,Entry37removed,exact10GiBtail unused; realnativeSystem/Data18309054464B allocated extents+prefixreadbackPASS; ESP838860800B SHA256 35070f41f43d25069d47067c5d567d7925cb1a55fce8649e16a7e23f7b2506cf fullreadbackPASS; XNU2LOG33566720B,actual16MiBlogcapacity; kernel143671296B no missing/stubs;70installedaddon files on-disk verified. OriginalFD reused; no protectedpartitioncontents accessed. RemainsTWRP,no macOSboot claim. Transfer-only18.31GBchunksdeleted after verified sparseIMG retained."
