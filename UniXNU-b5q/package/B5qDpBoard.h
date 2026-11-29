@@ -34,7 +34,13 @@ struct AuxPins {
   config[1]=io.gpioRead(enable,0);out[1]=io.gpioRead(enable,4);owned=true;
   if(!output(io,enable,true)||!output(io,select,reverse)||
      (io.delay(100),!output(io,enable,false))){
-   end(io);return false;
+   // A failed ownership/output readback must not poison later insertions.
+   // Best effort isolation precedes unconditional restoration, even if the
+   // same hardware failure also prevents end() from taking its normal path.
+   (void)output(io,enable,true);io.delay(100);
+   io.gpioWrite(select,4,out[0]);io.gpioWrite(select,0,config[0]);
+   io.gpioWrite(enable,4,out[1]);io.gpioWrite(enable,0,config[1]);
+   owned=false;return false;
   }
   io.delay(100);
   inMismatch=0;

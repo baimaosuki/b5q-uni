@@ -67,7 +67,7 @@ def prepare(tree):
             apply_mesa(mesa,[tree/name for name in pins['patches']],pins['mesa']['commit'])
         if json.loads(pins_path.read_text())!=pins:
             pins_path.write_text(json.dumps(pins,indent=2)+'\n')
-    components=[('GopFramebuffer',['b5q-review18-gop.patch','b5q-review25-gop-srgb.patch','b5q-review26-gop-profile.patch']),('AdrenoMetal',[
+    components=[('GopFramebuffer',['b5q-review18-gop.patch','b5q-review25-gop-srgb.patch','b5q-review26-gop-profile.patch','b5q-review28-swap-completion.patch']),('AdrenoMetal',[
         'b5q-review18-presenter.patch','b5q-review21-metal-family-cache.patch',
         'b5q-review22-metal-memory.patch','b5q-review23-metal-diagnostics.patch',
         'b5q-review24-metal-memory-slim.patch','b5q-review25-metal-capabilities.patch',

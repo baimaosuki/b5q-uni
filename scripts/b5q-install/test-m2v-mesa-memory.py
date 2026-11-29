@@ -33,7 +33,7 @@ MESA_TREE = 'b72ff1eb2138026ed6aba524770899faabf7d7c8'
 PINS_SHA = '6b4cc9360cca31d4a3fc7af5488539328c9f749b944fe6adbc756504b6fdea08'
 BOARD = {
     'b5q-review25-turnip-import.patch': '55e1c12d2929f488f467d40cbe181c05ac4cfc333b847cf38b06f8b26233fe35',
-    'b5q-review26-turnip-diagnostics.patch': 'b0100fe4f520ab2ffcb1ab571c0c3a8aa5e2d85867ff1acbe22b647024db596e',
+    'b5q-review26-turnip-diagnostics.patch': 'a40712108ade68bf7ab4d932a96b1391725cfe8701a38169c2197f532c4d1954',
 }
 MISC = 'src/util/os_misc.c'
 HEADER = 'src/util/os_misc.h'

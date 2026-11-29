@@ -256,7 +256,7 @@ public:
  bool authenticates(const char *uuid,uint8_t *digest) {if(!online||!root||!root->verified||!uuid||strcmp(uuid,root->uuid))return false;if(digest)memcpy(digest,root->digest,48);return true;}
  bool start(IOService *p) override {if(!root||!IOBlockStorageDevice::start(p))return false;
   OSDictionary *protocol=OSDictionary::withCapacity(2);OSString *location=OSString::withCString("Internal"),*connection=OSString::withCString("Virtual Interface");
-  if(!protocol||!location||!connection)return false;protocol->setObject("Physical Interconnect Location",location);protocol->setObject("Physical Interconnect",connection);setProperty("Protocol Characteristics",protocol);location->release();connection->release();protocol->release();
+  if(!protocol||!location||!connection){OSSafeReleaseNULL(connection);OSSafeReleaseNULL(location);OSSafeReleaseNULL(protocol);return false;}protocol->setObject("Physical Interconnect Location",location);protocol->setObject("Physical Interconnect",connection);setProperty("Protocol Characteristics",protocol);location->release();connection->release();protocol->release();
   OSDictionary *device=OSDictionary::withCapacity(1);OSString *solid=OSString::withCString("Solid State");if(device&&solid){device->setObject("Medium Type",solid);setProperty("Device Characteristics",device);}OSSafeReleaseNULL(device);OSSafeReleaseNULL(solid);
   online=true;registerService();return true;}
  void free() override {if(bounce)IOFree(bounce,maxTransfer);if(readLock)IOLockFree(readLock);IOBlockStorageDevice::free();}

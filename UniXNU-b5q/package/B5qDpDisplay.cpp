@@ -44,7 +44,7 @@ class B5qDpDisplay:public IOMobileFramebufferLegacy {
  bool live,kicking,rekick,fenceCaptured,teardownPinned;
  uint32_t closing;
  const OriginalLegacySwapRequest *validated[8],*offered,*fenceFor;
- uint64_t generation,offeredTag,frames,retired;
+ uint64_t generation,offeredTag,frames,retired,pendingSwapTime;
  uint32_t fenceTarget;
  static constexpr uint64_t kDisplayColorID=100,kDisplayTimingID=1000;
  static bool number(OSDictionary *d,const char *key,uint64_t v){
@@ -189,8 +189,10 @@ public:
   words[0]=words[2]=interval;words[1]=words[3]=absolute;return true;
  }
  IOReturn getDotPitch(uint32_t *pitch)override{if(!pitch)return kIOReturnBadArgument;*pitch=0;return kIOReturnUnsupported;}
- IOReturn supportedFrameInfo(uint32_t,uint32_t *count,char *key,uint32_t *mask)override{
-  if(!count||!key||!mask)return kIOReturnBadArgument;*count=*mask=0;bzero(key,64);return kIOReturnUnsupported;
+ IOReturn supportedFrameInfo(uint32_t index,uint32_t *count,char *key,uint32_t *mask)override{
+  if(!count||!key||!mask)return kIOReturnBadArgument;*count=3;*mask=0;bzero(key,64);
+  static const char keys[3][24]={"Presentation_time","Presentation_delta","Requested_presentation"};
+  if(index>=3)return kIOReturnBadArgument;memcpy(key,keys[index],sizeof(keys[index]));return kIOReturnSuccess;
  }
  bool validateSwap(const OriginalLegacySwapRequest *r)override{
   if(!r||!live||isClosing())return false;const auto *bytes=reinterpret_cast<const uint8_t*>(r);
@@ -217,7 +219,7 @@ public:
   if(kicking){rekick=true;return;}kicking=true;do{rekick=false;kickOnce();}while(rekick&&!offered);kicking=false;
  }
  bool cancelSwapsAfterTimeout()override{
-  if(fenceTimer)fenceTimer->cancelTimeout();for(auto &v:validated)v=nullptr;offered=nullptr;offeredTag=0;fenceFor=nullptr;return false;
+  pendingSwapTime=0;if(fenceTimer)fenceTimer->cancelTimeout();for(auto &v:validated)v=nullptr;offered=nullptr;offeredTag=0;fenceFor=nullptr;return false;
  }
  void frame(uint64_t tag,uint32_t counter,uint64_t timestamp){
   struct Args{B5qDpDisplay *self;uint64_t tag;uint32_t counter;uint64_t time;}args={this,tag,counter,timestamp};
@@ -228,7 +230,8 @@ public:
    if(a.tag&&a.tag==self->offeredTag){const auto *r=self->offered;
     self->offered=nullptr;self->offeredTag=0;
     if(r&&self->known(r)&&self->pendingSwapRequest()==r&&self->activateOnlyPendingSwap(r)){
-     self->forget(r);self->retired++;self->IOMobileFramebufferLegacy::completeCurrentSwap();
+     self->forget(r);self->retired++;self->pendingSwapTime=a.time?a.time:mach_absolute_time();
+     self->IOMobileFramebufferLegacy::completeCurrentSwap();self->pendingSwapTime=0;
     }
    }
    self->kickSwapQueue();return kIOReturnSuccess;
@@ -257,11 +260,11 @@ public:
         if(!swap || dropped)return kIOReturnUnsupported;
         SwapInfo &info=swapInfo[swapInfoWrite];
         info={};info.swapID=swapID;
-        memcpy(&info.words[0],self+kLegacySwapInfoTime,8);
+        info.words[0]=pendingSwapTime; // Confirmed DP frame, never the VBL ISR pair.
         memcpy(&info.words[2],swap+kRequestSwapInfoA,8);
         uint32_t second=0;memcpy(&second,swap+kRequestSwapInfoB,4);info.words[3]=second;
         uint16_t held=0;memcpy(&held,self+kLegacySwapInfoHeld,2);
-        if(held){swapInfoWrite=(swapInfoWrite+1)%kSwapInfoRing;return kIOReturnSuccess;}
+        if(held){const unsigned next=(swapInfoWrite+1)%kSwapInfoRing;if(next==swapInfoRead)swapInfoRead=(swapInfoRead+1)%kSwapInfoRing;swapInfoWrite=next;return kIOReturnSuccess;}
         for(;swapInfoRead!=swapInfoWrite;swapInfoRead=(swapInfoRead+1)%kSwapInfoRing)native_legacy_swap_info_dispatch(this,&swapInfo[swapInfoRead]);
         native_legacy_swap_info_dispatch(this,&info);
         return kIOReturnSuccess;
@@ -277,13 +280,13 @@ public:
         unsigned count=2;
         for(unsigned word=0;word<5;++word) {
             if(!(mask>>word&1))continue;
-            const uint64_t value=word==1?info->words[0]-last:info->words[word];
+            const uint64_t value=word==1?((last&&info->words[0]>=last)?info->words[0]-last:0):info->words[word];
             const unsigned need=mask>>31?2:1;
             if(count+need>12){IOLog("IOMFB Packer put: ran out of space\n");continue;}
             if(need==2){args[count++]=uint32_t(value);args[count++]=value>>32;}
             else args[count++]=value;
         }
-        memcpy(r+kNotifyLastTime,&info->words[0],8);
+        if(info->words[0])memcpy(r+kNotifyLastTime,&info->words[0],8);
         return nativeSendAsyncResult(reinterpret_cast<io_user_reference_t *>(r+kNotifyAsyncReference),kIOReturnSuccess,args,count,
                                      kIOUserNotifyOptionCanDrop);
     }
@@ -295,7 +298,11 @@ public:
     // No factory calibration, frame-info trace or CRC on a GOP scanout.
     IOReturn factoryPortal(void *,task_t) override {return kIOReturnUnsupported;}
     IOReturn executeFactoryConfigurations() override {return kIOReturnUnsupported;}
-    IOReturn setFrameInfoNotificationState(void *,bool) override {return kIOReturnSuccess;}
+    bool finfoSupportIOSharedQueue() override {return false;}
+    IOReturn setFrameInfoNotificationState(void *request,bool enable) override {
+        if(!enable&&request){auto *r=static_cast<unsigned char *>(request);uint32_t mask=0;uint64_t time=0;memcpy(r+kNotifyMask,&mask,4);memcpy(r+kNotifyLastTime,&time,8);}
+        return kIOReturnSuccess;
+    }
     IOReturn notifyCrcReady(uint32_t) override {return kIOReturnSuccess;}
 
 };

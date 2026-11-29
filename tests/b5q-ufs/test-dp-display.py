@@ -6,7 +6,16 @@ R=Path(__file__).resolve().parents[2]
 s=(R/'UniXNU-b5q/package/B5qDpDisplay.cpp').read_text()
 original=(R/'sources/UniXNU/drivers/GopFramebuffer/NativeLegacyDisplay.cpp').read_text()
 a=original.index('    struct SwapInfo {');b=original.index('#else\n    IOReturn collectCompletionReports',a)
-assert original[a:b]in s,'Reused OS notification packing must stay verbatim'
+# Review28 qualifies the precise completion-time/notification delta below;
+# preserve byte identity for all other inherited notification code.
+qualified=s
+qualified=qualified.replace('info.words[0]=pendingSwapTime; // Confirmed DP frame, never the VBL ISR pair.', 'memcpy(&info.words[0],self+kLegacySwapInfoTime,8);')
+qualified=qualified.replace('if(held){const unsigned next=(swapInfoWrite+1)%kSwapInfoRing;if(next==swapInfoRead)swapInfoRead=(swapInfoRead+1)%kSwapInfoRing;swapInfoWrite=next;return kIOReturnSuccess;}', 'if(held){swapInfoWrite=(swapInfoWrite+1)%kSwapInfoRing;return kIOReturnSuccess;}')
+qualified=qualified.replace('word==1?((last&&info->words[0]>=last)?info->words[0]-last:0):info->words[word]', 'word==1?info->words[0]-last:info->words[word]')
+qualified=qualified.replace('if(info->words[0])memcpy(r+kNotifyLastTime,&info->words[0],8);','memcpy(r+kNotifyLastTime,&info->words[0],8);')
+qualified=qualified.replace('bool finfoSupportIOSharedQueue() override {return false;}\n    IOReturn setFrameInfoNotificationState(void *request,bool enable) override {\n        if(!enable&&request){auto *r=static_cast<unsigned char *>(request);uint32_t mask=0;uint64_t time=0;memcpy(r+kNotifyMask,&mask,4);memcpy(r+kNotifyLastTime,&time,8);}\n        return kIOReturnSuccess;\n    }', 'IOReturn setFrameInfoNotificationState(void *,bool) override {return kIOReturnSuccess;}')
+assert original[a:b] in qualified,'Notification change beyond the exact Review28 delta'
+
 def method(name):
  start=s.index(name);brace=s.index('{',start);depth=0
  for at in range(brace,len(s)):
@@ -52,6 +61,7 @@ unsigned vsyncs=0,producerSubmitted=5,producerDone=4;bool producerKnown=true;
 bool native_adreno_fences(uint32_t *submitted,uint32_t *done){*submitted=producerSubmitted;*done=producerDone;return producerKnown;}
 void native_legacy_vsync_notify(void *,uint64_t time,uint64_t continuous,uint64_t interval){assert(time&&continuous&&interval);vsyncs++;}
 uint64_t mach_continuous_time(){return 1;}
+uint64_t mach_absolute_time(){return 500;}
 void nanoseconds_to_absolutetime(uint64_t ns,uint64_t *time){*time=ns;}
 struct IOMobileFramebufferLegacy {
  const OriginalLegacySwapRequest *head=nullptr,*current=nullptr;unsigned completions=0;
@@ -68,7 +78,7 @@ struct B5qDpDisplay:IOMobileFramebufferLegacy {
  IOTimerEventSource timer,*fenceTimer=&timer;IOWorkLoop loop;
  bool live=true,closing=false,kicking=false,rekick=false,fenceCaptured=false;
  const OriginalLegacySwapRequest *validated[8]{},*offered=nullptr,*fenceFor=nullptr;
- uint64_t generation=0,offeredTag=0,frames=0,retired=0;uint32_t fenceTarget=0;
+ uint64_t generation=0,offeredTag=0,frames=0,retired=0,pendingSwapTime=0;uint32_t fenceTarget=0;
  IOWorkLoop *getWorkLoop(){return &loop;}bool isClosing(){return closing;}
 '''
 test=r'''

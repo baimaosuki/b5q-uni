@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -112,7 +113,7 @@ static int store(int d,unsigned char data[FILE_BYTES]){return store_blob(d,KEY_F
 enum {BOND_MAX=65536};
 int b5q_bt_bond_read(void *buffer,size_t capacity,size_t *actual){
     if(!buffer||!actual||capacity<BOND_MAX)return EINVAL;
-    *actual=0;unsigned char data[BOND_MAX+HEADER];int result=ENOENT;
+    *actual=0;unsigned char *data=calloc(1,BOND_MAX+HEADER);if(!data)return ENOMEM;int result=ENOENT;
     pthread_mutex_lock(&key_lock);int l=-1,d=enter(&l);
     if(d<0){result=errno;goto done;}
     int f=openat(d,BOND_FILE,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
@@ -127,11 +128,11 @@ int b5q_bt_bond_read(void *buffer,size_t capacity,size_t *actual){
         else{memcpy(buffer,data+HEADER,bytes-HEADER);*actual=bytes-HEADER;result=0;}
     }
 done:
-    leave(d,l);wipe(data,sizeof data);pthread_mutex_unlock(&key_lock);return result;
+    leave(d,l);wipe(data,BOND_MAX+HEADER);free(data);pthread_mutex_unlock(&key_lock);return result;
 }
 int b5q_bt_bond_write(const void *buffer,size_t bytes){
     if((bytes&&!buffer)||bytes>BOND_MAX)return EINVAL;
-    unsigned char data[BOND_MAX+HEADER];int result;
+    unsigned char *data=calloc(1,BOND_MAX+HEADER);if(!data)return ENOMEM;int result;
     pthread_mutex_lock(&key_lock);int l=-1,d=enter(&l);
     if(d<0){result=errno;goto done;}
     int f=openat(d,BOND_FILE,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
@@ -141,7 +142,7 @@ int b5q_bt_bond_write(const void *buffer,size_t bytes){
     if(bytes)memcpy(data+HEADER,buffer,bytes);
     result=store_blob(d,BOND_FILE,data,bytes+HEADER)?errno:0;
 done:
-    leave(d,l);wipe(data,sizeof data);pthread_mutex_unlock(&key_lock);return result;
+    leave(d,l);wipe(data,BOND_MAX+HEADER);free(data);pthread_mutex_unlock(&key_lock);return result;
 }
 int b5q_bt_root_read(uint32_t type,void *buffer,uint32_t capacity,uint32_t *actual){
     uint32_t n=key_size(type);

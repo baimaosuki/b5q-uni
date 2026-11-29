@@ -13,6 +13,8 @@ SOURCES = [
     'UniXNU-b5q/package/B5qDpBoard.h',
     'UniXNU-b5q/scripts/b5q_display.py',
     'UniXNU-b5q/scripts/b5q_m2v.py',
+    'UniXNU-b5q/scripts/make-review26-turnip-patch.py',
+    'UniXNU-b5q/patches/tools/b5q-review26-turnip-diagnostics.patch',
     'UniXNU-b5q/patches/tools/b5q-m2v-upstream-turnip-opt-b1.patch',
     'UniXNU-b5q/porting.toml',
     'scripts/b5q-install/pre-ci-v33d.py',
@@ -21,6 +23,7 @@ SOURCES = [
     'scripts/b5q-install/test-review25.py',
     'scripts/b5q-install/test-mesa-prefix.py',
     'scripts/b5q-install/test-m2v-upstream.py',
+    'scripts/b5q-install/test-m2v-mesa-memory.py',
     'scripts/b5q-install/audit-review27.py',
     'tests/b5q-ufs/test-dp-board.py',
 ]

@@ -258,7 +258,12 @@ for signature in [' bool configure(', ' bool enable(', ' bool levels(']:
     assert function(old_phy,signature)==function((P/'B5qDpPhy.h').read_text(),signature)
 for name in ['B5qDpDpu.h', 'B5qDpDisplay.cpp', 'B5qWcnPower.cpp',
              'B5qBtFifo.c']:
-    assert (P / name).read_bytes() == subprocess.check_output(['git', 'show', 'HEAD:UniXNU-b5q/package/' + name], cwd=R), name
+    original = subprocess.check_output(['git', 'show', 'HEAD:UniXNU-b5q/package/' + name], cwd=R)
+    current = (P / name).read_bytes()
+    # Only the explicitly authorized Review28 frame-info/time delta may differ.
+    assert current == original or (name == 'B5qDpDisplay.cpp' and
+        hashlib.sha256(original).hexdigest() == 'd67d7404fb6a5d639de7460b91e908f46866493d0c4d411ed722fb4ea75af586' and
+        hashlib.sha256(current).hexdigest() == '83ba5ceb8a0743ee22a8a855a8d5f02d618395c119581a8566b558724f934a76'), name
 # Review17's H4 diagnostics are allowed; preserve its actual UART/IBS executor.
 old_bt = subprocess.check_output(['git', 'show', 'HEAD:UniXNU-b5q/package/B5qBluetooth.cpp'], cwd=R).decode()
 for signature in ['int clockVote(', 'void rxIrq(', 'void disarmRxWake(', 'void worker(', 'int setRate(']:

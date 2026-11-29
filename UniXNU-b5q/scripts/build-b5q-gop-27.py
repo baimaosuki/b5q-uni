@@ -95,6 +95,14 @@ PROTOTYPES = {
     'create_default_fb_surface': 'void create_default_fb_surface()'}
 # A macOS fixture carries its own prototypes (the reference labels plus the family hooks it implements).
 PROTOTYPES = abi.get('prototypes', PROTOTYPES)
+# The verified 26C5035r slot461 returns bool. Keep its existing PAC name.
+if MACOS:
+    require(slots[461]==(0xfffffe000ac33ae4,0xd3c1), 'Frame-info transport slot ABI changed')
+    PROTOTYPES = dict(PROTOTYPES, finfoSupportIOSharedQueue='bool finfoSupportIOSharedQueue()')
+    abi['methods']=dict(abi['methods'],finfoSupportIOSharedQueue=461)
+    abi['names']=dict(abi['names'])
+    abi['names']['finfoSupportIOSharedQueue']=abi['names'].pop('opaque461')
+
 by_slot = {slot: name for name, slot in abi['methods'].items()}
 PURE_TARGET = int(abi['pure_target'], 16) if 'pure_target' in abi else slots[214][0]
 pure = {i for i, (t, _) in enumerate(slots) if t == PURE_TARGET}

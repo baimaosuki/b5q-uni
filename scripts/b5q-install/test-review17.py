@@ -251,15 +251,14 @@ int main(){B5qBtH4Sink sink{line,now};B5qBtH4Tap t;b5q_bt_h4_tap_init(&t,&sink,n
 old_clock=subprocess.check_output(['git','show','HEAD:UniXNU-b5q/package/B5qDpClock.h'],cwd=R).decode()
 for signature in [' bool update(', ' bool branch(', ' bool disableBranch(']:
     assert function(old_clock,signature)==function((P/'B5qDpClock.h').read_text(),signature)
-# Review27 explicitly authorizes the owner-aware AUX GPIO delta. Keep the
-# exact old/new blob identities rather than dropping the historical red line.
-old_board=subprocess.check_output(['git','show','HEAD:UniXNU-b5q/package/B5qDpBoard.h'],cwd=R)
-new_board=(P/'B5qDpBoard.h').read_bytes()
-assert new_board==old_board or (
-    hashlib.sha256(old_board).hexdigest()=='f88423249714f7416629b681768900a7849a0a7846c10ae872f43c074b45ca6c' and
-    hashlib.sha256(new_board).hexdigest()=='49d262b11de8a55d42200ad57e65d95bcdadf22c09dc3c93a7da1f8b57f8ba91')
-for name in ['B5qDpDisplay.cpp']:
-    assert (P / name).read_bytes() == subprocess.check_output(['git', 'show', 'HEAD:UniXNU-b5q/package/' + name], cwd=R)
+# Review28 qualifies only these two exact authorized deltas; every other
+# red line and full-file identity remains checked.
+for name,old_sha,new_sha in [
+ ('B5qDpBoard.h','49d262b11de8a55d42200ad57e65d95bcdadf22c09dc3c93a7da1f8b57f8ba91','9b4901336fe68190bd28b4360c56f0811e4528419245f4167fa181db9b48195d'),
+ ('B5qDpDisplay.cpp','d67d7404fb6a5d639de7460b91e908f46866493d0c4d411ed722fb4ea75af586','83ba5ceb8a0743ee22a8a855a8d5f02d618395c119581a8566b558724f934a76')]:
+ old=subprocess.check_output(['git','show','HEAD:UniXNU-b5q/package/'+name],cwd=R)
+ new=(P/name).read_bytes()
+ assert new==old or (hashlib.sha256(old).hexdigest()==old_sha and hashlib.sha256(new).hexdigest()==new_sha),name
 # Review26 establishes DP_PHY_MODE before the first AUX transaction. Normalize
 # that exact authorized delta only, preserving the rest of this PHY byte check.
 old_phy=subprocess.check_output(['git','show','HEAD:UniXNU-b5q/package/B5qDpPhy.h'],cwd=R).decode()

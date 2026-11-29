@@ -19,16 +19,21 @@ h=r'''
 #include "B5qDpBoard.h"
 using namespace B5qDp;
 struct Io {
- uint32_t cfg[2]{},out[2]{};bool stuck=false,failEnable=false;unsigned elapsed=0;
+ uint32_t cfg[2]{},out[2]{};bool stuck=false,failEnable=false,sticky=false;unsigned elapsed=0;
  std::vector<std::tuple<unsigned,unsigned,uint32_t>>writes;
  unsigned index(unsigned pin){assert(pin==180||pin==183);return pin==183;}
  uint32_t gpioRead(unsigned pin,unsigned off){unsigned i=index(pin);assert(off==0||off==4);
   if(!off)return cfg[i];return (out[i]&~1u)|uint32_t(stuck?1:((cfg[i]&0x200)&&(!(cfg[i]&0x800u)||(cfg[i]&0x1000u))?((out[i]>>1)&1u):1));}
  void gpioWrite(unsigned pin,unsigned off,uint32_t value){unsigned i=index(pin);assert(off==0||off==4);
-  if(off)out[i]=value&~1u;else if(failEnable&&pin==183){failEnable=false;return;}else cfg[i]=value;writes.emplace_back(pin,off,value);}
+  if(off)out[i]=value&~1u;else if(failEnable&&pin==183){if(!sticky)failEnable=false;return;}else cfg[i]=value;writes.emplace_back(pin,off,value);}
  void delay(unsigned us){elapsed+=us;}
 };
-int main(){unsigned cases=0;std::mt19937 rng(0x180183);
+int main(){
+ {Io io;io.cfg[0]=io.cfg[1]=0x0a00;io.out[0]=0x10;io.out[1]=0x20;const auto before=io;
+  io.failEnable=io.sticky=true;AuxPins p;assert(!p.begin(io,true)&&!p.owned);
+  for(unsigned i=0;i<2;i++)assert(io.cfg[i]==before.cfg[i]&&io.out[i]==before.out[i]);
+  io.failEnable=false;assert(p.begin(io,true)&&p.end(io));}
+unsigned cases=0;std::mt19937 rng(0x180183);
  // Before APSS ownership, the output latch changes but the input stays high.
  {Io io;io.cfg[0]=0x0a00;io.gpioWrite(180,4,0);assert(io.gpioRead(180,4)&1u);
   io.gpioWrite(180,0,0x1a00);io.gpioWrite(180,4,0);assert(!(io.gpioRead(180,4)&1u));}

@@ -89,5 +89,5 @@ for name in ['tu_device.cc','tu_knl_darwin.cc']:
       return vk_errorf(dev, collected, "NativeAdreno import: stage=retired-reap");
    }''')
  changes.append((rel,before,text))
-a.out.write_text(''.join(''.join(difflib.unified_diff(old.splitlines(True),new.splitlines(True),fromfile='a/'+name if old else '/dev/null',tofile='b/'+name))for name,old,new in changes))
+a.out.write_text(''.join('diff --git a/'+name+' b/'+name+'\n'+('new file mode 100644\n' if not old else '')+''.join(difflib.unified_diff(old.splitlines(True),new.splitlines(True),fromfile='a/'+name if old else '/dev/null',tofile='b/'+name))for name,old,new in changes))
 print('Generated',a.out)

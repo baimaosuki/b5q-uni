@@ -1,0 +1,441 @@
+{
+  "review": "review28",
+  "status": "HOST_VERIFIED_PENDING_HARDWARE",
+  "hardware_verified": false,
+  "local_only": true,
+  "base_commit": "0523038a59c2f649edaacaf2d36e1d2169a535dd",
+  "findings": {
+    "1": {
+      "verdict": "CONFIRMED",
+      "finding": "Both backends lack per-swap completion time and advertise no frame-info. Direct writes to0x108 are DISPROVED as a safe fix by paired VBL ABI and supplied reference; use frozen confirmed-swap time and classic frame-info transport instead.",
+      "line_evidence": [
+        {
+          "path": "UniXNU-b5q/patches/tools/b5q-review28-swap-completion.patch",
+          "line": 65,
+          "text": "+        pendingSwapTime=confirmedTime;"
+        },
+        {
+          "path": "UniXNU-b5q/package/B5qDpDisplay.cpp",
+          "line": 233,
+          "text": "     self->forget(r);self->retired++;self->pendingSwapTime=a.time?a.time:mach_absolute_time();"
+        },
+        {
+          "path": "UniXNU-b5q/scripts/build-b5q-gop-27.py",
+          "line": 100,
+          "text": "    require(slots[461]==(0xfffffe000ac33ae4,0xd3c1), 'Frame-info transport slot ABI changed')"
+        },
+        {
+          "path": "artifacts/b5q-review28-local/C2-original-ABI.disasm.txt",
+          "line": 51,
+          "text": "0xfffffe000ac2e654: stp x20, x9, [x19, #0x108]"
+        },
+        {
+          "path": "artifacts/b5q-review28-local/C2-original-QuartzCore.disasm.txt",
+          "line": 111,
+          "text": "0x18df30a30: str x0, [x19, #0x28]"
+        }
+      ]
+    },
+    "2": {
+      "verdict": "CONFIRMED",
+      "finding": "Persistent enable failure bypasses restoration and leaves owned true; transient mock self-clears and misses it.",
+      "line_evidence": [
+        {
+          "path": "UniXNU-b5q/package/B5qDpBoard.h",
+          "line": 43,
+          "text": "   owned=false;return false;"
+        },
+        {
+          "path": "tests/b5q-ufs/test-dp-board.py",
+          "line": 33,
+          "text": "  io.failEnable=io.sticky=true;AuxPins p;assert(!p.begin(io,true)&&!p.owned);"
+        }
+      ]
+    },
+    "3": {
+      "verdict": "CONFIRMED",
+      "finding": "Both CBNVRAM worker callbacks allocate65552B on stack; use cleared heap memory with ENOMEM and zeroize after leave.",
+      "line_evidence": [
+        {
+          "path": "UniXNU-b5q/package/B5qBtRootKeys.c",
+          "line": 116,
+          "text": "    *actual=0;unsigned char *data=calloc(1,BOND_MAX+HEADER);if(!data)return ENOMEM;int result=ENOENT;"
+        },
+        {
+          "path": "UniXNU-b5q/package/B5qBtRootKeys.c",
+          "line": 131,
+          "text": "    leave(d,l);wipe(data,BOND_MAX+HEADER);free(data);pthread_mutex_unlock(&key_lock);return result;"
+        },
+        {
+          "path": "UniXNU-b5q/package/B5qBtBond.m",
+          "line": 27,
+          "text": "    size_t length=0;int rc=b5q_bt_bond_read(bytes,65536,&length);"
+        }
+      ]
+    },
+    "4": {
+      "verdict": "CONFIRMED",
+      "finding": "Any of three failed property allocations leaks successful peers on early false return.",
+      "line_evidence": [
+        {
+          "path": "UniXNU-b5q/package/B5qUfs/B5qUfs.cpp",
+          "line": 259,
+          "text": "  if(!protocol||!location||!connection){OSSafeReleaseNULL(connection);OSSafeReleaseNULL(location);OSSafeReleaseNULL(protocol);return false;}protocol->setObject(\"Physical Interconnect Location\",location);protocol->setObject(\"Physical Interconnect\",connection);setProperty(\"Protocol Characteristics\",protocol);location->release();connection->release();protocol->release();"
+        }
+      ]
+    },
+    "5": {
+      "verdict": "DISPROVED",
+      "finding": "Missing optional Turnip hooks are guarded before call; no unconditional null-symbol call found. Profiled autotune exists in actual85fda Mesa. Exact-height/trim/SurfaceGen capabilities remain partly absent; no100percent hardware/performance claim.",
+      "line_evidence": [
+        {
+          "path": "artifacts/b5q-review28-local/prepared/drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm",
+          "line": 7087,
+          "text": "   if(setDontCare) nmb_device_set_turnip_store_dontcare_hook(gDevice,setDontCare);"
+        },
+        {
+          "path": "artifacts/b5q-review28-local/prepared/drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm",
+          "line": 7089,
+          "text": "   if(querySurfaceGen) nmb_device_set_turnip_surface_gen_hook(gDevice,querySurfaceGen);"
+        },
+        {
+          "path": "artifacts/b5q-review28-local/mesa-audit/tu_autotune.cc",
+          "line": 289,
+          "text": "            algo = algorithm::PROFILED;"
+        }
+      ]
+    },
+    "6": {
+      "verdict": "CONFIRMED",
+      "finding": "Cache key excludes board deltas. Prefix/runtime checks reject examined legacy/stray-source cases, but runtime_source_id omits .ll shaders and runtime_reusable checks only the resulting Metal stamp: changing scanout_convert.ll in scratch leaves the stamp unchanged. Audit only; workflow unchanged.",
+      "line_evidence": [
+        {
+          "path": ".github/workflows/b5q-p0-p5.yml",
+          "line": 86,
+          "text": "          key: ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v1-${{ hashFiles('UniXNU/scripts/data/adreno-compiler-inputs.json', 'UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/components.toml', 'UniXNU-b5q/patches/tools/b5q-turnip-oneui.patch') }}-${{ github.run_id }}-${{ github.run_attempt }}"
+        },
+        {
+          "path": "UniXNU-b5q/scripts/b5q_display.py",
+          "line": 140,
+          "text": "            path.suffix in ('.h','.mm','.cpp','.rs','.patch')):"
+        },
+        {
+          "path": "scripts/b5q-install/test-review28.py",
+          "line": 45,
+          "text": "    assert b5q_display.runtime_source_id(t)==stamp"
+        }
+      ]
+    }
+  },
+  "commit_performed": false,
+  "push_performed": false,
+  "CI_triggered": false,
+  "ESP_created": false,
+  "phone_accessed": false,
+  "protected70_unchanged": true,
+  "protected_sha256": {
+    ".github/workflows/b5q-batch1-final.yml": "31eed607989e11281f5afd7ff682189bbc6f838371a7e72f222e5c4fd17a8ea4",
+    ".github/workflows/b5q-data-mount-fix.yml": "3bafcaeb2d2d40ad096e95b9d1c050ae1bbf0593b9f6f1b13531d6e73b8117bd",
+    ".github/workflows/b5q-diagnostics.yml": "0fc363ae7ae658eba64f8a5b82ce4f7627ec37c9e5a0b4f44db1fb55a4fd9ada",
+    ".github/workflows/b5q-firmware.yml": "e7483ca515dcff340e69b8982509a383af6cab70e5513d86fd199ca1a0d8561b",
+    ".github/workflows/b5q-install-seed.yml": "dfb104f630eeffd04869f8ef1b0701081d08ea7794182751fdded66b9557b85e",
+    ".github/workflows/b5q-macos-only-userdata.yml": "c1da4000587416ec196b435050423e617fa573763a7c4128b468d1854a743867",
+    ".github/workflows/b5q-new-batch2.yml": "f32153854d48463c9d0927be685cf331719b892630666099954a5e1c2f201bc8",
+    ".github/workflows/b5q-p0-p5.yml": "b7969518de2628810439d0b7456933b7815f1fa10174ef09619dc5bab4f0c11c",
+    ".github/workflows/b5q-runtime.yml": "e7f9ad5ae7e38b480bdc14b838c755ac290ecd28e5dec81fb9adceb284559674",
+    ".github/workflows/b5q-stage123.yml": "5359d54b38a730d3fe9a957f7f8777ec74fece83c09f8f2049043b552bccfe76",
+    ".github/workflows/b5q-storage-tests.yml": "c040bd74acfb5c4ce8b22952cd7d272c1f1c4ea5ebdfc1da2a58b68c4bbcc267",
+    ".github/workflows/b5q-v24-package.yml": "7309aeefd35c6eba7ea43eaa5f5fe9f8ae8d9e50014de35d9701f6f39f162c8b",
+    ".github/workflows/b5q-v25-incremental.yml": "74aa19315479fb5513532e4ac7d61dc07d998b40067e799ff4184e091591d62f",
+    ".github/workflows/b5q-v26-incremental.yml": "26b5a31ce7a605b9dd754eba4d1d8be24a5fd1f1775aefc875757c5569ffbe7a",
+    ".github/workflows/b5q-v27-incremental.yml": "4c9cd46a56ae18860e60ddfe8f39015e1b60be15271768492c3f2de4091dfe4b",
+    ".github/workflows/b5q-v29-incremental.yml": "2f1efffdda93497fd864e3a2c67a7c4db907be88132a1057a7fba4a9fcf82a98",
+    ".github/workflows/b5q-v31-incremental.yml": "7e5706ed5bb4e8396cd48178c53bb39c3c9557d47ae75f69c343612387433b1d",
+    ".github/workflows/b5q-v32-incremental.yml": "b5276607d5f8c56a46b85bd6e77ef20be9d20ce0f95d8d755901846354ae9489",
+    ".github/workflows/b5q-v33-incremental.yml": "91fe48a46990c4647dfd01998dc4a329340d09b2e3ff515cf8cf01d8d69fa2d8",
+    "UniXNU-b5q/board.toml": "db7b02ca1e4c3d6a591304e863e5d5e08415c2aa3dd6e5fae18d649d045f5dc4",
+    "UniXNU-b5q/package/B5qBtFifo.c": "ec31af0fb349f14e1ae14734318772afa551d828c7197caaf04e0d19e07fac35",
+    "UniXNU-b5q/package/B5qUsbInputs.h": "676e88f1b5cb9e0af19e6e819b5ea0d438c2e01d7ce3542769936b0c50503c89",
+    "UniXNU-b5q/package/B5qWcnPower.cpp": "81a6ed3e6e95fa2b6799ff244b1b792182ef0d95dc666f3ec4eb9b8aa19d4999",
+    "UniXNU-b5q/patches/xnu/series": "40339cfe6b2339fc509f3a6695ac84e04cab81b527962cb700e78a939166f3df",
+    "UniXNU-b5q/scripts/usb-dual-bindings-26C5035r.json": "9e30f96b7ad59b9ec7ea4430bf970a000090db9ff705f17123e85d582b4a83e3",
+    "UniXNU-b5q/scripts/usb-xhci-26C5035r.json": "c6d7ad3855b213b794b11f5a6efc4922cc957cf6285e000ad69dac7ab661946b",
+    "patches/uefi-b5q/0001-b5q-unixnu-ram-handoff.patch": "43c51bbead53526f26382241919c11bfe216c9d58cb09050139cfcc9f593dff0",
+    "patches/uefi-b5q/0002-b5q-live-high-memory.patch": "d13b20221621b90659a7856e71b38cb45d19281e023614381583b84adea332f1",
+    "patches/uefi-b5q/0003-b5q-usb-dma.patch": "5f970100790e8a5b6db35368030d103f0c3a95dc1f040eb5a1ab0304722e29e5",
+    "patches/uefi-b5q/0004-darwinboot-b5q-usb-dma.patch": "6092ce105950de175dfcf8e9f943a67867e39c0d63107afc2b645aa079bd5c29",
+    "patches/uefi-b5q/0005-b5q-physical-esp.patch": "45539390db2142e460c12c9d71b56f79cca88922976bac29096feb6b0aa4da11",
+    "patches/uefi-b5q/0006-unixnu-ramdisk-direct-decompress.patch": "ee152149bf5395e97987de7f9e1587c8a5fec78da64ad25fb416feb416ba68b1",
+    "patches/uefi-b5q/0007-b5q-pcie-dma.patch": "dce6f36095313a036668000f3875af40a77c53c4e6736468af6c2f6f55a1cd89",
+    "patches/uefi-b5q/0008-darwinboot-b5q-pcie-dma.patch": "775e3b5abac97184933a8211eef2b0511fa49ea67fb02615f9f3ce9884faa873",
+    "patches/uefi-b5q/0009-b5q-media-dma.patch": "b41f5d54e4fc03f3b72bdfa300c3d81a0bf3ac8a184e5bf659fcfef7538701b6",
+    "patches/uefi-b5q/0010-darwinboot-b5q-media-dma.patch": "00f6e3dbecd897b5d7d54b182b0ab7a3d3bc522b1f1e81bafff19cda942fdd15",
+    "patches/uefi-b5q/0011-b5q-dp-splash-tail.patch": "07316f6c87fe7f66d8bdf0b44ac7c1217fa6525c20d74a0d201354c4c8705118",
+    "patches/uefi-b5q/0012-darwinboot-b5q-dp-tail.patch": "7166412b0aa62093c6dc68fc4c38d810fbecf4d1b5dddd29aa860267655dae1d",
+    "patches/uefi-b5q/0013-b5q-reserved-dma-guards.patch": "22249582ec46dc5df2bcac9aa50ea73fb3667808961dbff930ee679e369ade62",
+    "patches/uefi-b5q/0014-b5q-dma-unprivileged-wbis.patch": "8111a4c0639fb89c117cc10d63eb86584e0c63f015d692923f9389f3305075e9",
+    "patches/uefi-b5q/0015-b5q-usb-map-lifetime.patch": "572961ee673fb0b0b2184bf52427208bd97e94e903d5a3c40f2ce42c330d54d0",
+    "patches/uefi-b5q/0016-darwinboot-dma-order-inputs.patch": "1a5354301eb37a2347e98d6ca7cca670c6b201a1f973e689e0b5230ca025b316",
+    "patches/uefi-b5q/0017-b5q-dma-attach-flush.patch": "663c3e010f6409a2ec298a5b656a080243a02c47dea52a3ffb2647fbb8934d7e",
+    "patches/uefi-b5q/0018-darwinboot-usb-coverage.patch": "f1cd6bdb914f974e35d746c86ff9eecfee62c45fb921881ba5f1cbad36bd29f1",
+    "patches/uefi-b5q/0019-b5q-pcie-64m.patch": "90030fd213f8f8ed38a840c5d1de40c96da39dff85eaa3835864bfcfd790832a",
+    "patches/uefi-b5q/0020-darwinboot-pcie-64m.patch": "53584fb8d71284971aab718ebea51c34fa6a557ea744a0510375bd01311f17d8",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/DeviceBuild.py": "621c23af3706fb0a50759ac935f9601d11e8e4d024d1585848b7f9cfa3c1bd28",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/B5qHandoffDxe.c": "ea445a783a57523172b92c1ff54a3ac1fac7058f877762c5b743c8ac93d2f73d",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/B5qHandoffDxe.inf": "ae88b0a0ff6ac8e97043799d8ba1d78fc10f88e007d49b24276c332db4c1c2ec",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/DpDma.c": "e2db8a0f2dea26c4f3f284b356694e6fc22de69b35c2ae37186c26cc904d2e05",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/MediaDma.c": "3f0ed80ac2b460192938c8c9d3f13890a6228cdda280f25334f29b7fe2eb218a",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/PcieDma.c": "9adf46d4715ce402cb2b5e504e34e8a92d8c0b4c6f5b22d4b315c56904d8cce4",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/PcieDmaTables.h": "325740f2c1ef3f4204c8ac3373d22677479d36322a81c3e75a256905df5d58d7",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/UsbDma.c": "938150bcfcab68bde313d4a55eb2b8b3b1c8ce0d194d855106fe12d79578f551",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/UsbDmaTables.h": "9ebedcef081a3a7131517103aae2f71e87af0a8ba2d59b4629680de03447ee9b",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Include/APRIORI.inc": "403fdd1d2abcc4ef3988f2d05b5de5a89e73957a86d6922511e2346af1829517",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Include/B5qDpDma.h": "6ed7661423604bee46397903ee1223e220140f3df374d27503aaa8086da7d802",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Include/B5qMediaDma.h": "ec2bb043be6ff945be72a2c93a8353ad9906905f0cd40c2c5020e7e1ea791875",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Include/B5qPcieDma.h": "8b40a4490e0ff0461d2a9ce0fc1ae3ac5eb88d5123cb01fc16a82a05ba0e24d3",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Include/B5qReservedMemory.h": "baed80a61a455d386b6dde580e46cb37da37f77f37683b9ac034bb01d20b2489",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Include/B5qUsbDma.h": "4ad183ccfa342cf2602fcb3c69dc1d23803ca34232c6f9f18400f42d1caf5def",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Include/DXE.inc": "bfc8aabcf3b162093b6f8e15cb27529bd0dc60e06e65b63ef858de1a801ab8a3",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Include/RAW.inc": "1bbc5f56c2cf2e427f64c04829b755e7dfe2a9f45a2260d7bd14e3385cf7008d",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Library/ConfigurationMapLib/ConfigurationMapLib.c": "bd5e595e31933e337d22e4cd52bf24944eebe2a7172e551f5187f2b0af3fb83b",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Library/ConfigurationMapLib/ConfigurationMapLib.inf": "d43514ac5ee1f0758fe3bec0e73c5ff2f4f9b31e0d3546377c54e9214cc6a7b7",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Library/MemoryMapLib/MemoryMapLib.c": "aa80b16e1c68b088f38d554bbb9b06a04c117e9ad5bc66cda9d675865bee3247",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/Library/MemoryMapLib/MemoryMapLib.inf": "159424f05f845ecb993029636bd30ac167784697855a654bf95c7a202a3378ae",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/b5q.dec": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/b5q.dsc": "ae7f35e03accc44f56738e03a322fd2ba57fa5f051eedd5569b69da4db9a70aa",
+    "uefi-b5q/Platforms/Samsung/b5qPkg/b5q.fdf": "c49811d33a7e43d441898c8c582ca19aa17bf12ea0bd3a8191bbbe58723fed6c"
+  },
+  "kernel_args_bytes": 1023,
+  "original_arm64e_C2": {
+    "architecture": "arm64e",
+    "OS_build": "26C5035r",
+    "source_mapping_sha256": {
+      "inputs/macos-27.3-26C5035r/shared-cache/dyld_shared_cache_arm64e.03": "bc161753855e6f9646b5c1ef38c62c958e72e3bc34ec967c77c7372a7b3c3863"
+    },
+    "disassembly": "artifacts/b5q-review28-local/C2-original-QuartzCore.disasm.txt",
+    "sha256": "1bc37672ac0af97f3f6aae819feb834bd0f598bf77f94f79e4e13f861f28df56",
+    "symbol": "__ZNK2CA6Render17DisplayableObject11did_displayEjddd",
+    "symbol_address": "0x18df3087c",
+    "finding": "Zero presentation time converts to host time zero and the store branch skips the slot-state CAS; the same zero-time branch remains eligible on a later callback. Original binary behavior, not physical b5q telemetry."
+  },
+  "before_source_sha256": {
+    "UniXNU-b5q/package/B5qDpBoard.h": "49d262b11de8a55d42200ad57e65d95bcdadf22c09dc3c93a7da1f8b57f8ba91",
+    "UniXNU-b5q/package/B5qDpDisplay.cpp": "d67d7404fb6a5d639de7460b91e908f46866493d0c4d411ed722fb4ea75af586",
+    "UniXNU-b5q/package/B5qBtRootKeys.c": "301e4fb16ea7ad6de7d19f48bc6d1fe13092aba37d865601f7312de27a325640",
+    "UniXNU-b5q/package/B5qUfs/B5qUfs.cpp": "8a5e3fdb12b8a27c69f4ef285323112477ae7cd5da45856252211ab855b9b4ca",
+    "UniXNU-b5q/scripts/b5q_display.py": "67ff989d3ae7f4169cd2ab98d53a5c26bff7177889f82c10b1d62dee18ac879e",
+    "UniXNU-b5q/porting.toml": "0613127e53db7264c06e2137f0a74321c7348c9c400d7830d0275de4d52dfd38",
+    "scripts/b5q-install/test-review16.py": "7b72279b12b4b18b2cb18d057fe84008d47a1557e43ae9be50d18ac8e18da940",
+    "scripts/b5q-install/test-review17.py": "3a735f3ad24431d73d9e1dcbfa8009767154230602532c591128c5cf13c959a5",
+    "tests/b5q-ufs/test-dp-board.py": "1aa6b579bc863b35b08f039b22f8d9984b5da0c3d1f247c3dc5029f95a7fda59",
+    "tests/b5q-ufs/review26-bt-bonds.c": "0490618a1d040313065365e9bbdf9f726a69562f1c760c5e9d1771b40895f32f",
+    "scripts/b5q-install/pre-ci-v33d.py": "3b936b1500c7b0a9ac0eb11cabb201b864f2ed5eeac3156517b22ee5f77382e9"
+  },
+  "source_paths": [
+    "UniXNU-b5q/package/B5qDpBoard.h",
+    "UniXNU-b5q/package/B5qDpDisplay.cpp",
+    "UniXNU-b5q/package/B5qBtRootKeys.c",
+    "UniXNU-b5q/package/B5qUfs/B5qUfs.cpp",
+    "UniXNU-b5q/patches/tools/b5q-review28-swap-completion.patch",
+    "UniXNU-b5q/scripts/b5q_display.py",
+    "UniXNU-b5q/scripts/build-b5q-gop-27.py",
+    "UniXNU-b5q/porting.toml",
+    "scripts/b5q-install/pre-ci-v33d.py",
+    "scripts/b5q-install/test-review15.py",
+    "scripts/b5q-install/test-review16.py",
+    "scripts/b5q-install/test-review17.py",
+    "scripts/b5q-install/test-review26.py",
+    "scripts/b5q-install/test-review28.py",
+    "scripts/b5q-install/audit-review28.py",
+    "tests/b5q-ufs/test-dp-board.py",
+    "tests/b5q-ufs/test-dp-display.py",
+    "tests/b5q-ufs/review26-bt-bonds.c",
+    "UniXNU-b5q/patches/tools/b5q-review26-turnip-diagnostics.patch",
+    "UniXNU-b5q/scripts/make-review26-turnip-patch.py",
+    "scripts/b5q-install/audit-review27.py",
+    "scripts/b5q-install/test-m2v-mesa-memory.py",
+    "scripts/b5q-install/test-mesa-prefix.py"
+  ],
+  "source_sha256": {
+    "UniXNU-b5q/package/B5qDpBoard.h": "9b4901336fe68190bd28b4360c56f0811e4528419245f4167fa181db9b48195d",
+    "UniXNU-b5q/package/B5qDpDisplay.cpp": "83ba5ceb8a0743ee22a8a855a8d5f02d618395c119581a8566b558724f934a76",
+    "UniXNU-b5q/package/B5qBtRootKeys.c": "1ad4caba23b82dd01cdb280176435ca705ff05fd8ca6d7c3b2b17546c59b0b14",
+    "UniXNU-b5q/package/B5qUfs/B5qUfs.cpp": "d09af0ebce53ab0eb43bc8a405baa0394d211357271fc28e5c60282ec7062305",
+    "UniXNU-b5q/patches/tools/b5q-review28-swap-completion.patch": "afcf2bddc9232cafb31fde6dd13ee7a93f2059579bad130ed5da62d7590274b3",
+    "UniXNU-b5q/scripts/b5q_display.py": "8b71c685f0cbaf3e4d70272be1d937144a1fa78f7e30a002ef4b90694854a003",
+    "UniXNU-b5q/scripts/build-b5q-gop-27.py": "ac3867658cc13315d68783c29f3c568c3fc8043f3ffdba1a8f0a84d269c8c900",
+    "UniXNU-b5q/porting.toml": "4917a95ccb87755092d16c6890632429335181006bbef56d0c0ead8e0377df08",
+    "scripts/b5q-install/pre-ci-v33d.py": "884d63921dbec5fc5a54602abde00ee852b27ed59f0ae6bd17a560040377baf1",
+    "scripts/b5q-install/test-review15.py": "43c3fe7c3ee5998b2b495866ca756093f5fce7c037cd5ae6f168e1438cbc7092",
+    "scripts/b5q-install/test-review16.py": "2faa643e614b0e16e7546da690a110784848cb563611f8f9e9e6d6998300c0c7",
+    "scripts/b5q-install/test-review17.py": "6f9a6ab510a41a9b0e658f3aa7324e23c2c23df1cf29a701bd79f1c239fade07",
+    "scripts/b5q-install/test-review26.py": "8b89665f7ca8c23fd6c8afa3f6a4701f5f10d369f91ea329bbda73aef00a2132",
+    "scripts/b5q-install/test-review28.py": "bdc2fd891e053accfe16488174b58d4cf03790ef24d9a4766ba535041185148b",
+    "scripts/b5q-install/audit-review28.py": "ad183c3ee1e941d583f000ea8021d9e4d2c922f5bc1d9c7704ce60c01f678b4d",
+    "tests/b5q-ufs/test-dp-board.py": "fd677a7c606ba55af8c40c511b239d9032533659d22b2f3fa77eb58a91b17b64",
+    "tests/b5q-ufs/test-dp-display.py": "7f22154c23fffea16f1ac23eee990f761f2b99754c08c16830cab0aa752f6739",
+    "tests/b5q-ufs/review26-bt-bonds.c": "313a3a5ae6fcf89fb2f0bed793500d92ebf72ea141810d03dbe4131bb1f867c9",
+    "UniXNU-b5q/patches/tools/b5q-review26-turnip-diagnostics.patch": "a40712108ade68bf7ab4d932a96b1391725cfe8701a38169c2197f532c4d1954",
+    "UniXNU-b5q/scripts/make-review26-turnip-patch.py": "b79ea7ed396d8b7715bdcf78b46f9b2e0ccee4f8e4492e4b9111f3c352449c08",
+    "scripts/b5q-install/audit-review27.py": "6cdac685ef313600e02c306a2a6d0016f81fe39e07a6bda70c7c495b35d6e806",
+    "scripts/b5q-install/test-m2v-mesa-memory.py": "5d4a8f3d33313e8717e0ac8ce7bfa21c94da345707d79acf2f6df3f3d3b94834",
+    "scripts/b5q-install/test-mesa-prefix.py": "ee635456a4072b83079e2b09d17b8b439898d9fff62a4b83b94810e8cbf6f2d4"
+  },
+  "gates": {
+    "full_pre_ci": {
+      "passed": true,
+      "checks": 50,
+      "path": "artifacts/b5q-review28-local/gates/v33d-local-gates.json",
+      "sha256": "2d6f24bacb7a86d91794c76c243a0e302706d532ad7373d554811220c0ef2665",
+      "log": "artifacts/b5q-review28-local/pre-ci-final.log"
+    },
+    "focused": {
+      "checks": 16,
+      "path": "artifacts/b5q-review28-local/gates/review28-tests.json",
+      "sha256": "a1674ec660e66da3f01f126218cb0f597d8dc0c6632b29b78e0669c017ab5fae"
+    },
+    "DP": {
+      "groups": 26,
+      "receipt": "artifacts/b5q-p5-work/local-regression/report.json",
+      "sha256": "7f29d314702626f4ff6b57c5b24dc2cad703260de9ccbba5c97352cc479cd6e2"
+    },
+    "target": {
+      "slots": 483,
+      "receipt": "artifacts/b5q-p5-work/target/report.json",
+      "sha256": "c694b5831387000becd6e0ecd7590818ff534b569e2fd1bab4e5beb4d46d46f3"
+    },
+    "XNU_patches": {
+      "passed": true,
+      "count": 147,
+      "receipt": "UniXNU-b5q/reports/xnu-patch-application.json",
+      "sha256": "eb3c4f2d5e1e56e57d783f5614069990f1828f6001f91fc10bf7e97b5b6a7352"
+    },
+    "current_source_gate": {
+      "passed": true,
+      "checks": 22,
+      "receipt": "artifacts/b5q-review28-local/gates/local-gates.json",
+      "sha256": "d977ea517a7d2bb39d9582ff44fba0ddb044746bb319e3dbf59c8e31f565176f"
+    },
+    "Mesa_prefix": {
+      "passed": true,
+      "checks": 13,
+      "receipt": "artifacts/b5q-review28-local/gates/mesa-prefix-tests.json",
+      "sha256": "3db0cc2a73c4a425f667ae6c8ac9ebb467eebe72a3271b8ea40d384d13e09303"
+    },
+    "memory": {
+      "passed": true,
+      "checks": 10,
+      "receipt": "sources/b5q-m2v-sync/mesa-memory/results.json",
+      "sha256": "69ffdf1fbcdcd647e05a4bfc7205fd6775c1bf00bcba5162dc682a63a8f7ae93"
+    }
+  },
+  "minimum_future_rebuild": [
+    "NativeLegacyDisplay.o",
+    "B5qDpDisplay.o",
+    "B5qDpLink.o (AuxPins template)",
+    "B5qUfs.o",
+    "QcaBTType0.dylib (B5qBtRootKeys.c)",
+    "Mesa/Turnip complete patch identity validation and incremental libvulkan_freedreno build/link as required by qualified inputs",
+    "Recompute Metal component identity; rebuild/reseal NativeAdrenoMetal owner addon and its trust records",
+    "kernel relink and payload"
+  ],
+  "reusable": [
+    "Unchanged XNU core",
+    "Adreno740 archive",
+    "Source-qualified Mesa/Ninja object and Rust/Cargo caches; no unconditional old Vulkan library or Metal addon reuse",
+    "UEFI/boot firmware",
+    "qualified Data seed"
+  ],
+  "cache_followup_plan": "Bind .ll AIR shaders, runtime/bridge builder inputs and Mesa pin/patch identity into board addon reuse identity before claiming complete cache coverage; no workflow change in this review.",
+  "GPU_followup_plan": "OPT-A1: optional hook ABI + fence-retired BO trim only; OPT-C: exact source-qualified FDL height delta with modifier/compression/layout tests. Both require separate scope and physical performance validation.",
+  "scope_limits": [
+    "No device evidence validates a three-frame stall on this b5q; original ABI/source defects are confirmed, physical C2 correction remains pending.",
+    "Do not write VBL pair0x108/0x110 merely to synthesize a presentation timestamp; confirmed per-swap completion is used.",
+    "The five explicitly named Review27 diagnostic-patch packaging fixes are now adopted in the Review28 source scope.",
+    "Local checks do not claim a full ARM Mesa library build; retained caches must pass current input identity before reuse."
+  ],
+  "adopted_payload_blocker": {
+    "CI_run": 46253047437,
+    "first_error": "Unrecorded Mesa source changes: src/freedreno/vulkan/b5q_darwin_memory_log.h",
+    "source_paths": [
+      "UniXNU-b5q/patches/tools/b5q-review26-turnip-diagnostics.patch",
+      "UniXNU-b5q/scripts/make-review26-turnip-patch.py",
+      "scripts/b5q-install/audit-review27.py",
+      "scripts/b5q-install/test-m2v-mesa-memory.py",
+      "scripts/b5q-install/test-mesa-prefix.py"
+    ],
+    "before_sha256": {
+      "UniXNU-b5q/patches/tools/b5q-review26-turnip-diagnostics.patch": "b0100fe4f520ab2ffcb1ab571c0c3a8aa5e2d85867ff1acbe22b647024db596e",
+      "UniXNU-b5q/scripts/make-review26-turnip-patch.py": "3014a5e72f12924a26db4c03fcf05e8298060c0f7aaef652efe4f3624675bb90",
+      "scripts/b5q-install/audit-review27.py": "ac8a5aa6a6fd399ab740d915a3825c421cdb4d93e73822933f2b3344c62b908b",
+      "scripts/b5q-install/test-m2v-mesa-memory.py": "23b9e26ff2c4863a859e7fdca4b85f4cc69eda991343b9a4805ae4486b7e900a",
+      "scripts/b5q-install/test-mesa-prefix.py": "39daf1234c0f985807c9c34b289576abfdc2873b98f757294ca9f1adac110ed2"
+    },
+    "source_sha256": {
+      "UniXNU-b5q/patches/tools/b5q-review26-turnip-diagnostics.patch": "a40712108ade68bf7ab4d932a96b1391725cfe8701a38169c2197f532c4d1954",
+      "UniXNU-b5q/scripts/make-review26-turnip-patch.py": "b79ea7ed396d8b7715bdcf78b46f9b2e0ccee4f8e4492e4b9111f3c352449c08",
+      "scripts/b5q-install/audit-review27.py": "6cdac685ef313600e02c306a2a6d0016f81fe39e07a6bda70c7c495b35d6e806",
+      "scripts/b5q-install/test-m2v-mesa-memory.py": "5d4a8f3d33313e8717e0ac8ce7bfa21c94da345707d79acf2f6df3f3d3b94834",
+      "scripts/b5q-install/test-mesa-prefix.py": "ee635456a4072b83079e2b09d17b8b439898d9fff62a4b83b94810e8cbf6f2d4"
+    },
+    "packaging_only": true,
+    "generated_CPP_byte_identical": true,
+    "receipt": "artifacts/b5q-review28-local/gates/diagnostic-release-blocker-tests.json",
+    "sha256": "44bda62255401fec911a014d1469db278ba7a86e05e7effef01986cf36f5cb7f"
+  },
+  "all_requested_work_complete": true,
+  "release_eligible": true,
+  "local_gate": {
+    "receipt": "artifacts/b5q-review28-local/gates/v33d-local-gates.json",
+    "receipt_sha256": "2d6f24bacb7a86d91794c76c243a0e302706d532ad7373d554811220c0ef2665"
+  },
+  "release_scope_preflight": {
+    "read_only": true,
+    "missing_metadata_fields": [],
+    "tested_dirty_inputs_outside_audit": [],
+    "passed": true,
+    "projected_porting_areas": [
+      "review28-local-source-closure"
+    ],
+    "projected_porting_sha256": "4917a95ccb87755092d16c6890632429335181006bbef56d0c0ead8e0377df08",
+    "blocker": null
+  },
+  "verification_receipts": {
+    "artifacts/b5q-review28-local/gates/v33d-local-gates.json": "2d6f24bacb7a86d91794c76c243a0e302706d532ad7373d554811220c0ef2665",
+    "artifacts/b5q-review28-local/gates/review28-tests.json": "a1674ec660e66da3f01f126218cb0f597d8dc0c6632b29b78e0669c017ab5fae",
+    "artifacts/b5q-p5-work/local-regression/report.json": "7f29d314702626f4ff6b57c5b24dc2cad703260de9ccbba5c97352cc479cd6e2",
+    "artifacts/b5q-p5-work/target/report.json": "c694b5831387000becd6e0ecd7590818ff534b569e2fd1bab4e5beb4d46d46f3",
+    "UniXNU-b5q/reports/xnu-patch-application.json": "eb3c4f2d5e1e56e57d783f5614069990f1828f6001f91fc10bf7e97b5b6a7352",
+    "artifacts/b5q-review28-local/gates/local-gates.json": "d977ea517a7d2bb39d9582ff44fba0ddb044746bb319e3dbf59c8e31f565176f",
+    "artifacts/b5q-review28-local/gates/mesa-prefix-tests.json": "3db0cc2a73c4a425f667ae6c8ac9ebb467eebe72a3271b8ea40d384d13e09303",
+    "artifacts/b5q-review28-local/gates/diagnostic-release-blocker-tests.json": "44bda62255401fec911a014d1469db278ba7a86e05e7effef01986cf36f5cb7f",
+    "sources/b5q-m2v-sync/mesa-memory/results.json": "69ffdf1fbcdcd647e05a4bfc7205fd6775c1bf00bcba5162dc682a63a8f7ae93",
+    "artifacts/b5q-review28-local/capture-tools-archive.json": "a2bc9a6ce3b042d9674f6fe35e4699e3507d616de1c8e78609b06da4d5dbcd9f"
+  },
+  "final_full_gate_source_fresh": true,
+  "changed_since_full_pre_ci": [],
+  "archived_capture_tools": [
+    {
+      "source": "scripts/b5q-install/audit-b5q-hw.py",
+      "archive": "logs/b5q-busybox-review26/tools/audit-b5q-hw.py",
+      "sha256": "f1e2cd3c991f7ccf51c9965c3198cc2e05c752dda9ea273850917bcfe998eb7b",
+      "byte_identical": true
+    },
+    {
+      "source": "scripts/b5q-install/capture-b5q-hw.py",
+      "archive": "logs/b5q-busybox-review26/tools/capture-b5q-hw.py",
+      "sha256": "5eb9f102466f4afef5e930897c9163345ccab1b4316c90f146d1b90a328312ad",
+      "byte_identical": true
+    },
+    {
+      "source": "scripts/b5q-install/test-b5q-hw-capture.py",
+      "archive": "logs/b5q-busybox-review26/tools/test-b5q-hw-capture.py",
+      "sha256": "164a5c9e08547ffe6f8bbc1f4a3982e46cd6909e8d489e3050d8f08ef201b802",
+      "byte_identical": true
+    }
+  ],
+  "release_authorization": "Owner explicitly authorized archival, final complete local suite, main commit/push, ARM CI and ESP delivery. No phone access authorized in this release.",
+  "notes": [
+    "porting.toml source hash identifies the staged review-only snapshot."
+  ]
+}

@@ -1,3 +1,5 @@
+diff --git a/src/freedreno/vulkan/b5q_darwin_memory_log.h b/src/freedreno/vulkan/b5q_darwin_memory_log.h
+new file mode 100644
 --- /dev/null
 +++ b/src/freedreno/vulkan/b5q_darwin_memory_log.h
 @@ -0,0 +1,24 @@
@@ -25,6 +27,7 @@
 +#define b5q_memory_error(...) ((void)0)
 +#endif
 +#endif
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
 --- a/src/freedreno/vulkan/tu_device.cc
 +++ b/src/freedreno/vulkan/tu_device.cc
 @@ -8,6 +8,7 @@
@@ -87,6 +90,7 @@
              mem->bo = NULL;
           }
        }
+diff --git a/src/freedreno/vulkan/tu_knl_darwin.cc b/src/freedreno/vulkan/tu_knl_darwin.cc
 --- a/src/freedreno/vulkan/tu_knl_darwin.cc
 +++ b/src/freedreno/vulkan/tu_knl_darwin.cc
 @@ -30,6 +30,7 @@

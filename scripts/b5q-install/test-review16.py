@@ -166,17 +166,21 @@ with tempfile.TemporaryDirectory(prefix='review16-dp-', dir=W) as td:
 #include "B5qDpBoard.h"
 using namespace B5qDp;
 struct Io {
- uint32_t cfg[2]{},out[2]{};bool forceIn=false,failEnable=false;unsigned elapsed=0;
+ uint32_t cfg[2]{},out[2]{};bool forceIn=false,failEnable=false,sticky=false;unsigned elapsed=0;
  unsigned i(unsigned pin){assert(pin==180||pin==183);return pin==183;}
  uint32_t gpioRead(unsigned pin,unsigned off){unsigned n=i(pin);assert(off==0||off==4);
   if(!off)return cfg[n];
   const bool owner=!(cfg[n]&0x800u)||(cfg[n]&0x1000u);
   uint32_t v=out[n]&~1u;v|=(forceIn||!owner||!(cfg[n]&0x200))?1u:((out[n]>>1)&1u);return v;}
  void gpioWrite(unsigned pin,unsigned off,uint32_t value){unsigned n=i(pin);assert(off==0||off==4);
-  if(off)out[n]=value&~1u;else if(failEnable&&pin==183){failEnable=false;return;}else cfg[n]=value;}
+  if(off)out[n]=value&~1u;else if(failEnable&&pin==183){if(!sticky)failEnable=false;return;}else cfg[n]=value;}
  void delay(unsigned us){elapsed+=us;}
 };
 int main(){
+ {Io io;io.cfg[0]=io.cfg[1]=0x0a00;io.out[0]=0x10;io.out[1]=0x20;const auto before=io;
+  io.failEnable=io.sticky=true;AuxPins p;assert(!p.begin(io,true)&&!p.owned);
+  for(unsigned i=0;i<2;i++)assert(io.cfg[i]==before.cfg[i]&&io.out[i]==before.out[i]);
+  io.failEnable=false;assert(p.begin(io,true)&&p.end(io));}
  for(uint32_t initial:{0x0a00u,0u,0xaaaau,0xbbbbu})for(bool reverse:{false,true}){
   Io io;io.cfg[0]=initial;io.cfg[1]=initial;io.out[0]=0x10;io.out[1]=0x20;const auto before=io;
   AuxPins p;assert(p.begin(io,reverse)&&p.owned&&p.inMismatch==0&&io.elapsed==200);

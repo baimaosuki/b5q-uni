@@ -108,6 +108,78 @@ with tempfile.TemporaryDirectory(prefix='mesa-prefix-', dir=W) as td:
     source.write_text(after)
     refused(lambda: display.apply_mesa(mesa, all_patches, '0' * 40))
     passed('unrelated-source-edit-and-wrong-base-pin-refused')
+    # Use the exact production validator invoked by build-boot-runtime.py,
+    # including its enumeration of added source files from diff --git headers.
+    guard_spec = importlib.util.spec_from_file_location('mesa_guard', R / 'UniXNU/scripts/mesa_patch_identity.py')
+    guard = importlib.util.module_from_spec(guard_spec)
+    guard_spec.loader.exec_module(guard)
+    guarded_pins = dict(pins, patches=pins['patches'] + ['patches/mesa/' + p.name for p in board])
+    for p in board:
+        shutil.copyfile(p, tree / 'patches/mesa' / p.name)
+    diagnostic = board[1]
+    recorded_diagnostic = tree / 'patches/mesa' / diagnostic.name
+    old_diagnostic = run('git', 'show', 'HEAD:' + diagnostic.relative_to(R).as_posix())
+    recorded_diagnostic.write_bytes(old_diagnostic)
+    try:
+        guard.validate_recorded_patches(tree, mesa, guarded_pins)
+    except SystemExit as error:
+        assert 'Unrecorded Mesa source changes: src/freedreno/vulkan/b5q_darwin_memory_log.h' in str(error)
+    else:
+        raise AssertionError('The original CI diagnostic-header failure was not reproduced')
+    finally:
+        recorded_diagnostic.write_bytes(diagnostic.read_bytes())
+    passed('actual-production-validator-reproduces-original-CI-missing-Git-header-failure')
+    guard.validate_recorded_patches(tree, mesa, guarded_pins)
+    passed('actual-production-Mesa-validator-accepts-recorded-added-diagnostic-header')
+    unrecorded = mesa / 'unexpected.h'
+    unrecorded.write_text('// unrecorded source\n')
+    try:
+        guard.validate_recorded_patches(tree, mesa, guarded_pins)
+    except SystemExit as error:
+        assert 'Unrecorded Mesa source changes: unexpected.h' in str(error)
+    else:
+        raise AssertionError('Production validator accepted an unrecorded file')
+    unrecorded.unlink()
+    passed('actual-production-Mesa-validator-still-rejects-unrecorded-files')
+    # Regenerate from the actual Review25 prefix and compare old/new results,
+    # proving the fix changes registration metadata without changing C++.
+    generation = tree / 'diagnostic-generation'
+    shutil.copytree(pristine, generation)
+    run('git', 'init', '-q', generation)
+    for p in all_patches[:len(pins['patches']) + 1]:
+        run('git', '-C', generation, 'apply', p)
+    regenerated = tree / 'regenerated-diagnostics.patch'
+    run('python3', R / 'UniXNU-b5q/scripts/make-review26-turnip-patch.py',
+        '--source', generation, '--out', regenerated)
+    assert regenerated.read_bytes() == diagnostic.read_bytes()
+    legacy = tree / 'legacy-diagnostics.patch'
+    legacy.write_bytes(old_diagnostic)
+    generated_files = ['src/freedreno/vulkan/' + n for n in
+                       ('b5q_darwin_memory_log.h', 'tu_device.cc', 'tu_knl_darwin.cc')]
+    run('git', '-C', generation, 'apply', legacy)
+    old_generated = {n: sha(generation / n) for n in generated_files}
+    run('git', '-C', generation, 'apply', '--reverse', legacy)
+    run('git', '-C', generation, 'apply', diagnostic)
+    new_generated = {n: sha(generation / n) for n in generated_files}
+    assert old_generated == new_generated
+    passed('diagnostic-generator-reproduces-patch-and-old-new-CXX-byte-identity')
+    identity_tree = tree / 'addon-identity'
+    marker = identity_tree / 'drivers/AdrenoMetal/bridge/b5q-turnip-diagnostics-input.patch'
+    marker.parent.mkdir(parents=True)
+    marker.write_bytes(old_diagnostic)
+    old_identity = display.runtime_source_id(identity_tree)
+    marker.write_bytes(diagnostic.read_bytes())
+    new_identity = display.runtime_source_id(identity_tree)
+    assert old_identity != new_identity
+    passed('diagnostic-patch-header-change-invalidates-production-Metal-source-identity')
+    (W / 'diagnostic-release-blocker-tests.json').write_text(json.dumps(dict(
+        passed=True, hardware_verified=False, CI_failure_run=46253047437,
+        legacy_patch_sha256=hashlib.sha256(old_diagnostic).hexdigest(),
+        fixed_patch_sha256=sha(diagnostic), generated_CPP_byte_identical=True,
+        before=old_generated, after=new_generated,
+        generator_sha256=sha(R / 'UniXNU-b5q/scripts/make-review26-turnip-patch.py'),
+        Metal_identity_before=old_identity, Metal_identity_after=new_identity,
+        full_mesa_build=False), indent=2) + '\n')
     # Execute the complete production begin function and the real feedback
     # consumer block. Only unrelated hardware/trace calls and types are mocked.
     begin_before = function(before, 'static void\ntu_renderpass_begin(').replace('tu_renderpass_begin', 'begin_before')
@@ -165,7 +237,11 @@ int main(){
         '-Werror', '-Wno-incompatible-sysroot', '-c', cpp, '-o', W / 'Mesa-feedback-arm64e.o', env=env)
     passed('production-feedback-functions-arm64e-zero-warning')
 
-source_paths = [Path(__file__), R / 'UniXNU-b5q/scripts/b5q_display.py', patch]
+source_paths = [Path(__file__), R / 'UniXNU-b5q/scripts/b5q_display.py',
+                R / 'UniXNU-b5q/scripts/make-review26-turnip-patch.py',
+                R / 'UniXNU/scripts/mesa_patch_identity.py',
+                R / 'UniXNU/scripts/data/adreno-compiler-inputs.json', *board,
+                *[R / 'UniXNU' / n for n in pins['patches']]]
 (W / 'mesa-prefix-tests.json').write_text(json.dumps(dict(passed=True, hardware_verified=False,
     full_mesa_build=False, checks=checks, reference_sha256=sha(reference),
     source_sha256={str(p.relative_to(R)): sha(p) for p in source_paths}), indent=2)+'\n')

@@ -230,7 +230,7 @@ pageSize=-1;assert(!os_get_total_physical_memory(&bytes));}
  run('BT-native-bond-file-ASan-UBSan-compile',['cc','-std=c11','-O1','-g','-Wall','-Wextra','-Werror',
   '-fsanitize=address,undefined','-fno-omit-frame-pointer','-no-pie','-pthread','-DB5Q_BT_KEYS_TEST',
   '-DB5Q_BT_KEY_DIRECTORY="'+str(keydir)+'"','-I',P,R/'tests/b5q-ufs/review26-bt-bonds.c',
-  P/'B5qBtRootKeys.c','-Wl,--wrap=write','-Wl,--wrap=renameat','-o',exe])
+  P/'B5qBtRootKeys.c','-Wl,--wrap=write','-Wl,--wrap=renameat','-Wl,--wrap=calloc','-Wl,--wrap=free','-o',exe])
  run('BT-native-bond-restart-atomicity-delete-corruption-permissions',[exe])
  run('BT-native-v5-adapter-arm64e-zero-warning',[R/'tools/llvm21/usr/lib/llvm-21/bin/clang',
   '-target','arm64e-apple-macos27.0','-isysroot',R/'tools/macos-sdk/MacOSX26.5.sdk',

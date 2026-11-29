@@ -1,0 +1,147 @@
+diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
+--- a/NativeLegacyDisplay.cpp
++++ b/NativeLegacyDisplay.cpp
+@@ -268,10 +268,11 @@
+     uint64_t gpuTraceRequest=0;
+     uint64_t gpuLength=0;
+     bool gpuBypass=false;
+-    // The swap of the frame the GPU client is copying already retired (boot-arg early-retire, default 1). Retiring the offered
++    // The swap of the frame the GPU client is copying already retired (boot-arg early-retire, default 0). Retiring the offered
+     // swap releases the frame shown before it, whose copy has finished (transferred held this one back); the offered frame itself stays
+     // in use until the next swap retires, so the compositor never writes a frame the GPU is still reading.
+     bool gpuRetired=false;
++    uint64_t pendingSwapTime=0;
+     // How a half-float surface is encoded (boot-arg fb-half=2: values already sRGB-encoded), as the GPU client converts it.
+     static uint32_t halfOfferFormat() {
+         unsigned mode=1;PE_parse_boot_argn("fb-half",&mode,sizeof(mode));
+@@ -420,9 +421,11 @@
+     static void latchFired(OSObject *owner,IOTimerEventSource *) {static_cast<NativeLegacyDisplay *>(owner)->latchTick();}
+     void latchTick() {
+         if(!latchRequest)return;
+-        uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time()-latchStart,&ns);
++        const uint64_t latchNow=mach_absolute_time();
++        uint64_t ns=0;absolutetime_to_nanoseconds(latchNow-latchStart,&ns);
+         gpuTraceEvent(GpuTraceDisplayLatch,0,traceId(latchRequest),mdp[kCtlFlush/4],ns,shownSlot,pendingSlot);
+-        if((mdp[kCtlFlush/4]&0x3) && ns<50000000ull){latchTimer->setTimeoutUS(500);return;}
++        const bool pending=(mdp[kCtlFlush/4]&0x3)!=0;
++        if(pending && ns<50000000ull){latchTimer->setTimeoutUS(500);return;}
+         if(ns>=50000000ull)native_legacy_direct[3]=native_legacy_direct[3]+1;
+         const uint32_t us=uint32_t(ns/1000);
+         if(us>native_legacy_direct[4])native_legacy_direct[4]=us;
+@@ -430,7 +433,7 @@
+         shownSlot=pendingSlot;pendingSlot=-1;
+         stat(10);note(5,shownSlot,latchRequest);
+         const OriginalLegacySwapRequest *request=latchRequest;latchRequest=nullptr;
+-        finishTransfer(request,true);
++        finishTransfer(request,true,pending?0:latchNow);
+     }
+     // Back to the boot loader's memory (the blank frame and the copy are drawn there).
+     void directToBoot() {
+@@ -706,8 +709,9 @@
+             // copy (int-243: about 4.4 ms render then about 3 ms copy per frame). Retire now: the presenter holds its own reference to this
+             // frame's memory, the previous frame's copy has finished (transferred held this one back), and the next swap still waits for
+             // the copy because transferred stays set until finishGpuSwap.
+-            unsigned early=1;PE_parse_boot_argn("early-retire",&early,sizeof(early));
+-            if(early==1 && retireSwap(request,true)) {
++            // Frame-info needs confirmed completion: early retirement remains opt-in.
++            unsigned early=0;PE_parse_boot_argn("early-retire",&early,sizeof(early));
++            if(early==1 && retireSwap(request,true,0)) {
+                 gpuRetired=true;native_legacy_early_retires=native_legacy_early_retires+1;
+             }
+             return;
+@@ -807,7 +811,7 @@
+         transferred=false;gpuBypass=true;kickSwapQueue();
+     }
+     // Hands the pending head to the unchanged family's completion. Leaves transferred alone: the callers decide when the next frame may go.
+-    bool retireSwap(const OriginalLegacySwapRequest *request,bool force) {
++    bool retireSwap(const OriginalLegacySwapRequest *request,bool force,uint64_t confirmedTime) {
+         unsigned retire=0,cpuPresent=0;
+         PE_parse_boot_argn("offline-legacy-retire",&retire,sizeof(retire));
+         PE_parse_boot_argn("offline-legacy-cpu-present",&cpuPresent,sizeof(cpuPresent));
+@@ -815,15 +819,17 @@
+         if(!activateOnlyPendingSwap(request))return false;
+         stat(11);note(6,-1,request);
+         removeValidated(request);
++        pendingSwapTime=confirmedTime;
+         IOMobileFramebufferLegacy::completeCurrentSwap();
++        pendingSwapTime=0;
+         native_legacy_retirement_observed(this);
+         return true;
+     }
+     // Separately gated retirement after a real scanout store, shared by copied and blank frames.
+-    void finishTransfer(const OriginalLegacySwapRequest *request,bool force=false) {
++    void finishTransfer(const OriginalLegacySwapRequest *request,bool force=false,uint64_t confirmedTime=UINT64_MAX) {
+         // Only after the real copy and store barrier: select the actual pending head and let the unchanged family release it and wake
+         // waiters. This reports memory scanout completion, not a panel vblank or hardware fence.
+-        if(!retireSwap(request,force))return;
++        if(!retireSwap(request,force,confirmedTime==UINT64_MAX?mach_absolute_time():confirmedTime))return;
+         // The unchanged family has retired this generation and released its current reference. Permit the next independently validated
+         // single pending frame. Keep the latch set while completion can reenter this method, and whenever retirement remains disabled.
+         transferred=false;
+@@ -835,6 +841,7 @@
+     // request (finishGpuSwap), a request the family cancelled is no longer its queue's head, so nothing completes twice and the next
+     // frame is not held behind the cancelled one. The family only logs the result; the slot used to be a guard that panicked.
+     bool cancelSwapsAfterTimeout() override {
++        pendingSwapTime=0;
+         native_legacy_swap_timeouts=native_legacy_swap_timeouts+1;
+         if(fenceTimer)fenceTimer->cancelTimeout();
+         fenceFor=nullptr;fenceTarget=0;fenceSince=0;fenceCaptured=false;fenceSlow=false;traceGpuComplete=false;
+@@ -867,11 +874,11 @@
+         if(!swap || dropped)return kIOReturnUnsupported;
+         SwapInfo &info=swapInfo[swapInfoWrite];
+         info={};info.swapID=swapID;
+-        memcpy(&info.words[0],self+kLegacySwapInfoTime,8);
++        info.words[0]=pendingSwapTime; // Freeze confirmed swap time, not the VBL ISR pair.
+         memcpy(&info.words[2],swap+kRequestSwapInfoA,8);
+         uint32_t second=0;memcpy(&second,swap+kRequestSwapInfoB,4);info.words[3]=second;
+         uint16_t held=0;memcpy(&held,self+kLegacySwapInfoHeld,2);
+-        if(held){swapInfoWrite=(swapInfoWrite+1)%kSwapInfoRing;return kIOReturnSuccess;}
++        if(held){const unsigned next=(swapInfoWrite+1)%kSwapInfoRing;if(next==swapInfoRead)swapInfoRead=(swapInfoRead+1)%kSwapInfoRing;swapInfoWrite=next;return kIOReturnSuccess;}
+         for(;swapInfoRead!=swapInfoWrite;swapInfoRead=(swapInfoRead+1)%kSwapInfoRing)native_legacy_swap_info_dispatch(this,&swapInfo[swapInfoRead]);
+         native_legacy_swap_info_dispatch(this,&info);
+         return kIOReturnSuccess;
+@@ -887,13 +894,13 @@
+         unsigned count=2;
+         for(unsigned word=0;word<5;++word) {
+             if(!(mask>>word&1))continue;
+-            const uint64_t value=word==1?info->words[0]-last:info->words[word];
++            const uint64_t value=word==1?((last&&info->words[0]>=last)?info->words[0]-last:0):info->words[word];
+             const unsigned need=mask>>31?2:1;
+             if(count+need>12){IOLog("IOMFB Packer put: ran out of space\n");continue;}
+             if(need==2){args[count++]=uint32_t(value);args[count++]=value>>32;}
+             else args[count++]=value;
+         }
+-        memcpy(r+kNotifyLastTime,&info->words[0],8);
++        if(info->words[0])memcpy(r+kNotifyLastTime,&info->words[0],8);
+         return nativeSendAsyncResult(reinterpret_cast<io_user_reference_t *>(r+kNotifyAsyncReference),kIOReturnSuccess,args,count,
+                                      kIOUserNotifyOptionCanDrop);
+     }
+@@ -905,7 +912,12 @@
+     // No factory calibration, frame-info trace or CRC on a GOP scanout.
+     IOReturn factoryPortal(void *,task_t) override {return kIOReturnUnsupported;}
+     IOReturn executeFactoryConfigurations() override {return kIOReturnUnsupported;}
+-    IOReturn setFrameInfoNotificationState(void *,bool) override {return kIOReturnSuccess;}
++    // 26C5035r slot461 must select classic OSAsyncReference64 here.
++    bool finfoSupportIOSharedQueue() override {return false;}
++    IOReturn setFrameInfoNotificationState(void *request,bool enable) override {
++        if(!enable&&request){auto *r=static_cast<unsigned char *>(request);uint32_t mask=0;uint64_t time=0;memcpy(r+kNotifyMask,&mask,4);memcpy(r+kNotifyLastTime,&time,8);}
++        return kIOReturnSuccess;
++    }
+     IOReturn notifyCrcReady(uint32_t) override {return kIOReturnSuccess;}
+ #else
+     IOReturn collectCompletionReports(uint32_t,void *,uint32_t *count,uint32_t) override {
+@@ -996,9 +1008,12 @@
+     }
+     // Selector 74 enumerates optional frame-info trace keys, not display
+     // modes. This backend implements no trace-key subscription contract.
+-    IOReturn supportedFrameInfo(uint32_t,uint32_t *count,char *key,uint32_t *mask) override {
++    IOReturn supportedFrameInfo(uint32_t index,uint32_t *count,char *key,uint32_t *mask) override {
+         if(!count || !key || !mask)return kIOReturnBadArgument;
+-        *count=0;*mask=0;bzero(key,64);return kIOReturnUnsupported;
++        *count=3;*mask=0;bzero(key,64);
++        static const char keys[3][24]={"Presentation_time","Presentation_delta","Requested_presentation"};
++        if(index>=3)return kIOReturnBadArgument;
++        memcpy(key,keys[index],sizeof(keys[index]));return kIOReturnSuccess;
+     }
+     IOReturn newUserClient(task_t task,void *security,UInt32 type,IOUserClient **client) override {
+         native_legacy_client_enter(task,type);
