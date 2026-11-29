@@ -50,6 +50,8 @@ def git(*args, data=None):
 
 def validate_audit(audit, gate_work):
     """Reuse passed tests only while every recorded input is still identical."""
+    if audit.get('release_eligible') is False or audit.get('all_requested_work_complete') is False:
+        raise ValueError('Review scope is incomplete; partial release is not authorized')
     for name, expected in audit['source_sha256'].items():
         # porting.toml is staged separately to exclude unrelated local records.
         if name != 'UniXNU-b5q/porting.toml' and sha(inside(name)) != expected:

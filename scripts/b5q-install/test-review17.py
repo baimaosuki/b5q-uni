@@ -251,8 +251,14 @@ int main(){B5qBtH4Sink sink{line,now};B5qBtH4Tap t;b5q_bt_h4_tap_init(&t,&sink,n
 old_clock=subprocess.check_output(['git','show','HEAD:UniXNU-b5q/package/B5qDpClock.h'],cwd=R).decode()
 for signature in [' bool update(', ' bool branch(', ' bool disableBranch(']:
     assert function(old_clock,signature)==function((P/'B5qDpClock.h').read_text(),signature)
-for name in ['B5qDpBoard.h', 'B5qDpPhy.h', 'B5qDpDisplay.cpp']:
+for name in ['B5qDpBoard.h', 'B5qDpDisplay.cpp']:
     assert (P / name).read_bytes() == subprocess.check_output(['git', 'show', 'HEAD:UniXNU-b5q/package/' + name], cwd=R)
+# Review26 establishes DP_PHY_MODE before the first AUX transaction. Normalize
+# that exact authorized delta only, preserving the rest of this PHY byte check.
+old_phy=subprocess.check_output(['git','show','HEAD:UniXNU-b5q/package/B5qDpPhy.h'],cwd=R).decode()
+qualified_phy=(P/'B5qDpPhy.h').read_text().replace('void auxSetup(bool reverse=false){','void auxSetup(){')
+qualified_phy=qualified_phy.replace('  // dp_config_vco_rate_4nm programs this orientation before AUX training.\n  // DPCD is read before configure(), so the AUX owner must establish it too.\n  w(Block::Phy,0x1c,reverse?0x4c:0x5c);\n','')
+assert old_phy in ((P/'B5qDpPhy.h').read_text(),qualified_phy), 'PHY changes beyond Review26 AUX orientation'
 assert len(list((R / 'tests/b5q-ufs').glob('test-dp-*.py'))) == 26
 checks.append(dict(name='dp-untouched-26-groups-and-adsp-skipped-redline', passed=True))
 report = dict(status='HOST_VERIFIED_PENDING_HARDWARE', passed=True, hardware_verified=False, checks=checks,

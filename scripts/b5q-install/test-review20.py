@@ -22,10 +22,11 @@ def host(t,name,source,c=False):
  compiler='/usr/lib/llvm-17/bin/clang'if c else'c++'
  run(name+'-compile',[compiler,'-std=gnu11'if c else'-std=c++17','-O1','-g','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-Wno-misleading-indentation','-Wno-missing-field-initializers','-fsanitize=address,undefined','-fno-sanitize-recover=all','-pthread','-I'+str(P),p,'-o',binary]);run(name+'-ASan-UBSan',[binary])
 policy=load('r20policy',R/'UniXNU-b5q/scripts/update-b5q-launchd-seed.py');labels=policy.policies()
-assert labels=={'disabled.plist':{'com.apple.watchdogd':True,'com.apple.softwareupdated':False,'com.openssh.sshd':False},'disabled.501.plist':{}}
+spotlight=['com.apple.metadata.mds','com.apple.metadata.mds.index','com.apple.metadata.mds.index.readonly','com.apple.metadata.mds.scan','com.apple.metadata.mds.spindump']
+assert labels=={'disabled.plist':dict({'com.apple.watchdogd':True,'com.apple.softwareupdated':False,'com.openssh.sshd':False},**{n:True for n in spotlight}),'disabled.501.plist':{}}
 before=json.loads((R/'artifacts/b5q-review20-local/before.json').read_text())
 new=json.loads((P/'b5q-launchd-lite.json').read_text())
-assert new['system']==['com.apple.watchdogd'] and not any(new[k]for k in ['sheng_lite','gui','bundled'])
+assert new['system']==['com.apple.watchdogd',*spotlight] and not any(new[k]for k in ['sheng_lite','gui','bundled'])
 # Retain the actual source-bound Data seed, despite its old policy. The kernel
 # canonical blob migration is separately exercised by test-v33b-policy.py.
 seed=R/'artifacts/b5q-review19-ci-46047273117/runtime/data-seed.json';meta=json.loads(seed.read_text())

@@ -1,0 +1,157 @@
+--- /dev/null
++++ b/src/freedreno/vulkan/b5q_darwin_memory_log.h
+@@ -0,0 +1,24 @@
++/* SPDX-License-Identifier: MIT */
++#ifndef B5Q_DARWIN_MEMORY_LOG_H
++#define B5Q_DARWIN_MEMORY_LOG_H
++#ifdef TU_HAS_DARWIN
++#include <os/log.h>
++/* Unknown VA/type values are UINT64_MAX/UINT32_MAX, never invented zeros.
++ * No addresses, contents or authentication material are logged. */
++static inline void
++b5q_memory_error(const char *stage, unsigned long long used,
++                 unsigned long long heap, unsigned long long bytes,
++                 unsigned long long va_used, unsigned long long va_holes,
++                 unsigned type, int status)
++{
++   static unsigned failures;
++   const unsigned n = __atomic_add_fetch(&failures, 1u, __ATOMIC_RELAXED);
++   if (n <= 16 || !(n & 1023))
++      os_log_error(OS_LOG_DEFAULT,
++         "NativeAdreno allocation: stage=%{public}s used=%llu heap=%llu bytes=%llu va_used=%llu va_holes=%llu type=%u status=%d count=%u",
++         stage, used, heap, bytes, va_used, va_holes, type, status, n);
++}
++#else
++#define b5q_memory_error(...) ((void)0)
++#endif
++#endif
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -8,6 +8,7 @@
+  */
+ 
+ #include "tu_device.h"
++#include "b5q_darwin_memory_log.h"
+ 
+ #include "drm-uapi/drm_fourcc.h"
+ #include "git_sha1.h"
+@@ -3517,6 +3518,8 @@
+    if (mem_heap_used > mem_heap->size) {
+       p_atomic_add(&mem_heap->used, -bo->size);
+       const uint64_t requested_bytes = bo->size;
++      b5q_memory_error("heap-charge", mem_heap_used, mem_heap->size, requested_bytes,
++                       ~0ULL, ~0ULL, ~0u, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+       tu_bo_finish(dev, bo);
+       return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
+                        "NativeAdreno allocation: stage=heap-charge used=%llu heap=%llu bytes=%llu",
+@@ -3585,7 +3588,10 @@
+ 
+    if (!mem->lazy) {
+       result = tu_add_to_heap(device, mem->bo);
+-      mem->iova = mem->bo->iova;
++      /* A rejected charge finishes/invalidates the BO. Never read its slot
++       * afterwards: Darwin may already have reused that handle on another thread. */
++      if (result == VK_SUCCESS)
++         mem->iova = mem->bo->iova;
+ 
+       if (result != VK_SUCCESS) {
+          vk_object_free(&device->vk, NULL, mem);
+@@ -3680,6 +3686,9 @@
+    struct tu_memory_heap *mem_heap = &device->physical_device->heap;
+    uint64_t mem_heap_used = p_atomic_read(&mem_heap->used);
+    if (mem_heap_used > mem_heap->size) {
++      b5q_memory_error("heap-precheck", mem_heap_used, mem_heap->size,
++                       pAllocateInfo->allocationSize, ~0ULL, ~0ULL,
++                       pAllocateInfo->memoryTypeIndex, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+       return vk_errorf(device, VK_ERROR_OUT_OF_DEVICE_MEMORY,
+          "NativeAdreno allocation: stage=heap-precheck used=%llu heap=%llu bytes=%llu type=%u",
+          (unsigned long long)mem_heap_used, (unsigned long long)mem_heap->size,
+@@ -3790,7 +3799,10 @@
+ 
+    if (result == VK_SUCCESS && !mem->lazy) {
+       result = tu_add_to_heap(device, mem->bo);
+-      mem->iova = mem->bo->iova;
++      /* A rejected charge finishes/invalidates the BO. Never read its slot
++       * afterwards: Darwin may already have reused that handle on another thread. */
++      if (result == VK_SUCCESS)
++         mem->iova = mem->bo->iova;
+    }
+ 
+    if (result != VK_SUCCESS) {
+@@ -3896,7 +3908,7 @@
+          result = tu_add_to_heap(dev, mem->bo);
+ 
+          if (result != VK_SUCCESS) {
+-            tu_bo_finish(dev, mem->bo);
++            /* tu_add_to_heap already finished the uncharged BO. */
+             mem->bo = NULL;
+          }
+       }
+--- a/src/freedreno/vulkan/tu_knl_darwin.cc
++++ b/src/freedreno/vulkan/tu_knl_darwin.cc
+@@ -30,6 +30,7 @@
+ #include "tu_cmd_buffer.h"
+ #include "tu_cs.h"
+ #include "tu_device.h"
++#include "b5q_darwin_memory_log.h"
+ #include "tu_dynamic_rendering.h"
+ #include "tu_knl.h"
+ #include "tu_queue.h"
+@@ -575,7 +576,8 @@
+    } else {
+       // A failed metadata allocation must leave the existing tree unchanged.
+       if (!darwin_va_add(va, begin, size)) {
+-         mesa_loge("NativeAdreno import: stage=va-free-metadata retaining range");
++         b5q_memory_error("va-free-metadata", ~0ULL, ~0ULL, size, va->used,
++                          va->holes, ~0u, VK_ERROR_OUT_OF_HOST_MEMORY);
+          return;
+       }
+    }
+@@ -626,13 +628,9 @@
+       *iova = darwin_va_alloc(va, size, os_page_size, false);
+    }
+    if (!*iova) {
+-      static unsigned failures;
+-      const unsigned n = __atomic_add_fetch(&failures, 1u, __ATOMIC_RELAXED);
+-      if (n <= 16 || !(n & 1023))
+-         mesa_loge("NativeAdreno import: stage=va-allocate bytes=%llu start=%#llx span=%llu used=%llu holes=%llu count=%u",
+-            (unsigned long long)size, (unsigned long long)dev->physical_device->va_start,
+-            (unsigned long long)dev->physical_device->va_size, (unsigned long long)va->used,
+-            (unsigned long long)va->holes, n);
++      b5q_memory_error("va-allocate", p_atomic_read(&dev->physical_device->heap.used),
++                       dev->physical_device->heap.size, size, va->used, va->holes,
++                       ~0u, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    }
+    pthread_mutex_unlock(&darwin_process_va_lock);
+    return *iova ? VK_SUCCESS : VK_ERROR_OUT_OF_DEVICE_MEMORY;
+@@ -889,6 +887,8 @@
+    if (cleanup == KERN_SUCCESS) {
+       if (own_iova)   /* a lazy BO's range is its sparse VMA's, which frees it */
+          darwin_free_iova(dev, iova, size);
++      b5q_memory_error("bo-map", p_atomic_read(&dev->physical_device->heap.used),
++                       dev->physical_device->heap.size, size, ~0ULL, ~0ULL, ~0u, map_error);
+       return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY, "BoMap failed: 0x%x", map_error);
+    }
+    /* A failed map may have modified tables. Unknown cleanup never authorizes
+@@ -991,6 +991,8 @@
+             if (any)
+                continue;
+          }
++         b5q_memory_error("bo-alloc", p_atomic_read(&dev->physical_device->heap.used),
++                          dev->physical_device->heap.size, alloc_size, ~0ULL, ~0ULL, ~0u, kr);
+          return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY, "BoAlloc failed: 0x%x", kr);
+       }
+ 
+@@ -1058,8 +1060,11 @@
+    if (!(dw.params.flags & NativeAdrenoParamsHostImport))
+       return vk_error(dev, VK_ERROR_INVALID_EXTERNAL_HANDLE);
+    VkResult collected = darwin_collect_retired(dev);
+-   if (collected != VK_SUCCESS)
++   if (collected != VK_SUCCESS) {
++      b5q_memory_error("retired-reap", p_atomic_read(&dev->physical_device->heap.used),
++                       dev->physical_device->heap.size, size, ~0ULL, ~0ULL, ~0u, collected);
+       return vk_errorf(dev, collected, "NativeAdreno import: stage=retired-reap");
++   }
+    uint64_t iova;
+    VkResult result = darwin_allocate_iova(dev, size, 0, TU_BO_ALLOC_NO_FLAGS, &iova);
+    if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY) {

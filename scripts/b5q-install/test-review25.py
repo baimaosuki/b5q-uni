@@ -24,7 +24,11 @@ def fn(text,signature):
 baseline=json.loads((R/'artifacts/b5q-review25-local/baseline.json').read_text())
 assert len(baseline['protected_sha256'])==70 and all(sha(R/p)==v for p,v in baseline['protected_sha256'].items())
 assert len(' '.join(tomllib.loads((R/'UniXNU-b5q/board.toml').read_text())['payload']['kernel_args']).encode())==1023
-assert (R/'UniXNU-b5q/package/b5q-launchd-lite.json').read_bytes()==subprocess.check_output(['git','show','HEAD:UniXNU-b5q/package/b5q-launchd-lite.json'],cwd=R)
+policy=json.loads((R/'UniXNU-b5q/package/b5q-launchd-lite.json').read_text())
+assert policy==dict(sheng_lite=[],system=['com.apple.watchdogd','com.apple.metadata.mds',
+ 'com.apple.metadata.mds.index','com.apple.metadata.mds.index.readonly',
+ 'com.apple.metadata.mds.scan','com.apple.metadata.mds.spindump'],gui=[],bundled=[],
+ system_enabled=['com.apple.softwareupdated','com.openssh.sshd'])
 checks.append(dict(name='protected70-policy-and-1023B',passed=True))
 bench=module('b5q_ux_bench',R/'scripts/b5q-bench/run-ux-bench.py')
 assert bench.assess({})['status']=='UNVERIFIED'
@@ -170,22 +174,28 @@ reapResult=-4;allocs=flushes=0;assert(darwin_bo_init_host(&d,nullptr,nullptr,983
  display=module('review25_display',R/'UniXNU-b5q/scripts/b5q_display.py')
  tree=t/'pipeline';(tree/'scripts/data').mkdir(parents=True)
  shutil.copyfile(R/'UniXNU/scripts/data/adreno-compiler-inputs.json',tree/'scripts/data/adreno-compiler-inputs.json')
- for component,patches in [('GopFramebuffer',['b5q-review18-gop.patch','b5q-review25-gop-srgb.patch']),('AdrenoMetal',['b5q-review18-presenter.patch','b5q-review21-metal-family-cache.patch','b5q-review22-metal-memory.patch','b5q-review23-metal-diagnostics.patch','b5q-review24-metal-memory-slim.patch','b5q-review25-metal-capabilities.patch'])]:
-  component_path=tree/'drivers'/component;component_path.mkdir(parents=True);subprocess.run(['git','init','-q',component_path],check=True)
-  names=set()
-  for patch in patches:
-   names.update(re.findall(r'^(?:--- a/|\+\+\+ b/)(.+)$',(R/'UniXNU-b5q/patches/tools'/patch).read_text(),re.M))
-  for name in names:
-   original=R/'UniXNU/drivers'/component/name
-   if original.is_file():
-    dest=component_path/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(original,dest)
+ for component in ['GopFramebuffer','AdrenoMetal']:
+  component_path=tree/'drivers'/component
+  shutil.copytree(R/'UniXNU/drivers'/component,component_path,ignore=shutil.ignore_patterns('.git','build','target','out'))
+  subprocess.run(['git','init','-q',component_path],check=True)
  cache_dir=tree/'.cache/mesa-work';cache_vk=cache_dir/'src/freedreno/vulkan';cache_vk.mkdir(parents=True)
  subprocess.run(['git','init','-q',cache_dir],check=True)
  (cache_vk/'tu_knl_darwin.cc').write_text(kmd);(cache_vk/'tu_device.cc').write_text(device_before)
+ (cache_dir/'src/util').mkdir(parents=True)
+ shutil.copyfile(mesa/'os_misc.c',cache_dir/'src/util/os_misc.c')
  display.prepare(tree);stamp=display.runtime_source_id(tree);display.prepare(tree)
  assert display.runtime_source_id(tree)==stamp
  pins=json.loads((tree/'scripts/data/adreno-compiler-inputs.json').read_text())
  assert pins['patches'].count('patches/mesa/b5q-review25-turnip-import.patch')==1
+ # Review26 adds unified-log diagnostics without undoing the Review25 VA
+ # fix. Verify that reversing exactly that delta restores the same TU.
+ memory=R/'UniXNU-b5q/patches/tools/b5q-m2v-upstream-mesa-sysctl.patch'
+ assert pins['patches'].count('patches/mesa/'+memory.name)==1
+ subprocess.run(['git','-C',cache_dir,'apply','--reverse','--check',memory],check=True)
+ subprocess.run(['git','-C',cache_dir,'apply','--reverse',memory],check=True)
+ delta=R/'UniXNU-b5q/patches/tools/b5q-review26-turnip-diagnostics.patch'
+ subprocess.run(['git','-C',cache_dir,'apply','--reverse','--check',delta],check=True)
+ subprocess.run(['git','-C',cache_dir,'apply','--reverse',delta],check=True)
  assert (cache_vk/'tu_knl_darwin.cc').read_text()==text
  assert (tree/'drivers/AdrenoMetal/bridge/b5q-turnip-import-input.patch').read_bytes()==(R/'UniXNU-b5q/patches/tools/b5q-review25-turnip-import.patch').read_bytes()
  checks.append(dict(name='Mesa-existing-cache-official-patch-registration-idempotence-addon-identity',passed=True))

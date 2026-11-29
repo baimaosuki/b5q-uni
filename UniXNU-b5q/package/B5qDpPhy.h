@@ -16,8 +16,11 @@ template<class Io>struct Phy {
   failed=step;return false;
  }
  void clearAux(){w(Block::Phy,0x58,0x1f);w(Block::Phy,0x58,0x9f);w(Block::Phy,0x58,0);}
- void auxSetup(){
+ void auxSetup(bool reverse=false){
   w(Block::Phy,0x18,0x67);w(Block::Pll,0xdc,0x17);
+  // dp_config_vco_rate_4nm programs this orientation before AUX training.
+  // DPCD is read before configure(), so the AUX owner must establish it too.
+  w(Block::Phy,0x1c,reverse?0x4c:0x5c);
   constexpr uint8_t values[]={0,0x13,0xa4,0,0x0a,0x26,0x0a,3,0xb7,3};
   for(unsigned i=0;i<10;i++)w(Block::Phy,0x20+4*i,values[i]);
   w(Block::Phy,0x54,0x1f);clearAux();

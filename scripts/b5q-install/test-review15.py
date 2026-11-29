@@ -253,7 +253,10 @@ for marker in ['stage=pool-ready', 'stage=hw-open', 'B5qDP: discover', 'train_er
 old_clock=subprocess.check_output(['git','show','HEAD:UniXNU-b5q/package/B5qDpClock.h'],cwd=R).decode()
 for signature in [' bool update(', ' bool branch(', ' bool disableBranch(']:
     assert function(old_clock,signature)==function((P/'B5qDpClock.h').read_text(),signature)
-for name in ['B5qDpPhy.h', 'B5qDpDpu.h', 'B5qDpDisplay.cpp', 'B5qWcnPower.cpp',
+old_phy=subprocess.check_output(['git','show','HEAD:UniXNU-b5q/package/B5qDpPhy.h'],cwd=R).decode()
+for signature in [' bool configure(', ' bool enable(', ' bool levels(']:
+    assert function(old_phy,signature)==function((P/'B5qDpPhy.h').read_text(),signature)
+for name in ['B5qDpDpu.h', 'B5qDpDisplay.cpp', 'B5qWcnPower.cpp',
              'B5qBtFifo.c']:
     assert (P / name).read_bytes() == subprocess.check_output(['git', 'show', 'HEAD:UniXNU-b5q/package/' + name], cwd=R), name
 # Review17's H4 diagnostics are allowed; preserve its actual UART/IBS executor.

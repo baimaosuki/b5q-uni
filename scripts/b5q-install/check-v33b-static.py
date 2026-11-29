@@ -100,7 +100,11 @@ sroot=read_fdt(subprocess.check_output(['dtc','-q','-I','dts','-O','dtb','-i',st
 broot=read_fdt(dtb.read_bytes());root_delta=sorted(set(n.name for n in sroot.children)-set(n.name for n in broot.children))
 assert not root_delta,root_delta
 policy=load(R/'UniXNU-b5q/scripts/update-b5q-launchd-seed.py');lists=policy.policies();assert all('com.apple.iconservices.iconservicesagent'not in v for v in lists.values())
-assert (len(lists['disabled.plist']),len(lists['disabled.501.plist']))==(3,0)
+assert lists['disabled.plist']==dict.fromkeys(['com.apple.watchdogd',
+ 'com.apple.metadata.mds','com.apple.metadata.mds.index','com.apple.metadata.mds.index.readonly',
+ 'com.apple.metadata.mds.scan','com.apple.metadata.mds.spindump'],True)|{
+ 'com.apple.softwareupdated':False,'com.openssh.sshd':False}
+assert lists['disabled.501.plist']=={}
 assert 'com.apple.watchdogd'in lists['disabled.plist']
 for banned in ['com.apple.WindowServer','com.apple.loginwindow','com.apple.Dock','com.apple.finder']:
  assert all(banned not in v for v in lists.values())

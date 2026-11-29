@@ -20,6 +20,10 @@ if daemon.get('code_directory_platform')!=27:raise ValueError('Bluetooth runtime
 platform_trust=out/'bluetooth-platform-trust.bundle'
 bluetooth_trust=set_trust_category(trust,platform_trust,daemon['cdhash'],1)
 trust=platform_trust;generated['trust_cache']=str(trust)
+from b5q_brightness import qualify_trust
+brightness_trust_path=out/'brightness-platform-trust.bundle'
+brightness_trust=qualify_trust(trust,brightness_trust_path,bluetooth['files'])
+trust=brightness_trust_path;generated['trust_cache']=str(trust)
 sys.path.insert(0,str(tree/'scripts'))
 spec=importlib.util.spec_from_file_location('runtime',tree/'scripts/build-boot-runtime.py');runtime=importlib.util.module_from_spec(spec);spec.loader.exec_module(runtime)
 spec=importlib.util.spec_from_file_location('addon',tree/'scripts/addon-add-dir.py');addon=importlib.util.module_from_spec(spec);spec.loader.exec_module(addon)
@@ -51,6 +55,6 @@ with tempfile.TemporaryDirectory(prefix='b5q-media-runtime-',dir=out)as td:
  final_addon=out/'media-addon.bin';candidate.replace(final_addon);final_trust=out/'media-owner-trust.bundle';trusted.replace(final_trust)
  generated.update(gpu_addon=str(final_addon),trust_cache=str(final_trust))
  (out/'generated.json').write_text(json.dumps(generated,indent=2)+'\n')
- report=dict(passed=True,hardware_verified=False,unchanged_Data_sha256=original_seed,preserved_addon_entries=len(before),new_addon_entries=len(after)-len(before),audio=json.loads((audio/'report.json').read_text()),firmware=manifest['files'],bluetooth_trust=bluetooth_trust,addon_sha256=sha(final_addon),trust_sha256=sha(final_trust))
+ report=dict(passed=True,hardware_verified=False,unchanged_Data_sha256=original_seed,preserved_addon_entries=len(before),new_addon_entries=len(after)-len(before),audio=json.loads((audio/'report.json').read_text()),firmware=manifest['files'],bluetooth_trust=bluetooth_trust,brightness_trust=brightness_trust,addon_sha256=sha(final_addon),trust_sha256=sha(final_trust))
  (out/'media-runtime.json').write_text(json.dumps(report,indent=2)+'\n')
 print('Preserved Data/GPU/existing runtime; native signed HAL + hash-locked Samsung media firmware appended')

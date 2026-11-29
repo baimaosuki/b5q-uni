@@ -1,0 +1,23 @@
+{
+  "unixnu_commit": "0251c95b021d5bc023f388b63a5d9549106a6e99",
+  "adreno_metal_commit": "a4f768f65f08cd7c1b1e33588a1d600774641049",
+  "translator_commit": "87a869f7fc4b73265d4812c40d8cccb6a83c7b17",
+  "runtime_patch_sha256": {
+    "0001-runtime-phase1-observation.patch": "31e7684b0f3a24a6a6545398799fa556031dd2db2ae4a2cf97e34079bdcb0665",
+    "0002-runtime-obs5-correlation-and-fusion.patch": "4ebc0ed567bc8ae920a568a1286618d311012bf23469bfb2d5b62ef899ea0bc2",
+    "0003-runtime-opt-b1-dynamic-feedback-loop.patch": "a3f7babb5f9d8aa533bddb4868ad68eaee284947e1f4c150e80c783039d4c599",
+    "0004-runtime-obs3-manifest-and-inv-im.patch": "08a524c704c1343356015dfa520a092f393d27c44ec0724123de8edbc9b28603",
+    "0005-runtime-opt-fe-state-dedup.patch": "67935cd85f534d2533d3a3032feaf5382bf5700c3506cdfff3fdbd5a024eeb7e",
+    "0006-runtime-opt-pf-pass-fusion.patch": "5efa865d190857da27c0d6b6ae3849b044d46649c6fd393f06a6e333218bc9ff",
+    "0007-runtime-opt-fb-inpass.patch": "a767ea1da5dccde88b9fbe5a30121daa7098ad299a598ef2960b35c8fb3d68a0",
+    "0008-runtime-m4-6-safety-cpuprof-ic3.patch": "60a1004ef5a836a832501bed535d0afc48cc39ced2e8d9d1e9d23690d3982d22",
+    "0009-runtime-m4-7-cpu-ic3-dontcare.patch": "d6bbf2a57ba4eaae65f68fbb84f7a8b077594037d5660b688d87988fd616680d",
+    "0010-runtime-m4-8-impw-seed-skip-and-over-gpu-gen.patch": "e5c7ee21e75d4023410077eb6932a7d80d398c87edd363341a97e3db40a590e5",
+    "0011-runtime-m4-8-obs3-fast-reject.patch": "c0c6de3c6f24020ee29907d025542f4ec104dca15598760bf7ee12db52ad2b08",
+    "0012-runtime-m6-wired-memory-reclaim.patch": "1e088e12ac769681139ad1ad642286ece4e885cd0d0483c25b8f8e33e59c57b6",
+    "0013-runtime-m49-over-seed-audit-fixes.patch": "850eb661e1012bf60e242bb5e6f12f8fffb9471e3f895a8fbf8023b6b17bf866",
+    "0014-runtime-m65-compact-descriptor-pool-and-slabs.patch": "34560044053d6bf4179e7129fae622d9fcfe81c96853fe720e571320357f3f2e",
+    "b5q-process-memory-policy.patch": "48d5df8974dc4e715a7e65eb10f292ab78e4fb6bd5dad96340ebaa8857b36f23"
+  },
+  "board_merge_sha256": "51b0182fae19ca9a1aa1fa58fd8a924a28dce88c8ee9624e79730bfcfbde353a"
+}

@@ -88,8 +88,8 @@ static int load(int d,unsigned char data[FILE_BYTES]){
     }
     return 0;
 }
-static int store(int d,unsigned char data[FILE_BYTES]){
-    put(data+12,crc(data+HEADER,FILE_BYTES-HEADER));
+static int store_blob(int d,const char *name,unsigned char *data,size_t bytes){
+    put(data+12,crc(data+HEADER,bytes-HEADER));
     char temp[96];int f=-1;
     for(unsigned i=0;i<32&&f<0;i++){
         snprintf(temp,sizeof temp,".b5q-bt-root-keys.%u.%u.tmp",(unsigned)getpid(),++temp_sequence);
@@ -98,12 +98,50 @@ static int store(int d,unsigned char data[FILE_BYTES]){
     }
     if(f<0)return -1;
     bool ok=fchown(f,owner(),group())==0&&fchmod(f,0600)==0;
-    size_t at=0;while(ok&&at<FILE_BYTES){ssize_t n=write(f,data+at,FILE_BYTES-at);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}at+=(size_t)n;}
+    size_t at=0;while(ok&&at<bytes){ssize_t n=write(f,data+at,bytes-at);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}at+=(size_t)n;}
     if(ok)ok=fsync(f)==0;
     if(close(f))ok=false;
-    if(ok)ok=renameat(d,temp,d,KEY_FILE)==0;
+    if(ok)ok=renameat(d,temp,d,name)==0;
     if(!ok){int error=errno;unlinkat(d,temp,0);errno=error;return -1;}
     return fsync(d);
+}
+static int store(int d,unsigned char data[FILE_BYTES]){return store_blob(d,KEY_FILE,data,FILE_BYTES);}
+/* Opaque native CBNVRAMManager v5 serialization. No reinterpretation of
+ * LTK/IRK/CSRK layouts and no plaintext key payload logging. */
+#define BOND_FILE "b5q-bt-device-bonds.bin"
+enum {BOND_MAX=65536};
+int b5q_bt_bond_read(void *buffer,size_t capacity,size_t *actual){
+    if(!buffer||!actual||capacity<BOND_MAX)return EINVAL;
+    *actual=0;unsigned char data[BOND_MAX+HEADER];int result=ENOENT;
+    pthread_mutex_lock(&key_lock);int l=-1,d=enter(&l);
+    if(d<0){result=errno;goto done;}
+    int f=openat(d,BOND_FILE,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    if(f<0){result=errno;goto done;}
+    struct stat s;
+    if(!trusted(f,false)||fstat(f,&s)||s.st_size<HEADER||s.st_size>BOND_MAX+HEADER){result=EINVAL;close(f);goto done;}
+    size_t at=0,bytes=(size_t)s.st_size;
+    while(at<bytes){ssize_t n=read(f,data+at,bytes-at);if(n<0&&errno==EINTR)continue;if(n<=0){result=EIO;break;}at+=(size_t)n;}
+    close(f);
+    if(at==bytes){
+        if(memcmp(data,"B5QBND01",8)||word(data+8)!=bytes-HEADER||word(data+12)!=crc(data+HEADER,bytes-HEADER))result=EINVAL;
+        else{memcpy(buffer,data+HEADER,bytes-HEADER);*actual=bytes-HEADER;result=0;}
+    }
+done:
+    leave(d,l);wipe(data,sizeof data);pthread_mutex_unlock(&key_lock);return result;
+}
+int b5q_bt_bond_write(const void *buffer,size_t bytes){
+    if((bytes&&!buffer)||bytes>BOND_MAX)return EINVAL;
+    unsigned char data[BOND_MAX+HEADER];int result;
+    pthread_mutex_lock(&key_lock);int l=-1,d=enter(&l);
+    if(d<0){result=errno;goto done;}
+    int f=openat(d,BOND_FILE,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    if(f>=0){bool ok=trusted(f,false);close(f);if(!ok){result=EPERM;goto done;}}
+    else if(errno!=ENOENT){result=errno;goto done;}
+    memset(data,0,HEADER);memcpy(data,"B5QBND01",8);put(data+8,(uint32_t)bytes);
+    if(bytes)memcpy(data+HEADER,buffer,bytes);
+    result=store_blob(d,BOND_FILE,data,bytes+HEADER)?errno:0;
+done:
+    leave(d,l);wipe(data,sizeof data);pthread_mutex_unlock(&key_lock);return result;
 }
 int b5q_bt_root_read(uint32_t type,void *buffer,uint32_t capacity,uint32_t *actual){
     uint32_t n=key_size(type);
@@ -133,6 +171,7 @@ void b5q_bt_root_install(intptr_t slide){
         (uintptr_t)ptrauth_sign_unauthenticated(ptrauth_strip((void *)b5q_bt_root_read,ptrauth_key_function_pointer),ptrauth_key_function_pointer,0),
         (uintptr_t)ptrauth_sign_unauthenticated(ptrauth_strip((void *)b5q_bt_root_write,ptrauth_key_function_pointer),ptrauth_key_function_pointer,0)};
     memcpy((void *)(B5Q_BT_STATE+slide+80),callbacks,sizeof callbacks);
+    b5q_bt_bond_install();
     os_log(OS_LOG_DEFAULT,"B5qBluetooth: persistent root-key backend ready (no key payload logging)");
 #else
     (void)slide;

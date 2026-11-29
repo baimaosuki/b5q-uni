@@ -29,7 +29,7 @@ struct Io {
   if(b==Block::Ahb){assert(off==0||off==0x10||off==0x20);return;}
   if(b==Block::Aux){assert(off>=0x30&&off<=0x58&&!(off&3));return;}
   if(b==Block::DispCc){assert(off==0x81bc||off==0x81c0||off==0x8058);return;}
-  if(b==Block::Phy){assert(off==0xe4||off==0x18||(off>=0x20&&off<=0x58&&!(off&3)));assert(!writing||off!=0x18||value!=2);return;}
+  if(b==Block::Phy){assert(off==0xe4||off==0x18||off==0x1c||(off>=0x20&&off<=0x58&&!(off&3)));assert(!writing||off!=0x18||value!=2);return;}
   if(b==Block::Pll){assert(off==0xdc);return;}
   assert(false&&"AUX-only touched an unowned domain");
  }

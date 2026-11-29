@@ -1,0 +1,304 @@
+{
+  "status": "PREPARATION_VERIFIED_DEPLOYMENT_BLOCKED",
+  "deployable": false,
+  "fresh_install_authorized": true,
+  "old_macOS_Data_may_be_cleared": true,
+  "proposed_layout": {
+    "schema_version": 1,
+    "status": "OFFLINE_LAYOUT_VERIFIED_MIGRATION_NOT_IMPLEMENTED",
+    "deployable": false,
+    "sector_bytes": 4096,
+    "source": {
+      "kind": "user supplied GPT and newly built exact-profile SHNGROOT v2 image",
+      "live_device_verified": false,
+      "disk_lun": "unknown until actual device and GPT metadata are verified"
+    },
+    "old": {
+      "userdata_bytes": 180998860800,
+      "macosroot_bytes": 51539607552,
+      "intervening_unallocated_bytes": 8589934592,
+      "Data_APFS_offset_from_partition": 1048576
+    },
+    "merged_extent": {
+      "first_lba": 3406336,
+      "last_lba": 62275574,
+      "blocks": 58869239,
+      "bytes": 241128402944
+    },
+    "reserved_tail": {
+      "first_lba": 59654135,
+      "last_lba": 62275574,
+      "blocks": 2621440,
+      "bytes": 10737418240,
+      "GB_decimal": 10.73741824,
+      "GiB_binary": 10,
+      "state": "unallocated",
+      "GPT_entry": null,
+      "formatted": false,
+      "in_use": false,
+      "inside_APFS_physical_store": false,
+      "policy": "Owner requested exactly 10GiB at the end of the old merged extent, unused for now; create no partition or filesystem here."
+    },
+    "target": {
+      "GPT_entry": 36,
+      "GPT_label": "userdata",
+      "GPT_type_uuid": "7c3457ef-0000-11aa-aa11-00306543ecac",
+      "first_lba": 3406336,
+      "last_lba": 59654134,
+      "blocks": 56247799,
+      "bytes": 230390984704,
+      "GB_decimal": 230.390984704,
+      "GiB_binary": 214.5683250427246,
+      "deleted_GPT_entry": 37,
+      "deleted_GPT_label": "macosroot",
+      "APFS_physical_store_first_lba": 3406336,
+      "APFS_physical_store_last_lba": 59654134,
+      "APFS_physical_store_blocks": 56247799,
+      "APFS_physical_store_bytes": 230390984704,
+      "APFS_at_partition_start": true,
+      "installation_mode": "fresh-install; owner authorized clearing current macOS Data on 2026-11-29",
+      "legacy_1MiB_B5QDATA1_envelope_retained": false,
+      "space_policy": "One physical store; native APFS volumes share container free space. Reserve exactly 10GiB outside APFS at the old merged extent tail, unallocated and unused. No fixed 48GiB System partition.",
+      "volumes": [
+        {
+          "name": "Macintosh HD",
+          "role": "System",
+          "mount": "/",
+          "group": "same-as-Data",
+          "readonly": true,
+          "sealed_boot_snapshot": "required; preservation and boot authentication not yet implemented"
+        },
+        {
+          "name": "Macintosh HD - Data",
+          "role": "Data",
+          "mount": "/System/Volumes/Data",
+          "group": "same-as-System",
+          "readonly": false
+        },
+        {
+          "name": "Preboot",
+          "role": "Preboot",
+          "mount": "/System/Volumes/Preboot"
+        },
+        {
+          "name": "Recovery",
+          "role": "Recovery",
+          "mount": "on demand"
+        },
+        {
+          "name": "VM",
+          "role": "VM",
+          "mount": "/System/Volumes/VM"
+        },
+        {
+          "name": "Update",
+          "role": "Update",
+          "mount": "/System/Volumes/Update"
+        }
+      ]
+    },
+    "preserved_GPT_entries": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35
+    ],
+    "migration_order": [
+      "Qualify a rollback boot image/kernel and archive both original GPT copies plus the authenticated original root input. Owner authorized clearing old macOS Data; user-data migration is not required.",
+      "Use native macOS APFS tools on independent sparse images to create Data then its System sibling with -groupWith; preserve real System/Data role and group UUIDs.",
+      "Create clean Data from the qualified initial account/policy seed and construct the authenticated System boot snapshot plus Preboot/Cryptex/Recovery content without modifying sealed source volumes. Old applications, files and pairing records may be discarded.",
+      "Validate boot UUID selection, root authentication, native firmlinks, PackageKit complete target acceptance and rollback in the new storage path.",
+      "Only after compatible boot inputs and recovery are verified, reinitialize the APFS target and both GPT copies; leave the reserved 10GiB tail unallocated, unformatted and unused, retaining the original GPT usable bounds and metadata locations. No in-place growth over still-required macosroot.",
+      "Read back both GPT CRCs, container/volume UUIDs, System readonly state and actual Data/account contents before booting the matching image."
+    ],
+    "blockers": [
+      "Current B5qRootFormat/B5qDataFormat/B5qLogVolume reject the merged geometry or require the removed macosroot entry; matching root/Data/log discovery must be implemented and compiled.",
+      "Moving the APFS physical store from userdata+1MiB to the partition start requires real filesystem migration or a verified relocation; changing GPT alone is insufficient.",
+      "Native APFS group fixture success is not complete System boot, Installer acceptance, sealing or root authentication.",
+      "Actual GPT identities must be supplied by the captured-metadata verifier; authenticated merged System and tested recovery image remain pending. This pure plan generator never accesses the phone."
+    ],
+    "phone_accessed": false,
+    "GPT_written": false
+  },
+  "actual_TWRP_capture": {
+    "path": "artifacts/b5q-unified-apfs-twrp-gpt",
+    "receipt_sha256": "99f619b88774bac2eabd95acb2a73bebc836aab6452795440914954ac1f8a6c1",
+    "source_listing_sha256": "e0f4606aaf7a730fca4550b5e1206897a3b1fc7f718936b384239dd20290bea2",
+    "actual_GPT_matches_saved_listing": true,
+    "reused_preexisting_capture": true,
+    "freshly_captured": false,
+    "phone_accessed_at_original_capture": true,
+    "sector_bytes": 4096,
+    "LUN": 0,
+    "disk_capacity_blocks": 62275584,
+    "files": {
+      "primary-header.bin": {
+        "bytes": 4096,
+        "sha256": "34cd47d005196ffddd565837760c3abfa346a779b4a1ebfc6b2a8727132be1ba"
+      },
+      "primary-table.bin": {
+        "bytes": 8192,
+        "sha256": "cb750a50b236161337f18beba9f1dbb812e478e865c874ed058f2c9792a12708"
+      },
+      "backup-header.bin": {
+        "bytes": 4096,
+        "sha256": "bb4514c1170a9d3c7562c10288fa719550b4e8046301ee4fffd7704c6618c6dc"
+      },
+      "backup-table.bin": {
+        "bytes": 8192,
+        "sha256": "cb750a50b236161337f18beba9f1dbb812e478e865c874ed058f2c9792a12708"
+      },
+      "protective-mbr.bin": {
+        "bytes": 4096,
+        "sha256": "d43db94b8b2f128fc5392aa6b85330e4f06a2b749bcc46124ec2b4c0f6551342"
+      },
+      "userdata-identity-header.bin": {
+        "bytes": 4096,
+        "sha256": "49a2e95b7ffb400cec8f7b7b8b5d23f6902895372e45e4689e77dd7f55d6940d"
+      },
+      "macosroot-identity-header.bin": {
+        "bytes": 4096,
+        "sha256": "d93a00b589d64b7e0757aa40288aaa927a5364382ec5a0dd08faa3629d9a7d8b"
+      }
+    }
+  },
+  "actual_GPT_delta": {
+    "proposal_only": true,
+    "changed_entries": [
+      36,
+      37
+    ],
+    "other_entries_byte_identical": true,
+    "disk_geometry": {
+      "first_usable_lba": 6,
+      "last_usable_lba": 62275574,
+      "primary_table_first_lba": 2,
+      "backup_table_first_lba": 62275575,
+      "backup_header_lba": 62275583,
+      "usable_range_unchanged": true,
+      "metadata_locations_unchanged": true
+    },
+    "PMBR_changed": false,
+    "partition_content_changed": false,
+    "before_after_hashes": [
+      {
+        "first_lba": 2,
+        "blocks": 2,
+        "before_sha256": "cb750a50b236161337f18beba9f1dbb812e478e865c874ed058f2c9792a12708",
+        "after_sha256": "6970b7c264ba14488bb690428fb438be77d6ecea901863eb54d556c2f5f275ac"
+      },
+      {
+        "first_lba": 1,
+        "blocks": 1,
+        "before_sha256": "34cd47d005196ffddd565837760c3abfa346a779b4a1ebfc6b2a8727132be1ba",
+        "after_sha256": "f149ffea3037a2e30c6d0d72007a8cf354e998fa6e8223d61ab0f667754bab93"
+      },
+      {
+        "first_lba": 62275575,
+        "blocks": 2,
+        "before_sha256": "cb750a50b236161337f18beba9f1dbb812e478e865c874ed058f2c9792a12708",
+        "after_sha256": "6970b7c264ba14488bb690428fb438be77d6ecea901863eb54d556c2f5f275ac"
+      },
+      {
+        "first_lba": 62275583,
+        "blocks": 1,
+        "before_sha256": "bb4514c1170a9d3c7562c10288fa719550b4e8046301ee4fffd7704c6618c6dc",
+        "after_sha256": "c08de6df16374ea4b7d86ee6162a8409990e0b38156bb944a9aeff699fc17589"
+      }
+    ]
+  },
+  "native_APFS_fixture": {
+    "run_id": 46233416527,
+    "passed": true,
+    "receipt_sha256": "8421940bc03fa6652a6a2d2dc11ad38efca103e4d855fe97c71ba05fd4e8e859",
+    "actual_System_Data_group": true,
+    "System_readonly": true,
+    "Data_write": true,
+    "proves_boot": false,
+    "proves_installer": false
+  },
+  "source_images": {
+    "OS": {
+      "readonly_superblock_inspection": "index=0 role=1 snapshots=0 incompat=1 flags=1 integrity_oid=0 uuid=84581e99-85be-4957-ac53-2947e887b3e4 group=00000000-0000-0000-0000-000000000000",
+      "bytes": 14493417472
+    },
+    "SystemOS": {
+      "readonly_superblock_inspection": "index=0 role=0 snapshots=0 incompat=33 flags=1 integrity_oid=1963 uuid=6678e466-2f88-4c56-9408-dc7361baa0ba group=00000000-0000-0000-0000-000000000000",
+      "bytes": 2917138432
+    },
+    "App": {
+      "readonly_superblock_inspection": "index=0 role=0 snapshots=0 incompat=33 flags=1 integrity_oid=1369 uuid=f2aea010-c8eb-4af8-92a9-4b90781cd668 group=00000000-0000-0000-0000-000000000000",
+      "bytes": 54525952
+    }
+  },
+  "tests": {
+    "passed": true,
+    "count": 30,
+    "receipt": "artifacts/b5q-unified-apfs-plan-tests/unified-apfs-layout-tests.json",
+    "sha256": "3f6849fb4f5433654fa36b4a833019eea467b077c1476b561878610654b9e8f1"
+  },
+  "source_sha256": {
+    "UniXNU-b5q/scripts/b5q_apfs_layout.py": "924a0fe8912825a9c54e154895782e4da7a4dac477a85aace5c6e49e4da9e28e",
+    "scripts/b5q-install/plan-unified-apfs.py": "323835082e1c63945fb2f7f6b1f02a189151101f45a364b96359978add954c57",
+    "scripts/b5q-install/capture-unified-gpt.py": "d089f31243f86feaf027c952216fb492dde3332a175b96b0fd021f8b18d50ae6",
+    "scripts/b5q-install/inspect-apfs-volumes.cpp": "12d51f2cdb66c33626ff7a7fd117166f2ba445503c2cd9239db23331c9b710af",
+    "scripts/b5q-install/audit-unified-apfs.py": "a10acde6c080dbcddf806ccec9bf36e8aeb6aa7afa9e2da44687d0ed9947b86d",
+    "tests/b5q-ufs/test-unified-apfs-layout.py": "e5631b26c2e22aa0c8328fb107ae069fc982bde8cd0322ec931f6fcf6e4c662a",
+    "scripts/b5q-install/pre-ci-v33d.py": "9abc8e1a91de15fc04be7e42efaa237f336c41cae1c09bccb6d9cbcc2767140f"
+  },
+  "protected70_unchanged": true,
+  "kernel_args_bytes": 1023,
+  "blockers": [
+    "No matching unified native System/Data boot image or root-authentication implementation exists.",
+    "Current production kernel requires old macosroot/Data/log boundaries; removing old partition makes it reject storage.",
+    "Original IPSW OS is System role but unsealed with no snapshots/group; sealed SystemOS and App are independent role0 Cryptexes. Empty native group fixture does not produce a genuine sealed boot System.",
+    "Actual device repartition/reinitialization must wait for validated compatible image and recovery."
+  ],
+  "phone_accessed": false,
+  "phone_access_scope": "Offline revalidation of preexisting capture only; no ADB or device access in this run",
+  "GPT_written": false,
+  "partition_contents_written": false,
+  "ESP_created": false,
+  "phone_rebooted": false,
+  "new_commit": false,
+  "new_CI_triggered": false,
+  "generated_layout_reports": [
+    "UniXNU-b5q/reports/unified-apfs-layout/layout.json",
+    "UniXNU-b5q/reports/unified-apfs-layout/fresh-install/layout.json"
+  ],
+  "generated_layout_report_sha256": {
+    "UniXNU-b5q/reports/unified-apfs-layout/layout.json": "bbf148732fa8eac74c65b0b1ca5331be41dfeb1e5d39b57beda94dd9c7c90a2d",
+    "UniXNU-b5q/reports/unified-apfs-layout/fresh-install/layout.json": "bbf148732fa8eac74c65b0b1ca5331be41dfeb1e5d39b57beda94dd9c7c90a2d"
+  }
+}

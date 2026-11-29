@@ -369,13 +369,14 @@ extern "C" bool b5q_dp_port_poll(B5qDpPortState *out){
   }
   if(!dpStarted&&!dpFailed&&dpNow()>=dpRetryAt){
    ++dpStartAttempts;
-   dpStarted=dpAlt.start(mailbox,cable.power()==1&&cable.role()==2);
+   dpStarted=dpAlt.start(mailbox,cable.power()==1&&cable.role()==2,dpStartAttempts>1);
    dpFailed=!dpStarted&&(dpAlt.error!=B5qDp::PdError::Timeout||dpStartAttempts>=3);
    dpRetryAt=dpNow()+1000;dpDeadline=dpNow()+3000;ok=dpStarted;
    IOLog("B5qDP: pdic-start ok=%u sinkDfp=%u role=%d power=%u sig=%x err=%u mbx=%u\n",
      dpStarted,cable.power()==1&&cable.role()==2,cable.role(),cable.power(),signature,unsigned(dpAlt.error),unsigned(mailbox.error));
   }
   if(dpStarted){
+   bool retryIdentity=false;
    uint8_t pd=0,vdm=0;
    ok=maxim->read(0x25,4,pd)&&maxim->read(0x25,5,vdm);
    // Samsung max77705-irq.c: PD bits2/3/4 are Status/Configure/Attention;
@@ -426,9 +427,12 @@ extern "C" bool b5q_dp_port_poll(B5qDpPortState *out){
    }
    if(dpAlt.phase!=B5qDp::AltMode::Phase::Active&&dpNow()>dpDeadline){
     IOLog("B5qDP: pdic-timeout phase=%u pending=%02x pd=%02x vdm=%02x\n",unsigned(dpAlt.phase),dpPending,pd,vdm);
+    retryIdentity=dpAlt.phase==B5qDp::AltMode::Phase::Identity&&dpStartAttempts<3;
     ok=false;dpAlt.reject(B5qDp::PdError::Timeout);}
    if(!ok||dpAlt.phase==B5qDp::AltMode::Phase::Failed){
-    mailbox.enable(false);dpStarted=false;dpFailed=true;
+    const bool disabled=mailbox.enable(false);dpStarted=false;dpFailed=!(retryIdentity&&disabled);
+    if(!dpFailed){dpPending=0;dpIrqBits=0;dpRetryAt=dpNow()+1000;
+     IOLog("B5qDP: pdic-retry attempt=%u force-identity=1\n",dpStartAttempts+1);}
    }
   }
  }

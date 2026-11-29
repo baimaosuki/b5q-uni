@@ -715,7 +715,7 @@
     },
     {
       "name": "b5q-media-runtime.patch",
-      "sha256": "917748ccdaea777af030341a19b8cadca97ed52b21f2805963de4a39f090ddb4",
+      "sha256": "16b5bec04026d546c74b4952fd4bd46c002cd8d6e1e75600f5dd4d5130f0e21a",
       "result": "PASS"
     },
     {

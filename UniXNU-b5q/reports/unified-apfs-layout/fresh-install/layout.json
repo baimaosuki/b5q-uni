@@ -1,0 +1,151 @@
+{
+  "schema_version": 1,
+  "status": "OFFLINE_LAYOUT_VERIFIED_MIGRATION_NOT_IMPLEMENTED",
+  "deployable": false,
+  "sector_bytes": 4096,
+  "source": {
+    "kind": "user supplied GPT and newly built exact-profile SHNGROOT v2 image",
+    "live_device_verified": false,
+    "disk_lun": "unknown until actual device and GPT metadata are verified",
+    "listing_sha256": "e0f4606aaf7a730fca4550b5e1206897a3b1fc7f718936b384239dd20290bea2",
+    "planner_sha256": "323835082e1c63945fb2f7f6b1f02a189151101f45a364b96359978add954c57",
+    "layout_module_sha256": "924a0fe8912825a9c54e154895782e4da7a4dac477a85aace5c6e49e4da9e28e"
+  },
+  "old": {
+    "userdata_bytes": 180998860800,
+    "macosroot_bytes": 51539607552,
+    "intervening_unallocated_bytes": 8589934592,
+    "Data_APFS_offset_from_partition": 1048576
+  },
+  "merged_extent": {
+    "first_lba": 3406336,
+    "last_lba": 62275574,
+    "blocks": 58869239,
+    "bytes": 241128402944
+  },
+  "reserved_tail": {
+    "first_lba": 59654135,
+    "last_lba": 62275574,
+    "blocks": 2621440,
+    "bytes": 10737418240,
+    "GB_decimal": 10.73741824,
+    "GiB_binary": 10,
+    "state": "unallocated",
+    "GPT_entry": null,
+    "formatted": false,
+    "in_use": false,
+    "inside_APFS_physical_store": false,
+    "policy": "Owner requested exactly 10GiB at the end of the old merged extent, unused for now; create no partition or filesystem here."
+  },
+  "target": {
+    "GPT_entry": 36,
+    "GPT_label": "userdata",
+    "GPT_type_uuid": "7c3457ef-0000-11aa-aa11-00306543ecac",
+    "first_lba": 3406336,
+    "last_lba": 59654134,
+    "blocks": 56247799,
+    "bytes": 230390984704,
+    "GB_decimal": 230.390984704,
+    "GiB_binary": 214.5683250427246,
+    "deleted_GPT_entry": 37,
+    "deleted_GPT_label": "macosroot",
+    "APFS_physical_store_first_lba": 3406336,
+    "APFS_physical_store_last_lba": 59654134,
+    "APFS_physical_store_blocks": 56247799,
+    "APFS_physical_store_bytes": 230390984704,
+    "APFS_at_partition_start": true,
+    "installation_mode": "fresh-install; owner authorized clearing current macOS Data on 2026-11-29",
+    "legacy_1MiB_B5QDATA1_envelope_retained": false,
+    "space_policy": "One physical store; native APFS volumes share container free space. Reserve exactly 10GiB outside APFS at the old merged extent tail, unallocated and unused. No fixed 48GiB System partition.",
+    "volumes": [
+      {
+        "name": "Macintosh HD",
+        "role": "System",
+        "mount": "/",
+        "group": "same-as-Data",
+        "readonly": true,
+        "sealed_boot_snapshot": "required; preservation and boot authentication not yet implemented"
+      },
+      {
+        "name": "Macintosh HD - Data",
+        "role": "Data",
+        "mount": "/System/Volumes/Data",
+        "group": "same-as-System",
+        "readonly": false
+      },
+      {
+        "name": "Preboot",
+        "role": "Preboot",
+        "mount": "/System/Volumes/Preboot"
+      },
+      {
+        "name": "Recovery",
+        "role": "Recovery",
+        "mount": "on demand"
+      },
+      {
+        "name": "VM",
+        "role": "VM",
+        "mount": "/System/Volumes/VM"
+      },
+      {
+        "name": "Update",
+        "role": "Update",
+        "mount": "/System/Volumes/Update"
+      }
+    ]
+  },
+  "preserved_GPT_entries": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35
+  ],
+  "migration_order": [
+    "Qualify a rollback boot image/kernel and archive both original GPT copies plus the authenticated original root input. Owner authorized clearing old macOS Data; user-data migration is not required.",
+    "Use native macOS APFS tools on independent sparse images to create Data then its System sibling with -groupWith; preserve real System/Data role and group UUIDs.",
+    "Create clean Data from the qualified initial account/policy seed and construct the authenticated System boot snapshot plus Preboot/Cryptex/Recovery content without modifying sealed source volumes. Old applications, files and pairing records may be discarded.",
+    "Validate boot UUID selection, root authentication, native firmlinks, PackageKit complete target acceptance and rollback in the new storage path.",
+    "Only after compatible boot inputs and recovery are verified, reinitialize the APFS target and both GPT copies; leave the reserved 10GiB tail unallocated, unformatted and unused, retaining the original GPT usable bounds and metadata locations. No in-place growth over still-required macosroot.",
+    "Read back both GPT CRCs, container/volume UUIDs, System readonly state and actual Data/account contents before booting the matching image."
+  ],
+  "blockers": [
+    "Current B5qRootFormat/B5qDataFormat/B5qLogVolume reject the merged geometry or require the removed macosroot entry; matching root/Data/log discovery must be implemented and compiled.",
+    "Moving the APFS physical store from userdata+1MiB to the partition start requires real filesystem migration or a verified relocation; changing GPT alone is insufficient.",
+    "Native APFS group fixture success is not complete System boot, Installer acceptance, sealing or root authentication.",
+    "Actual GPT identities must be supplied by the captured-metadata verifier; authenticated merged System and tested recovery image remain pending. This pure plan generator never accesses the phone."
+  ],
+  "phone_accessed": false,
+  "GPT_written": false
+}

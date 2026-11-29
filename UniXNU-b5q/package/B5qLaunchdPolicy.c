@@ -2,7 +2,8 @@
 #include <stddef.h>
 #include "B5qLaunchdPolicyData.h"
 // Replaced atomically before launchd starts, on RAM and existing UFS Data.
-// Review24: only watchdogd is disabled. UID501 is an empty binary plist.
+// Review26: watchdogd plus the five measured Spotlight index jobs only.
+// UID501 stays an empty binary plist; issued58/25 Data seed is unchanged.
 #ifdef __cplusplus
 #define B5Q_POLICY_ASSERT static_assert
 #else

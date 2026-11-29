@@ -26,7 +26,10 @@ with tempfile.TemporaryDirectory(prefix='review22-',dir=W)as td:
  b5q_display.prepare(tree);newid=b5q_display.runtime_source_id(tree);b5q_display.prepare(tree);assert b5q_display.runtime_source_id(tree)==newid
  metal=(tree/'drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm').read_text();caps=(tree/'drivers/AdrenoMetal/bridge/NativeMetalCapabilities.rs').read_text();purge=(tree/'drivers/AdrenoMetal/bridge/NativeMetalPurge.rs').read_text();bridge=(tree/'drivers/AdrenoMetal/bridge/NativeMetalBridge.rs').read_text();plugin=(tree/'drivers/AdrenoMetal/NativeAdrenoMetalPlugin.mm').read_text()
  for name in ['deviceLinearReadOnlyTextureAlignmentBytes','deviceLinearTextureAlignmentBytes','linearTextureAlignmentBytes','iosurfaceTextureAlignmentBytes','iosurfaceReadOnlyTextureAlignmentBytes']:assert name in caps
- assert '| "iosurfaceReadOnlyTextureAlignmentBytes" => 64' in caps
+ # Upstream a4f768f separates IOSurface16B rows from the buffer64B contract.
+ assert 'pub const IOSURFACE_ROW_ALIGNMENT: u64 = 16;' in caps
+ assert '=> Some(IOSURFACE_ROW_ALIGNMENT)' in caps
+ assert '| "linearTextureAlignmentBytes" => 64' in caps
  assert 'minimum_linear_texture_alignment' in fn(caps,'pub(crate) fn linear_alignment(')
  assert 'RGBA16Float'not in fn(metal,'- (NSUInteger)iosurfaceReadOnlyTextureAlignmentBytes')
  assert 'if(isRenderServer())return;'in fn(metal,'static void watchBackgroundIdle(')
@@ -101,7 +104,10 @@ int main(){for(unsigned i=0;i<6;i++){native_adreno_bo_sizes[i][0]=i+1;native_adr
  a=t/'one/seed';b=t/'two/seed';b5q_identity.write_seed(a);b5q_identity.write_seed(b);assert a.read_bytes()==b.read_bytes() and a.stat().st_mode&0o777==0o600
  a.write_text('deadbeefdeadbeef\n');b5q_identity.write_seed(a);assert a.read_bytes()==b.read_bytes()
  assert len(b5q_identity.UNIQUE_CHIP_ID)==16 and int(b5q_identity.UNIQUE_CHIP_ID,16)>0
- policy=importlib.util.spec_from_file_location('r22policy',R/'UniXNU-b5q/scripts/update-b5q-launchd-seed.py');m=importlib.util.module_from_spec(policy);policy.loader.exec_module(m);pol=m.policies();assert list(map(len,pol.values()))==[3,0]and pol['disabled.plist']['com.apple.softwareupdated']is False and pol['disabled.plist']['com.openssh.sshd']is False
+ policy=importlib.util.spec_from_file_location('r22policy',R/'UniXNU-b5q/scripts/update-b5q-launchd-seed.py');m=importlib.util.module_from_spec(policy);policy.loader.exec_module(m);pol=m.policies()
+ disabled={'com.apple.watchdogd':True,'com.apple.softwareupdated':False,'com.openssh.sshd':False}
+ disabled.update({n:True for n in ['com.apple.metadata.mds','com.apple.metadata.mds.index','com.apple.metadata.mds.index.readonly','com.apple.metadata.mds.scan','com.apple.metadata.mds.spindump']})
+ assert pol=={'disabled.plist':disabled,'disabled.501.plist':{}}
  assert all('com.apple.SoftwareUpdateNotificationManager'not in p for p in pol.values())
  assert 'gpu-bundle-system=1'in(P/'B5qBootPolicy.c').read_text()
  runtime=(tree/'scripts/build-boot-runtime.py').read_text();assert runtime.index("board_policy =")<runtime.index('hashes = addon_hashes(addon, work / \'signed-addon\'')

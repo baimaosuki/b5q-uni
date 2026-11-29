@@ -35,6 +35,10 @@ py('review22','scripts/b5q-install/test-review22.py')
 py('review23','scripts/b5q-install/test-review23.py')
 py('review24','scripts/b5q-install/test-review24.py')
 py('review25','scripts/b5q-install/test-review25.py')
+py('review26','scripts/b5q-install/test-review26.py')
+py('m2v-upstream','scripts/b5q-install/test-m2v-upstream.py')
+py('m2v-darwin-memory','scripts/b5q-install/test-m2v-mesa-memory.py')
+py('unified-apfs-layout','tests/b5q-ufs/test-unified-apfs-layout.py')
 run('loader-inputs',[
  'env','PATH=/usr/lib/llvm-17/bin:'+os.environ['PATH'],
  'LD_PRELOAD=/usr/lib/llvm-17/lib/clang/17/lib/linux/libclang_rt.ubsan_standalone-x86_64.so',

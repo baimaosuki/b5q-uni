@@ -1,0 +1,127 @@
+{
+  "status": "HOST_VERIFIED_PENDING_HARDWARE",
+  "hardware_verified": false,
+  "base_commit": "33b0ac7e324a6c688a2f36a4d626af4f9fd35434",
+  "branch": "main",
+  "inputs": {
+    "unixnu_commit": "0251c95b021d5bc023f388b63a5d9549106a6e99",
+    "adreno_metal_commit": "a4f768f65f08cd7c1b1e33588a1d600774641049",
+    "translator_commit": "87a869f7fc4b73265d4812c40d8cccb6a83c7b17",
+    "runtime_patch_sha256": {
+      "0001-runtime-phase1-observation.patch": "31e7684b0f3a24a6a6545398799fa556031dd2db2ae4a2cf97e34079bdcb0665",
+      "0002-runtime-obs5-correlation-and-fusion.patch": "4ebc0ed567bc8ae920a568a1286618d311012bf23469bfb2d5b62ef899ea0bc2",
+      "0003-runtime-opt-b1-dynamic-feedback-loop.patch": "a3f7babb5f9d8aa533bddb4868ad68eaee284947e1f4c150e80c783039d4c599",
+      "0004-runtime-obs3-manifest-and-inv-im.patch": "08a524c704c1343356015dfa520a092f393d27c44ec0724123de8edbc9b28603",
+      "0005-runtime-opt-fe-state-dedup.patch": "67935cd85f534d2533d3a3032feaf5382bf5700c3506cdfff3fdbd5a024eeb7e",
+      "0006-runtime-opt-pf-pass-fusion.patch": "5efa865d190857da27c0d6b6ae3849b044d46649c6fd393f06a6e333218bc9ff",
+      "0007-runtime-opt-fb-inpass.patch": "a767ea1da5dccde88b9fbe5a30121daa7098ad299a598ef2960b35c8fb3d68a0",
+      "0008-runtime-m4-6-safety-cpuprof-ic3.patch": "60a1004ef5a836a832501bed535d0afc48cc39ced2e8d9d1e9d23690d3982d22",
+      "0009-runtime-m4-7-cpu-ic3-dontcare.patch": "d6bbf2a57ba4eaae65f68fbb84f7a8b077594037d5660b688d87988fd616680d",
+      "0010-runtime-m4-8-impw-seed-skip-and-over-gpu-gen.patch": "e5c7ee21e75d4023410077eb6932a7d80d398c87edd363341a97e3db40a590e5",
+      "0011-runtime-m4-8-obs3-fast-reject.patch": "c0c6de3c6f24020ee29907d025542f4ec104dca15598760bf7ee12db52ad2b08",
+      "0012-runtime-m6-wired-memory-reclaim.patch": "1e088e12ac769681139ad1ad642286ece4e885cd0d0483c25b8f8e33e59c57b6",
+      "0013-runtime-m49-over-seed-audit-fixes.patch": "850eb661e1012bf60e242bb5e6f12f8fffb9471e3f895a8fbf8023b6b17bf866",
+      "0014-runtime-m65-compact-descriptor-pool-and-slabs.patch": "34560044053d6bf4179e7129fae622d9fcfe81c96853fe720e571320357f3f2e",
+      "b5q-process-memory-policy.patch": "48d5df8974dc4e715a7e65eb10f292ab78e4fb6bd5dad96340ebaa8857b36f23"
+    },
+    "board_merge_sha256": "51b0182fae19ca9a1aa1fa58fd8a924a28dce88c8ee9624e79730bfcfbde353a"
+  },
+  "source_sha256": {
+    "UniXNU-b5q/scripts/b5q_display.py": "9cf1336b07dd824993e9c5efc7964ea1846c80c6fb2eb28a2c4b4a123e646c08",
+    "UniXNU-b5q/scripts/b5q_m2v.py": "765fe40a4bc12a6c9298f56b69bd74398af4ada7c9ab9cde45c77a11cf4aa1ac",
+    "UniXNU-b5q/patches/tools/b5q-upstream-m2v-sync.patch": "51b0182fae19ca9a1aa1fa58fd8a924a28dce88c8ee9624e79730bfcfbde353a",
+    "UniXNU-b5q/patches/tools/b5q-m2v-upstream-mesa-sysctl.patch": "ff0d81e0cb245514ff1ffeb64d8db5ef0e391884108e9e1f1b4ff63b5240417d",
+    "UniXNU-b5q/reports/m2v-upstream-inputs.json": "217509929db92cda1ed317abaacf6e948ce76653a771adc12640634050a2dac1",
+    "UniXNU-b5q/porting.toml": "e827ab65448a34555744896629a86ee36fb3c50fb3a40bd5b2f2f054a3a4b6e2",
+    "scripts/b5q-install/test-m2v-upstream.py": "3eebf5444b633fbed523be39e6ba176526f62c287e886f821e269d23cfec500f",
+    "scripts/b5q-install/test-m2v-mesa-memory.py": "23b9e26ff2c4863a859e7fdca4b85f4cc69eda991343b9a4805ae4486b7e900a",
+    "scripts/b5q-install/audit-m2v-upstream.py": "74b0a1728f4400919157befdaa1e246735ae8ec6c838d43742e64bbe1735771a",
+    "scripts/b5q-install/pre-ci-v33d.py": "9abc8e1a91de15fc04be7e42efaa237f336c41cae1c09bccb6d9cbcc2767140f",
+    "scripts/b5q-install/audit-review26.py": "1421bcdcdf850c381f6c0982934b183c6973f5ef1b8234da57b06786bead4c89",
+    "scripts/b5q-install/test-review21.py": "d6ca5ca255136c8c85e132e3cc4bb853d86699bfb435ec02b6cd21de6f6e49d4",
+    "scripts/b5q-install/test-review22.py": "e522b5735db62d9fc5d6a291d52375cdd582467ec111edb407ea7bd6a1d0bfb1",
+    "scripts/b5q-install/test-review23.py": "d35608d4d37f8fd5c89c78ec895284fa9c3fbb7bd4f9cb30115b4396b4455f78",
+    "scripts/b5q-install/test-review24.py": "1bbb8440dcb2a6a452832845c6ac420223388954fffbe6ef908095d028ac1a6a",
+    "scripts/b5q-install/test-review25.py": "e74254ce51548f860b100eb2b38cc3e1b571ef380cde7a05fa87a2fd4299eff3"
+  },
+  "protected70_unchanged": true,
+  "kernel_args_bytes": 1023,
+  "checks": {
+    "m2v-upstream-tests.json": {
+      "path": "artifacts/b5q-m2v-upstream-local/gates/m2v-upstream-tests.json",
+      "sha256": "a702f15a5d90c5fdc73e2020e7b603b62bf506c77f7ca082a8cf5f25e220f18c",
+      "checks": 7
+    },
+    "review22-tests.json": {
+      "path": "artifacts/b5q-m2v-upstream-local/gates/review22-tests.json",
+      "sha256": "03ee37e68972266c84305caa3517322debfbfc34f0bfa866b86173963e0c1294",
+      "checks": 13
+    },
+    "review23-tests.json": {
+      "path": "artifacts/b5q-m2v-upstream-local/gates/review23-tests.json",
+      "sha256": "36d82bc618181098492f054bef58261c2516361ae6b3ad75472d6db071416374",
+      "checks": 29
+    },
+    "review24-tests.json": {
+      "path": "artifacts/b5q-m2v-upstream-local/gates/review24-tests.json",
+      "sha256": "86fd93cb1090e2067f3a10db40d797ad64a13c832ff8c9dcb723702ec35e12a8",
+      "checks": 19
+    },
+    "v33d-local-gates.json": {
+      "path": "artifacts/b5q-m2v-upstream-local/gates/v33d-local-gates.json",
+      "sha256": "4a5b7cc41aa71cc16406d8be21e01e0cae28bb577b1c200fbe90599da64a7017",
+      "checks": 48
+    }
+  },
+  "runtime_unit_results": [
+    {
+      "passed": 236,
+      "failed": 0,
+      "ignored": 2
+    }
+  ],
+  "mesa": {
+    "path": "sources/b5q-m2v-sync/mesa-memory/results.json",
+    "sha256": "ded2615af1c938ca2198510aa6e665fdc7dc2202910889d2dc37d41ee904c20a",
+    "checks": [
+      "28-patch-prefix-forward-and-reverse",
+      "upstream-byte-equivalence",
+      "board-forward-reverse-and-duplicate-rejection",
+      "before-darwin-release",
+      "after-darwin-release",
+      "after-darwin-debug",
+      "after-darwin-no-sysconf",
+      "after-nonapple-sysconf",
+      "arm64e-sdk-debug",
+      "arm64e-sdk-release"
+    ]
+  },
+  "preserved": [
+    "b5q 2MiB noncompositor pools/staging and fence-safe no-reserve retirement",
+    "rotation, XR10 family limitations, direct texture-buffer alignment, cached RenderBox caller lookup",
+    "all70 protected inputs, existing dirty Review26 work, current device GPT"
+  ],
+  "findings": [
+    "AdrenoMetal a4f768f and14 runtime patches integrated on translator87a869f7.",
+    "Compiler/runtime compact descriptor limits agree; SEMANTICS_VERSION2303 invalidates old compiled artifacts.",
+    "IOSurface16B row alignment accepts288/160B symbol rows; all220 frontend/plugin runtime imports have Rust export declarations.",
+    "ShaderCache App/Register/Worker compile arm64e; shared SCReadState is inline to avoid an unused-function warning in standalone consumers.",
+    "Darwin physical-memory queries use existing sysctl/PAGE_SIZE paths, with exact upstream zeroheap fallback.",
+    "Optional new Mesa hooks remain feature-detected; broader Mesa tuning/Adreno740 ABI updates are outside this scoped sync."
+  ],
+  "later_CI_rebuild": [
+    "AdrenoMetal Rust bridge/translator+runtime, frontend/plugin and ShaderCache; repack signed addon/runtime.",
+    "Mesa os_misc.c and tu_knl_darwin.cc, relink Turnip and replace the Metal addon bundled Vulkan library.",
+    "This m2v change needs no XNUcore or UEFI rebuild; the separate unfinished Review26 work has its own requirements."
+  ],
+  "limitations": [
+    "No macOS pixel-render execution on the Linux host; no hardware performance claim.",
+    "Ignored GPU-only tests remain recorded; no test failure skipped.",
+    "Full Review26 Installer/Photos and unified-root boot remain incomplete; this receipt does not authorize partial release."
+  ],
+  "commit_performed": false,
+  "push_performed": false,
+  "CI_triggered": false,
+  "ESP_created": false,
+  "phone_accessed": false
+}

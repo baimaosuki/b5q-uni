@@ -3846,3 +3846,157 @@ next_action = ["Run only b5q-apfs-native.yml on main, retain first failure or na
 kind = "source"
 reference = "https://keith.github.io/xcode-man-pages/diskutil.8.html"
 result = "Run46233163546 native Data-first/System-groupWith creation, real group readback and readonly mount PASS: sameAPFSVolumeGroupID and actualSystem/Data roles. Local verifier expected nonexistent ReadOnlyVolume key; actual diskutil plist uses WritableVolume=false. Correct verifier only, retaining native EROFS/Data-write checks; full fixture rerun pending"
+
+[[area]]
+id = "review26-confirmed-fixes-and-acceptance-gaps"
+status = "implemented"
+components = ["AdrenoMetal", "GopFramebuffer", "QcomDwc3", "QcaBluetooth", "XNU"]
+paths = ["reports/review26-source-audit.json", "scripts/b5q_review26_binary.py", "package/B5qBacklightMode.m", "package/B5qBtBond.m", "patches/tools/b5q-review26-turnip-diagnostics.patch"]
+inputs = ["main ae937f7a7d173e15ee284bb3240045ef08e05884; Review25 raw log hashes and original26C5035r binary slices recorded in review26-source-audit.json", "Mesa85fda3b36405bcaea8bffc64aa4f2651dc90770d plus qualified upstream/Review25 prefix; original os_misc.c SHA256660dc008454ae9774a49acf718a3054871a7ab1d73aae428b94db3fd2b6fe443", "Original arm64e corebrightnessd SHA2562b1fd87571a8e3e7409e39535ae63380940c12ca9a1ce771ad53d37c689a7bef; native Bluetooth SHA25682e244d5dcafbc150e820416ac7037debc9def106eae043ee51ed4e2c84e7721"]
+configuration = ["Local-only work; 70 protected SHA256 inputs and1023-byte kernel args unchanged; existing firmware reused; no SSH/ADB/phone access", "Only five measured Spotlight index jobs plus existing watchdogd disabled; GUI/other services remain enabled; issued58/25 Data seed preserved"]
+procedure = ["Read saved raw evidence and original shared-cache/daemon code; test production helpers under ASan/UBSan/Unicorn and target arm64e compiler", "Run ordered147-patch application and complete pre-ci; record failures honestly; local test PASS does not imply seven-item or physical acceptance"]
+findings = ["Mesa host import heap charge/free accounting is symmetric. Pinned os_misc uses sysconf when HAVE_SYSCONF and returns false without fallback for nonpositive results; wrapper returns heap0. Actual WebKit sandbox syscall values remain unknown. All Darwin OOM branch diagnostics use bounded unified os_log independent of fd2.", "Confirmed Mesa error-path defects: tu_create_memory/tu_AllocateMemory read a BO slot after rejected charge finished it; lazy path finishes the same rejected BO twice. Both corrected, with production-block fault injection. This does not prove the cause of Review25 OOM.", "Samsung4nm-v1.1 AUX power0x67/Pll0xdc0x17 already match; Phy0x1c orientation was only programmed after DPCD and is now set before it. GPIO180/183 and QMP DP4lane/reset ownership unchanged. Identity timeouts re-arm at1s intervals with at most3 attempts; other errors fail closed.", "CoreBrightness original init selects virtual mode3 and real mode1; initBLControl ABI is B24@0:8q16. Signed corebrightnessd board copy loads daemon-only mode3->1 adapter; original text/identifier/entitlements retained and category1 trust required. BrightnessMilliNits uses Samsung normal-table nits while existing16.16 request ABI remains unchanged.", "Bluetooth original CBNVRAMManager v5 serializer/parser holds actual per-device LTK/IRK fields. Exact ObjC method ABIs/IMPs audited. Type0 adapter persists opaque native v5 with root:wheel0600, CRC, atomic rename, deletion tombstone and corruption/symlink checks; existing root-key format unchanged. Old missing bonds cannot be reconstructed and two-boot reconnect remains unverified.", "Installer first rootVolumeOnly gate is proven but later ROSV/locked-filesystem/policy/space gates remain. Current sealed read-only Cryptex plus independent Data is not a standard System+Data volume group. Neither a complete VFS solution nor a validated same-container migration/rollback is implemented; no acceptance bypass or false full-target Unicorn PASS.", "Photos original PXGView asks NSScreen canRepresentDisplayGamut2; AppKit asks the screen colorSpace isWideGamut and stores its CG-derived profile. Existing sRGB/EDID declarations did not prove the actual runtime profile. Photos root fix and full format validation remain incomplete. Saved iconservices samples are waiting; no ReportMemoryException hot-stack capture exists to establish its trigger."]
+completion = ["Confirmed source changes implemented; individual local regressions recorded in review26-source-audit.json; overall original seven-item request remains INCOMPLETE"]
+limits = ["hardware_verified=false; do not mark Installer/Photos solved, infer pixels from Unicorn or ship a partial release as the completed Review26", "No commit/push/CI/ESP unless the source scope is complete or owner explicitly accepts a staged partial release"]
+next_action = ["Resolve the entire original scope before CI as explicitly required by owner; preserve source-bound checks and reuse firmware"]
+[[area.evidence]]
+kind = "host"
+reference = "reports/review26-source-audit.json"
+revision = "ae937f7a7d173e15ee284bb3240045ef08e05884"
+command = "python3 scripts/b5q-install/test-review26.py; python3 scripts/b5q-install/pre-ci-v33d.py; python3 UniXNU-b5q/scripts/check-xnu-patches.py --unixnu sources/UniXNU --source artifacts/b5q-p2-work/xnu-private-source"
+result = "See source-bound gate receipt for actual results; complete Installer/Photos acceptance NOT PROVEN; no hardware action"
+
+[[area]]
+id = "review26-standard-builtin-colour-profile"
+status = "implemented"
+components = ["GopFramebuffer"]
+paths = ["scripts/b5q_srgb_profile.py", "patches/tools/b5q-review26-gop-profile.patch", "scripts/b5q_display.py", "reports/review26-source-audit.json"]
+inputs = ["Original26C5035r shared-cache slices: IODisplayCreateInfoDictionary0x184ed5da8, ColorSync_makeDisplayID0x184d727c4, SLSCopyDisplayColorSpace0x182854640, NSScreen0x18b3b3080, Tungsten0x227e48af0; original evidence hashes recorded by Review26 tests", "Read-only original Apple sRGB ICC SHA2562b3aa1645779a9e634744faf9b01e9102b0c9b88fd6deced7934df86b949af7e is comparison input only; generated board profile is original source code using ICC.1/IEC61966-2.1 values"]
+configuration = ["Only builtin NativeLegacyDisplay IODisplay child gets standard IODisplayAttributes.DisplayCSProfile; external DP profile and all format capabilities unchanged"]
+procedure = ["Generate deterministic ICCv2 matrix/shaper sRGB profile, register additive board patch, verify ICC parser/transform and original native profile/gamut branches; target compile with warning errors"]
+findings = ["IODisplayCreateInfoDictionary merges IODisplayAttributes into displayInfo; ColorSync reads DisplayCSProfile CFData with ColorSyncProfileCreate before EDID-generated fallback unless profile override is prohibited", "NSScreen reads SkyLight display colour space then working-space configuration. EDID/DefaultColorSpaceIsSRGB alone was not an explicit ICC declaration; new standard profile supplies actual sRGB primaries/TRC. This is not proof of selected profile or Photos pixels on hardware", "Saved kernel reports Safari pid1007 crossed20MB memory watermark at401.653013s; ReportMemoryException pid1033 burns CPU later. Exact report workload linkage still under audit"]
+completion = ["ICC generation accepted by local lcms RGB display-profile parser; expanded regression/target validation pending"]
+limits = ["No phone access, commit, push, CI or image generation; complete Installer and Photos acceptance remains required"]
+next_action = ["Finish native profile/gamut regression and remaining Installer/CPU/icon investigation; rerun affected local checks after final source freeze"]
+[[area.evidence]]
+kind = "host"
+reference = "reports/review26-source-audit.json"
+revision = "ae937f7a7d173e15ee284bb3240045ef08e05884"
+command = "python3 scripts/b5q-install/test-review26.py"
+result = "PASS native ColorSync constructor input, AppKit default output-RGB retention and Tungsten80vs554 control-flow; lcms4096-colour transform maximum1-level error; NativeLegacyDisplay and actual dependency objects compile arm64e with zero unresolved imports; physical Photos pixels NOT_PROVEN"
+
+[[area]]
+id = "review26-native-icon-exception-and-installer-followup"
+status = "implemented"
+components = ["AdrenoMetal", "XNU"]
+paths = ["scripts/b5q_review26_binary.py", "patches/tools/b5q-review26-icon-diagnostics.patch", "scripts/b5q_display.py", "reports/review26-source-audit.json"]
+inputs = ["Original26C5035r CoreUI/IconRendering/RenderBox selector calls, Install readonly/role gates and libMemoryResourceException VMU path; exact range SHA256 in extended-binary-proof.json and source audit", "Saved Review25 kernel401.653013/401.965248 records Safari.SandboxBroker pid1007 ActiveSoft20MB EXC_RESOURCE; pid1033 later burns667permille; original ReportMemoryException launch plist and binary SHA256 retained as audit inputs"]
+configuration = ["No capability/format answers or exception handling changed; no service/EXC_RESOURCE suppression", "Owner explicitly rejected partial CI. Production release preflight refuses explicit incomplete/release-ineligible audit before Git or network operations"]
+procedure = ["Scan original selector stubs and disassemble real cache instructions; execute native Installer readonly gates with explicit external API boundaries", "Compile whole modified Metal frontend arm64e and run actual Rust regressions; run final local source-bound checks; retain current failure of full Installer acceptance"]
+findings = ["RenderBox starts at Apple1 and probes sequentially until unsupported; scan found no direct Apple2/3 call in IconRendering/CoreUI. Existing capability contracts remain unchanged", "Icon processes now log bounded actual problem strings, cache-miss capability answers and installed base limits into unifiedlog; same nil/error behavior retained", "ReportMemoryException original path calls resourceExceptionFromTask, generates VMU memgraph with all-VM statistics, all-reference exact scanning. Saved Safari.SandboxBroker memory exception is a concrete trigger candidate; no specific ReportMemoryException hot-PC sample or laterpid1496 exception linkage was saved", "Installer after root-only gate requires image source OR real APFS System role OR writable filesystem. Current independent readonly Cryptex fails; APFS roles queried through native API. Shared System/Data path and firmlink checks remain. Actual APFS group/migration/root-auth validation not implemented; no role/statfs/space spoof", "Linux host lacks hdiutil/diskutil/newfs_apfs/asr. Requested available macOS ARM builder information solely for local-image validation; CI and phone access remain prohibited until full scope completion"]
+completion = ["Additional diagnostics and original-binary evidence implemented; full Review26 remains incomplete and cannot be released"]
+limits = ["No Installer target-acceptance PASS or physical Photos/icon/CPU cure claimed; all70 protected inputs and1023-byte kernel args unchanged"]
+next_action = ["Complete genuine System/Data fixture and boot migration validation when native APFS environment is available; finish remaining causal evidence; keep release disabled"]
+[[area.evidence]]
+kind = "host"
+reference = "reports/review26-source-audit.json"
+revision = "ae937f7a7d173e15ee284bb3240045ef08e05884"
+command = "test-review26.py;test-review26-colour.py;test-review23.py;pre-ci-v33d.py"
+result = "Metal frontend arm64e and Rust PASS; new full local receipt pending refresh; native Installer current layout remains rejected"
+
+[[area]]
+id = "review26-unified-apfs-merge"
+status = "planned"
+components = ["XNU"]
+paths = ["scripts/b5q_apfs_layout.py", "reports/unified-apfs-layout/*", "reports/unified-apfs-preparation.json"]
+inputs = ["Owner instruction: merge current181GB userdata and48GiB macosroot for one real APFS System/Data configuration; latest supplement reserves exact10GiB at the end of their old merged extent, unallocated, unformatted and unused for now", "Saved user GPT listing scripts/b5q-install/gpt-input.json; it is not a fresh phone read, and duplicate copies are not independent evidence. Listing/planner/module SHA256 recorded in reports/unified-apfs-layout/layout.json", "Actual native ARM run46233416527 at33b0ac7e324a6c688a2f36a4d626af4f9fd35434: Data-first then System sibling creates real APFS group, System writeEROFS and Data writePASS; full artifact readback retained locally"]
+configuration = ["Old authorized merged extent remains4KnLBA3406336..62275574,58869239blocks,241128402944B including the existing8GiB gap. TargetAPFS is3406336..59654134,56247799blocks,230390984704B,230.390984704decimalGB,214.5683250427246GiB. Reserved tail59654135..62275574 is2621440blocks,10737418240B,exact10GiB,unallocated/unformatted/unused outsideAPFS; create no newGPTentry", "GPT entry36 userdata keeps its original start and unique GUID, grows only to59654134 before the reserved10GiB tail, uses nativeAppleAPFS type7C3457EF-0000-11AA-AA11-00306543ECAC; entry37 removed. Every other GPT entry, ESP, boot and protected partition content must remain untouched", "Target APFS physical store starts directly at merged partition start; legacy1MiB B5QDATA1 wrapper is not retained. System/Data share a real group and container free space; Preboot/Recovery/VM/Update are native role volumes"]
+procedure = ["Run actual offline planner against saved37-entry listing; reject source geometry changes, other partitions in the merged span and ambiguous entries", "Optional captured-metadata preparation requires both4KnGPT headers and complete tables, matching disk/table identities and validCRCs; changes only authorized entries plus bothCRC sets and retains exact beforeimages. No disk I/O or apply interface exists", "Preserve actual Data/account/key material and authenticated oldroot plus bothGPT copies before any migration. Prepare compatible root/Data/log discovery and verified System/Preboot boot path before removing oldmacosroot"]
+findings = ["Latest reserve10GiB supplement verified offline against preexisting capture receipt SHA25699f619b88774bac2eabd95acb2a73bebc836aab6452795440914954ac1f8a6c1 and saved listing SHA256e0f4606aaf7a730fca4550b5e1206897a3b1fc7f718936b384239dd20290bea2. Source/module/test and generated report hashes are bound in reports/unified-apfs-preparation.json. No fresh phone capture or disk modification occurred; backupGPT starts62275575 beyond the reserved end62275574", "Offline production planner and30host regressions PASS: exactAPFScapacity plus10GiB unallocated tail,8GiB formergap,nativeAPFSstart,entry37removed,allotherentries unchanged,beforeimage recovery,CRC/geometry refusal,CLI no-overwrite/no-partial-output. Both oldcapture geometry and originalGPTusable bounds/backupmetadata positions remain mandatory", "NativeAPFS fixturePASS proves real roles/group/readonly/Data writes only. It does not migrate the phone or prove nativeInstaller acceptance or seal/boot authentication", "Current B5qRootFormat requires macosroot at49692663..62275574, B5qDataFormat requires userdata end47595510 with1MiB wrapper and B5qLogVolume also requires oldroot entry. Deploying mergedGPT before replacing these paths would make current system unbootable", "Changing GPT alone cannot move existingData APFS from userdata+1MiB to nativepartitionstart, nor restore overwritten oldroot; keep matching backups and recovery. Actual device GUID/LUN and Data backup remain pending"]
+completion = ["Concrete offline layout and reversible captured-GPT preparation implemented and tested; actual migration, matching kernel, authenticatedboot and recovery NOT_IMPLEMENTED. No phone read/write or GPT change performed"]
+limits = ["Only combined userdata/gap/macosroot geometry authorized; all other Samsung protection rules remain", "No claim of actual repartition or ready-to-flash image; no device access, productCI, fullReview26 commit or ESP generated by this step"]
+next_action = ["Implement and validate storage/authenticatedroot migration against this fixed merged layout, retain actualData backup and oldroot recovery, then execute the user-authorized merge only with a matching validated boot path"]
+[[area.evidence]]
+kind = "host"
+reference = "reports/unified-apfs-preparation.json"
+revision = "33b0ac7e324a6c688a2f36a4d626af4f9fd35434"
+command = "python3 tests/b5q-ufs/test-unified-apfs-layout.py; python3 scripts/b5q-install/plan-unified-apfs.py --out UniXNU-b5q/reports/unified-apfs-layout"
+result = "PASS20offlinechecks including actual capture helper with mocked TWRP. ActualTWRP identity/4Kn/LUN0/sysfs bounds plus bothGPTCRCs and root/Data header/GPT bindings nowPASS; private capture/artifacts outsideGit. Zero device writes; native mergedroot/boot and Installer acceptance still pending"
+
+[[area.evidence]]
+kind = "host"
+reference = "reports/unified-apfs-preparation.json"
+revision = "33b0ac7e324a6c688a2f36a4d626af4f9fd35434"
+command = "python3 tests/b5q-ufs/test-unified-apfs-layout.py; python3 scripts/b5q-install/audit-unified-apfs.py"
+result = "PASS30 offline host checks on uncommitted main working files, source hashes bound in report. APFS entry36 LBA3406336..59654134,56247799blocks,230390984704B; reserve LBA59654135..62275574,2621440blocks,10737418240B,exact10GiB,unallocated/unformatted/unused,not an APFS volume or GPT entry; entry37 removed,allotherentrybytes preserved. Existing capture still verifies old geometry; actual disk usable end62275574 and backup table/header positions62275575/62275583 preserved. Report SHA256 4cf3180074b9a83a2523be973c9dbf02550a22c9f52e8e290193382c33c4c0d4; test receipt SHA256 3f6849fb4f5433654fa36b4a833019eea467b077c1476b561878610654b9e8f1. No new phone access,GPT/device writes,commit,push or CI; nativeboot remains NOT_IMPLEMENTED"
+
+[[area]]
+id = "review26-twrp-unified-apfs-preparation"
+status = "implemented"
+components = ["XNU"]
+paths = ["scripts/b5q_apfs_layout.py", "reports/unified-apfs-layout/*", "reports/unified-apfs-preparation.json"]
+inputs = ["Owner explicitly authorized modifyingGPT inTWRP and reinstalling, then selected freshinstall allowing oldmacOSfiles/apps/pairing to be cleared", "Actual b5q TWRP3.7.1_12-b5q-cover-layout-touch-7; read-only metadata capture artifacts/b5q-unified-apfs-twrp-gpt/capture.json with actual SHA256 perfile, no published device GUID/serial", "Original26C5035rOS/SystemOS/App image hashes remain pinned; source superblock inspector added at scripts/b5q-install/inspect-apfs-volumes.cpp, original APFS library readonly"]
+configuration = ["OnlyGPTmetadata and authorized userdata/macOSroot identity headers read; no protected partition content read, mounted or written", "Actual disk capacity62275584of4096B; primaryGPTtableLBA2 count40 stride128; backupGPTtableLBA62275575 beforeheader62275583. Preserve the realSamsung reserved-tail placement", "Freshinstall target keeps GPTentry36userdata start3406336, ends59654134, removesentry37macosroot and includes8GiBgap; reserve59654135..62275574 exact10GiB unallocated/unformatted/unused outsideAPFS,with no newentry. Allotherentry bytes,PMBR and originalGPTmetadata locations/usable range unchanged"]
+procedure = ["Read b5q/TWRP properties, resolve onlyuserdata/macOSroot/ESP/boot labels, validate4Kn andactualsysfsLUN0, read bothGPTheaders/tables and twoidentityheaders using dd status=none throughADBexec-out", "Validateprimary/backuptableCRCs, comparecomplete37entrylisting, DataenvelopeCRC/UUID/rootheaderSHA/GPTGUIDbinding; saveprivate0700directory and0600rawcaptures", "Current supplement uses saved captures only, without ADB/device access. Revalidate all saved SHA256 and original37-entry/source geometry, then regenerate layout and preparation reports through scripts. Generate reversible metadata-only proposal; never deploy before compatible nativeSystem/Data bootroot and recovery exist"]
+findings = ["Latest reserve10GiB supplement verified offline against preexisting capture receipt SHA25699f619b88774bac2eabd95acb2a73bebc836aab6452795440914954ac1f8a6c1 and saved listing SHA256e0f4606aaf7a730fca4550b5e1206897a3b1fc7f718936b384239dd20290bea2. Source/module/test and generated report hashes are bound in reports/unified-apfs-preparation.json. No fresh phone capture or disk modification occurred; backupGPT starts62275575 beyond the reserved end62275574", "ActualTWRP metadata capturePASS; header+table bytes and identity bindings verified, savedsourcegeometry matchesliveGPT. Read-onlyfirsterrors retained: exec-out combinesddstats unlessstatus=none; backup table is not flush againstheader; unrelated SamsungvendorpartitionGUIDs repeat and must be preserved, while target36/37GUIDs are unique", "Productionmetadata_delta now preserves vendorGUIDaliases and validSamsungreservedtail placement without changingprotectedentrybytes. 30hosttests coverthese contracts, exact10GiB reserve, oldsource/sysfs/Dataenvelope geometry and refusal of aliasedtargetGUIDs or metadatainsideusablestorage. ProposedAPFS shrinking must not shrink originaldisk usablebounds or move backupmetadata", "OriginalOS APFS superblock: roleSystem1,snapshots0,incompat1,integrity_oid0,groupzero. SystemOS/App are role0,sealed incompat33,withintegrityoids1963/1369,no snapshots/group. The successfulemptygroupfixture does not turntheseIPSWcomponents into a bootablesealedsystem", "Existing firmware reused; currentkernellayoutstillrequiresmacosrootentryandlegacyDatawrapper, so directGPTchange+oldESP wouldnotboot. Complete nativeauthenticatedroot path/image remains unfinished; didnoterase or reflashphone"]
+completion = ["ActualGPTandidentitybackup plus reversiblemetadataonlypreparation complete. Freshinstallauthorized. Partitiontable, filesystemdata, ESP andboot remainunchanged"]
+limits = ["No user-data preservation needed, but originalroot/recovery must stayavailable until matchingnewbootverified", "No false nativeSSV/Installer/bootPASS; this preparation is explicitlyNOTDEPLOYABLE and includes no writeinterface"]
+next_action = ["Produce compatible authenticatednativeSystem/Data image andkernelroot/Data/logsupport, verifyrestorationandrollback, thenperformauthorizedTWRPGPTmerge/reinstall"]
+[[area.evidence]]
+kind = "host"
+reference = "reports/unified-apfs-preparation.json"
+revision = "33b0ac7e324a6c688a2f36a4d626af4f9fd35434"
+command = "test-unified-apfs-layout.py; capture-unified-gpt.py --out artifacts/b5q-unified-apfs-twrp-gpt; plan-unified-apfs.py with bothactualGPTcaptures"
+result = "PASS20offlinechecks; actualread-onlyGPTcapture verified; metadata-onlydelta changesentries36/37 only; devicewrites0, nativebootmigrationnotimplemented"
+
+[[area.evidence]]
+kind = "host"
+reference = "reports/unified-apfs-preparation.json"
+revision = "33b0ac7e324a6c688a2f36a4d626af4f9fd35434"
+command = "python3 tests/b5q-ufs/test-unified-apfs-layout.py; python3 scripts/b5q-install/audit-unified-apfs.py"
+result = "PASS30 offline host checks on uncommitted main working files, source hashes bound in report. APFS entry36 LBA3406336..59654134,56247799blocks,230390984704B; reserve LBA59654135..62275574,2621440blocks,10737418240B,exact10GiB,unallocated/unformatted/unused,not an APFS volume or GPT entry; entry37 removed,allotherentrybytes preserved. Existing capture still verifies old geometry; actual disk usable end62275574 and backup table/header positions62275575/62275583 preserved. Report SHA256 4cf3180074b9a83a2523be973c9dbf02550a22c9f52e8e290193382c33c4c0d4; test receipt SHA256 3f6849fb4f5433654fa36b4a833019eea467b077c1476b561878610654b9e8f1. No new phone access,GPT/device writes,commit,push or CI; nativeboot remains NOT_IMPLEMENTED"
+
+[[area]]
+id = "review26-upstream-m2v-sync"
+status = "implemented"
+components = ["AdrenoMetal"]
+paths = ["scripts/b5q_display.py", "scripts/b5q_m2v.py", "patches/tools/b5q-upstream-m2v-sync.patch", "patches/tools/b5q-m2v-upstream-mesa-sysctl.patch", "reports/m2v-upstream-inputs.json", "reports/m2v-upstream-sync.json"]
+inputs = ["UniXNU main0251c95b021d5bc023f388b63a5d9549106a6e99; AdrenoMetal maina4f768f65f08cd7c1b1e33588a1d600774641049; translator87a869f7fc4b73265d4812c40d8cccb6a83c7b17 unchanged", "Existing b5q Review18/21/22/23/24/25/26 Metal patches are the merge base, not independently edited upstream sources; exact hashes recorded by local audit"]
+configuration = ["Only qualified m2v/Metal-related upstream deltas; retain b5q rotation, per-process2MiB limits, XR10 contract and dyld hot-path cache", "No protected workflow/component catalog, bootargs, Touch, UEFI, phone/GPT, commit, push or productCI changes"]
+procedure = ["Three-way merge b25e48e+board deltas with a4f768f; apply all14 upstream runtime patches then rebased board memory policy in exact order", "Bind complete component/patch source identity into addon reuse checks; execute Rust units, arm64e frontend/plugin/host regression compilations and affected historical gates"]
+findings = ["Upstream moved IOSurface alignment64->16, fixing288/160byte symbol rows; buffer texture alignment remains the device query", "Runtime14 changes compiler/runtime descriptor layout together and bumps semantic cache version2302->2303; old shader binaries/addons must not be reused", "Upstream runtime12 implements real release_kept_memory; board no-op replaced with fence-safe retirement. Compositor now uses upstream4MiB, other processes retain2MiB and no permanent empty reserve"]
+completion = ["Source integration and focused checks implemented:31 bridge units,236 runtime units,0failures,2existingGPUonly ignores; frontend/plugin and9Mac host regressionTUs compile arm64e; complete pre-ci48/48PASS, source-bound receipts in artifacts/b5q-m2v-upstream-local/gates"]
+limits = ["Complete local pre-ci48/48PASS; hardware not verified. Wider Review26 Installer/Photos acceptance and native unified-storage boot remain incomplete"]
+next_action = ["Preserve qualified caches, finish separate incomplete Review26 nativeboot/Installer/Photos work before authorized production release; no productCI/ESP or device writes"]
+[[area.evidence]]
+kind = "source"
+reference = "reports/m2v-upstream-sync.json"
+revision = "a4f768f65f08cd7c1b1e33588a1d600774641049"
+command = "git -C UniXNU diff e7bddb9a 0251c95 -- scripts/build-adreno-metal-bridge.py; git -C UniXNU/drivers/AdrenoMetal diff b25e48e a4f768f"
+result = "Actual source deltas verified; upstream translator pin unchanged; policySHA25648d5df8974dc4e715a7e65eb10f292ab78e4fb6bd5dad96340ebaa8857b36f23; focused runtime/bridge/arm64e gatesPASS. Full source identities in reports/m2v-upstream-inputs.json"
+
+[[area.evidence]]
+kind = "host"
+reference = "reports/m2v-upstream-sync.json"
+revision = "a4f768f65f08cd7c1b1e33588a1d600774641049"
+command = "LD_LIBRARY_PATH=tools/llvm21/usr/lib/x86_64-linux-gnu B5Q_GATE_WORK=artifacts/b5q-m2v-upstream-local/gates python3 scripts/b5q-install/pre-ci-v33d.py; python3 scripts/b5q-install/audit-m2v-upstream.py"
+result = "PASS48/48 complete local gate; actualRust bridge31/31,runtime236/236 with2GPU-onlyignored; fullarm64e frontend/plugin,nineMacregressionTUs,threeShaderCacheprograms compile zero warnings;220actual runtimeimports resolved toRustCexportdeclarations;protected70 unchanged,bootargs1023B,PAC andzeroEL1SMMUPASS. Hardware not tested; no commit/push/productCI/ESP/phoneaccess"
+
+[[area]]
+id = "review26-local-source-checkpoint"
+status = "implemented"
+components = ["AdrenoMetal", "XNU"]
+paths = ["porting.toml", "reports/m2v-upstream-sync.json", "reports/review26-source-audit.json", "reports/unified-apfs-preparation.json"]
+inputs = ["Owner latest instruction: commit locally first; no push or productCI authorized by this instruction", "Existing main33b0ac7 and source-bound local gate48/48PASS; runtime236PASS,bridge31PASS,70protected hashes unchanged,bootargs1023B"]
+configuration = ["Commit m2v update with its existing implemented Review26 build/test dependencies and offline mergedAPFS10GiB-tail plan", "Exclude unrelated historical documentation/reports,TWRP changes,firmware and protected inputs; only review26 porting areas are projected into index"]
+procedure = ["Stage an explicit file allowlist, verify complete cached path set and source hashes, preserve unrelated working edits and commit onmain"]
+findings = ["Current m2v prepare and historical regression tests depend on implemented Review26 patches/providers; include those source dependencies together to avoid dangling paths", "Installer/Photos/nativeSystemData boot acceptance remains incomplete; local commit does not make release eligible or authorize partial productCI,ESP or phone writes"]
+completion = ["Ready for local source checkpoint; no hardware success claimed"]
+limits = ["HOST_VERIFIED_PENDING_HARDWARE; source checkpoint only, no deployment or disk-layout change"]
+next_action = ["Continue remaining Review26 implementation; push/build only upon explicit authorization"]
+[[area.evidence]]
+kind = "host"
+reference = "reports/m2v-upstream-sync.json"
+revision = "33b0ac7e324a6c688a2f36a4d626af4f9fd35434"
+command = "git diff --cached --name-only; git diff --cached --check; exact source/protected input hash verification; git commit"
+result = "Preexisting full local gate48/48PASS; no code changes since source freeze. Commit scope includes necessary implemented Review26 dependencies, offline10GiBreserve planning and truthful incomplete reports; unrelated work remains unstaged"

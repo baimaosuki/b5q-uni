@@ -124,7 +124,12 @@ assert(lines[1].find("spans=12 objects=13 iova_page=1000 handle=2000")!=std::str
     blobs=[bytes(int(n) for n in re.findall(r'\d+',body))
            for body in re.findall(r'b5q_policy_\d+\[\]\s*=\s*\{(.*?)\}',header,re.S)]
     assert len(blobs)==2 and all(0<len(b)<=16384 and b.startswith(b'bplist00') for b in blobs)
-    assert plistlib.loads(blobs[0])=={'com.apple.watchdogd':True,'com.apple.softwareupdated':False,'com.openssh.sshd':False}
+    expected_system={'com.apple.watchdogd':True,'com.apple.softwareupdated':False,'com.openssh.sshd':False}
+    # Review26 changes only the measured Spotlight group; retain all the
+    # Review24 enabled-service/empty-GUI/issued-seed invariants below.
+    expected_system.update(dict.fromkeys(['com.apple.metadata.mds','com.apple.metadata.mds.index',
+        'com.apple.metadata.mds.index.readonly','com.apple.metadata.mds.scan','com.apple.metadata.mds.spindump'],True))
+    assert plistlib.loads(blobs[0])==expected_system
     assert plistlib.loads(blobs[1])=={}
     seed=module('review24_seed',R/'UniXNU-b5q/scripts/update-b5q-launchd-seed.py')
     historic=seed.historical_policies();assert list(map(len,historic.values()))==[58,25]
@@ -196,12 +201,12 @@ assert(lines[1].find("spans=12 objects=13 iova_page=1000 handle=2000")!=std::str
         '-Wall','-Wextra','-Werror','-fvisibility=hidden','-fstack-protector-strong',
         '-I',t,'-I',component/'userland','-include',layout]
     objects=[]
-    for name in ['Type0.c','B5qBtRootKeys.c']:
+    for name in ['Type0.c','B5qBtRootKeys.c','B5qBtBond.m']:
         out=W/('review24-'+Path(name).stem+'.o');objects.append(out)
         run('BT-'+Path(name).stem+'-arm64e',flags+['-DQBT_LAYOUT_HEADER="qbt_macos27_layout.h"','-c',component/'userland'/name,'-o',out],env)
     dylib=W/'review24-QcaBTType0.dylib'
     run('BT-Type0-arm64e-link',[llvm/'ld64.lld','-dylib','-arch','arm64e','-platform_version','macos','27.0','27.0',
-        '-syslibroot',sdk,'-install_name','/usr/lib/QcaBTType0.dylib','-lSystem',*objects,'-o',dylib],env)
+        '-syslibroot',sdk,'-install_name','/usr/lib/QcaBTType0.dylib','-lSystem','-framework','Foundation','-lobjc',*objects,'-o',dylib],env)
     dis=subprocess.check_output(['/usr/lib/llvm-17/bin/llvm-objdump','-d','--mattr=+pauth',objects[1]],text=True)
     assert 'paciza' in dis and ('blra' in dis or 'braa' in dis)
     syms=subprocess.check_output(['/usr/lib/llvm-17/bin/llvm-nm',dylib],text=True)
@@ -237,9 +242,16 @@ assert(lines[1].find("spans=12 objects=13 iova_page=1000 handle=2000")!=std::str
     original_arrays=R/'artifacts/b5q-review22-local/metal2vulkan/crates/metal2vulkan-runtime/src/arrays.rs'
     code=lambda s:'\n'.join(line for line in s.splitlines() if not line.lstrip().startswith('//'))
     assert code(arrays.read_text())==code(original_arrays.read_text())
-    # ID indexing/layout/grants/null descriptors remain byte-for-byte code identical.
-    record('GPU-descriptor-resource-ID-ABI-code-unchanged',arrays_original_sha256=sha(original_arrays),
-        descriptor_count=417216,descriptor_bytes=26701824)
+    # Algorithms remain identical. Upstream14 compacts both compiler and
+    # runtime bounds together and invalidates old compiled shaders (2303).
+    floor=(runtime/'crates/metal2vulkan-runtime/src/floor.rs').read_text()
+    link=(runtime/'crates/metal2vulkan/src/pipeline/link.rs').read_text()
+    assert 'TEXTURES: u32 = 16_384' in floor and 'IDENTITY_TEXTURES: u32 = 16_384' in link
+    assert 'SAMPLERS: u32 = 2_000' in floor and 'IDENTITY_SAMPLERS: u32 = 2_000' in link
+    assert 'LEVEL_ELEMENTS: u32 = 4_096' in floor
+    assert 'SEMANTICS_VERSION: u32 = 2303' in (runtime/'crates/metal2vulkan/src/cache/mod.rs').read_text()
+    record('GPU-descriptor-resource-ID-algorithms-and-coordinated-upstream-ABI',arrays_original_sha256=sha(original_arrays),
+        descriptor_count=98016,descriptor_bytes=6273024,semantics_version=2303)
     unit=t/'unit/crates/metal2vulkan-runtime';unit.mkdir(parents=True)
     for name in ['src','README.md']:(unit/name).symlink_to(runtime/'crates/metal2vulkan-runtime'/name)
     for name in ['metal2vulkan','metal2vulkan-air','metal2vulkan-devtools']:
@@ -247,7 +259,7 @@ assert(lines[1].find("spans=12 objects=13 iova_page=1000 handle=2000")!=std::str
     manifest='''[package]
 name="b5q-review24-runtime-unit"
 version="0.1.0"
-edition="2024"
+edition="2021"
 [workspace]
 [lib]
 name="metal2vulkan_runtime"

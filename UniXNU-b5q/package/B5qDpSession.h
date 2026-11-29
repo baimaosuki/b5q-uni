@@ -104,7 +104,7 @@ template<class Io>struct Session {
   if(!io.connected())return fail(LinkError::Detached);
   if(routeLanes!=2&&routeLanes!=4)return fail(LinkError::Caps);
   trace("clock-aux");discoverStep=1;clocksOwned=auxClocksOwned=true;if(!clock.aux())return fail(LinkError::Clock);
-  trace("ctrl-reset");controller.reset();trace("phy-aux-setup");phy.auxSetup();
+  trace("ctrl-reset");controller.reset();trace("phy-aux-setup");phy.auxSetup(reverse);
   const uint32_t old=io.read(Block::Aux,0x30);
   io.write(Block::Aux,0x30,old|2);io.delay(1000);io.write(Block::Aux,0x30,(old&~2u)|1);
   io.write(Block::Aux,0x3c,0xffff);io.write(Block::Aux,0x40,0xffff);auxOn=true;aux.segmentUsed=false;

@@ -42,10 +42,14 @@ report['files']['bin/bluetoothd'].update(cdhash=actual[1],sha256=hashlib.sha256(
 report['bluetoothd_code_directory']=platform
 report['b5q_le_event_mask_patch']=le_mask_report
 report['b5q_persistent_root_keys']=json.loads((component/'b5q-source-inputs.json').read_text())
+from b5q_brightness import build as build_brightness
+brightness=build_brightness(a.os_root,out/'userland',Path(__file__).resolve().parents[1]/'package')
+report['b5q_brightness']=brightness
+report['files'].update(brightness['files'])
 (out/'userland/report.json').write_text(json.dumps(report,indent=2)+'\n')
 marker=dict(native_input_sha256=report['native_input_sha256'],files={n:v['sha256']for n,v in report['files'].items()})
 (out/'userland/bin/QcaBluetooth.runtime').write_text(json.dumps(marker,sort_keys=True)+'\n')
-report['directories']={'sbin':'userland/bin','lib':'userland/lib','firmware/qca':'firmware/qca'}
+report['directories']={'sbin':'userland/bin','lib':'userland/lib','libexec':'userland/libexec','firmware/qca':'firmware/qca'}
 report['firmware']=dict(firmware_prefix='firmware/qca',files=firmware,hardware_verified=False)
 report['runtime_marker_sha256']=hashlib.sha256((out/'userland/bin/QcaBluetooth.runtime').read_bytes()).hexdigest()
 (out/'report.json').write_text(json.dumps(report,indent=2)+'\n')

@@ -58,11 +58,14 @@ struct AltMode {
   const uint8_t order0[]={4,16,8},order1[]={8,4,16};const uint8_t *order=preferUsb?order1:order0;
   for(unsigned i=0;i<3;i++)if(pins&order[i])return order[i];return 0;
  }
- template<class M>bool start(M &m,bool sinkDfp=false){
+ template<class M>bool start(M &m,bool sinkDfp=false,bool retryIdentity=false){
   // MAX77705 0x55 enables its automatic identity/SVID/mode discovery.
   // The original driver explicitly requests Identity only for Sink+DFP
   // (a hub supplying this phone), not in parallel with every firmware step.
-  reset();if(!m.enable(true)||(sinkDfp&&!m.request(1))){error=m.error;phase=Phase::Failed;return false;}phase=Phase::Identity;return true;
+  // A bounded re-arm after an Identity timeout explicitly requests the same
+  // standard VDM. Re-enabling automatic discovery alone need not replay its
+  // already-consumed Identity IRQ after a second insertion.
+  reset();if(!m.enable(true)||((sinkDfp||retryIdentity)&&!m.request(1))){error=m.error;phase=Phase::Failed;return false;}phase=Phase::Identity;return true;
  }
  bool reject(PdError why){error=why;phase=Phase::Failed;hpd=false;return false;}
  template<class M>bool event(M &m,uint8_t id,const uint8_t *reply,size_t bytes){

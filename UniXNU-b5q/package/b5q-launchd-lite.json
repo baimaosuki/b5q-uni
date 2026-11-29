@@ -1,7 +1,12 @@
 {
   "sheng_lite": [],
   "system": [
-    "com.apple.watchdogd"
+    "com.apple.watchdogd",
+    "com.apple.metadata.mds",
+    "com.apple.metadata.mds.index",
+    "com.apple.metadata.mds.index.readonly",
+    "com.apple.metadata.mds.scan",
+    "com.apple.metadata.mds.spindump"
   ],
   "gui": [],
   "bundled": [],

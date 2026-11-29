@@ -224,9 +224,21 @@ def changed(path):
 for path in ['.github/workflows', 'UniXNU', 'sources', 'patches/uefi-b5q', 'UniXNU-b5q/board.toml',
              'UniXNU-b5q/scripts/usb-xhci-26C5035r.json', 'UniXNU-b5q/scripts/usb-dual-bindings-26C5035r.json',
              'UniXNU-b5q/package/B5qWcnPower.cpp', 'UniXNU-b5q/package/B5qBtFifo.c',
-             'UniXNU-b5q/package/B5qDpPdic.h',
-             'UniXNU-b5q/package/B5qDpPhy.h', 'UniXNU-b5q/package/B5qDpAux.h']:
+             'UniXNU-b5q/package/B5qDpAux.h']:
     assert not changed(path), 'red-line changed: ' + path
+# Review26 explicitly authorizes the AUX orientation write and bounded PDIC
+# Identity re-request. Qualify exactly those deltas; all other behavior remains
+# protected, including mode parsing, GPIOs, link PHY and AUX transactions.
+old_pdic = subprocess.check_output(['git', 'show', 'HEAD:UniXNU-b5q/package/B5qDpPdic.h'], cwd=R).decode()
+new_pdic = (P / 'B5qDpPdic.h').read_text()
+qualified_pdic = new_pdic.replace('bool start(M &m,bool sinkDfp=false,bool retryIdentity=false){', 'bool start(M &m,bool sinkDfp=false){')
+qualified_pdic = qualified_pdic.replace('((sinkDfp||retryIdentity)&&!m.request(1))', '(sinkDfp&&!m.request(1))')
+qualified_pdic = qualified_pdic.replace('  // A bounded re-arm after an Identity timeout explicitly requests the same\n  // standard VDM. Re-enabling automatic discovery alone need not replay its\n  // already-consumed Identity IRQ after a second insertion.\n', '')
+assert old_pdic in (new_pdic,qualified_pdic), 'PDIC change beyond Review26 explicit retry'
+old_phy = subprocess.check_output(['git', 'show', 'HEAD:UniXNU-b5q/package/B5qDpPhy.h'], cwd=R).decode()
+new_phy = (P / 'B5qDpPhy.h').read_text()
+for signature in ['bool configure(', 'bool enable(', 'void disable(', 'bool levels(']:
+    assert function(old_phy, signature) == function(new_phy, signature), signature
 # Review17 intentionally expands H4 observation; transport/power behavior stays byte-identical.
 old_bt = subprocess.check_output(['git', 'show', 'HEAD:UniXNU-b5q/package/B5qBluetooth.cpp'], cwd=R).decode()
 new_bt = (P / 'B5qBluetooth.cpp').read_text()

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Review23 local production regressions. Never contacts a phone or starts CI."""
 from pathlib import Path
-import difflib,hashlib,importlib.util,json,os,shutil,struct,subprocess,sys,tempfile,tomllib
+import difflib,hashlib,importlib.util,json,os,re,shutil,struct,subprocess,sys,tempfile,tomllib
 R=Path(__file__).resolve().parents[2];P=R/'UniXNU-b5q/package'
 W=Path(os.environ.get('B5Q_GATE_WORK',R/'artifacts/b5q-review23-local')).resolve();W.mkdir(parents=True,exist_ok=True)
 sys.path.insert(0,str(R/'UniXNU-b5q/scripts'));import b5q_display
@@ -169,10 +169,22 @@ cc=R/'tools/llvm21/usr/lib/llvm-21/bin/clang++';sdk=R/'tools/macos-sdk/MacOSX26.
 env.update(LD_LIBRARY_PATH=str(R/'artifacts/b5q-review22-local/host-tools/unpack/usr/lib/x86_64-linux-gnu')+':'+str(R/'tools/llvm21/usr/lib/x86_64-linux-gnu'),PATH=str(R/'artifacts/b5q-review22-local/host-tools/unpack/usr/bin')+':'+env['PATH'])
 run('review23-smoke-shaders',[sys.executable,tree/'scripts/gen-turnip-smoke-shaders.py'],env)
 flags=[cc,'-target','arm64e-apple-macos27.0','-isysroot',sdk,'-nostdinc++','-isystem',sdk/'usr/include/c++/v1','-std=c++17','-fobjc-arc','-O2','-fptrauth-calls','-fptrauth-returns','-fptrauth-intrinsics','-fptrauth-function-pointer-type-discrimination','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-Wno-deprecated-declarations','-Wno-incompatible-sysroot','-I',tree/'build/turnip-smoke','-I',headers,'-I',R/'UniXNU/drivers/Adreno740','-I',R/'UniXNU/kits/AdrenoPM4','-I',tree/'drivers/AdrenoMetal']
-for name in ['NativeBridgeMetalFrontend.mm','NativeAdrenoMetalPlugin.mm','bridge/surface_import_host.mm','bridge/surface_flush_host.mm','bridge/scanout_host.mm','bridge/carenderer_host.mm']:
+for name in ['NativeBridgeMetalFrontend.mm','NativeAdrenoMetalPlugin.mm','bridge/surface_import_host.mm','bridge/surface_flush_host.mm','bridge/scanout_host.mm','bridge/carenderer_host.mm',
+ 'bridge/scheduled_host.mm','bridge/interface_regressions_host.mm','bridge/dawn_metal_selectors_host.mm','bridge/m48_wave1_host.mm','bridge/surface_use_cmdbuf_host.mm']:
  run('review23-'+Path(name).stem+'-arm64e',flags+['-c',tree/'drivers/AdrenoMetal'/name,'-o',W/('review23-'+Path(name).stem+'.o')],env)
+for name in ['ShaderCache/ShaderCacheApp.mm','ShaderCache/ShaderCacheRegister.mm','ShaderCache/ShaderCacheWorker.mm']:
+ run('review23-'+Path(name).stem+'-arm64e',flags+['-c',tree/'drivers/AdrenoMetal'/name,'-o',W/('review23-'+Path(name).stem+'.o')],env)
+exports=set()
+for source in (tree/'drivers/AdrenoMetal/bridge').rglob('*.rs'):
+ exports.update(re.findall(r'(?:pub\s+)?(?:unsafe\s+)?extern\s+"C"\s+fn\s+(\w+)',source.read_text()))
+imports=set()
+for obj in ['review23-NativeBridgeMetalFrontend.o','review23-NativeAdrenoMetalPlugin.o']:
+ symbols=subprocess.check_output(['/usr/lib/llvm-17/bin/llvm-nm','-u',W/obj],text=True)
+ imports.update(re.findall(r'_(nmb_\w+)\b',symbols))
+assert imports and not imports-exports,sorted(imports-exports)
+checks.append(dict(name='actual-arm64e-frontend-runtime-C-export-closure',passed=True,imports=len(imports)))
 # No capabilities or pixel results are inferred from target compilation on Linux.
-checks.append(dict(name='Mac-IOSurface-host-test-source-compilation',passed=True,runtime_execution='NOT_EXECUTED_LINUX_HOST',qualification='four actual Mac host regression TUs target-compiled; no pixel-render success claim'))
+checks.append(dict(name='Mac-IOSurface-host-test-source-compilation',passed=True,runtime_execution='NOT_EXECUTED_LINUX_HOST',qualification='nine actual Mac host regression TUs target-compiled; no pixel-render success claim'))
 protected=json.loads((R/'UniXNU-b5q/reports/review22-source-audit.json').read_text())['protected_sha256']
 assert all(protected_digest(R/p)==sha for p,sha in protected.items())
 assert len(' '.join(tomllib.loads((R/'UniXNU-b5q/board.toml').read_text())['payload']['kernel_args']).encode())==1023

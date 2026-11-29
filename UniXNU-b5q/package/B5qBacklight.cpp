@@ -33,15 +33,23 @@ class B5qBacklight:public IOService {
     uint32_t requestGeneration=0;
     bool published=false;
     void publish(uint32_t level) {
-        OSDictionary *brightness=OSDictionary::withCapacity(3),*parameters=OSDictionary::withCapacity(1);
+        OSDictionary *brightness=OSDictionary::withCapacity(3),*milliNits=OSDictionary::withCapacity(3),*parameters=OSDictionary::withCapacity(2);
         OSNumber *min=OSNumber::withNumber(0ULL,32),*max=OSNumber::withNumber(uint64_t(B5qPanelLevels::maximum),32);
         OSNumber *value=OSNumber::withNumber(uint64_t(level),32);
-        if(brightness&&parameters&&min&&max&&value) {
+        OSNumber *minNits=OSNumber::withNumber(0ULL,32);
+        OSNumber *maxNits=OSNumber::withNumber(uint64_t(B5qPanelLevels::normal[B5qPanelLevels::maximum-1].nits)*1000,32);
+        OSNumber *currentNits=OSNumber::withNumber(uint64_t(level?B5qPanelLevels::normal[level-1].nits:0)*1000,32);
+        if(brightness&&milliNits&&parameters&&min&&max&&value&&minNits&&maxNits&&currentNits) {
             brightness->setObject("min",min);brightness->setObject("max",max);brightness->setObject("value",value);
+            milliNits->setObject("min",minNits);milliNits->setObject("max",maxNits);milliNits->setObject("value",currentNits);
+            // The input brightness-nits is signed16.16; the published range
+            // is integer milli-nits, using the same Samsung normal table.
+            parameters->setObject("BrightnessMilliNits",milliNits);
             parameters->setObject("brightness",brightness);setProperty("IODisplayParameters",parameters);
         }
         OSSafeReleaseNULL(min);OSSafeReleaseNULL(max);OSSafeReleaseNULL(value);
-        OSSafeReleaseNULL(brightness);OSSafeReleaseNULL(parameters);
+        OSSafeReleaseNULL(minNits);OSSafeReleaseNULL(maxNits);OSSafeReleaseNULL(currentNits);
+        OSSafeReleaseNULL(brightness);OSSafeReleaseNULL(milliNits);OSSafeReleaseNULL(parameters);
     }
     void calibration() {
         // Values come from the Samsung normal table, not a measured panel

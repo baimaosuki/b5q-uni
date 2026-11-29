@@ -78,14 +78,16 @@ key_header.write_text('#define B5Q_BT_STATE '+hex(native.NATIVE_STATE)+'ULL\\n'+
 original_path.unlink()
 ''')
     needle="+ [str(source),'-o',str(binary)]";assert text.count(needle)==1
-    text=text.replace(needle,"+ ['-include',str(key_header),str(source),str(root/'userland/B5qBtRootKeys.c'),'-o',str(binary)]")
+    text=text.replace(needle,"+ ['-include',str(key_header),str(source),str(root/'userland/B5qBtRootKeys.c'),str(root/'userland/B5qBtBond.m'),'-framework','Foundation','-o',str(binary)]")
     path.write_text(text)
     path=out/'userland/Type0.c';text=path.read_text();needle='    state()->prepare = prepare;';assert text.count(needle)==1
     text=text.replace('#include <stdbool.h>','#include "B5qBtRootKeys.h"\n#include <stdbool.h>')
     text=text.replace(needle,needle+'\n    b5q_bt_root_install(slide);');path.write_text(text)
-    for name in ['B5qBtRootKeys.h','B5qBtRootKeys.c']:shutil.copyfile(package/name,out/'userland'/name)
+    for name in ['B5qBtRootKeys.h','B5qBtRootKeys.c','B5qBtBond.m']:shutil.copyfile(package/name,out/'userland'/name)
     (out/'b5q-source-inputs.json').write_text(json.dumps(dict(revision=revision,upstream_sha256=original,
         native_read=hex(READ),native_write=hex(WRITE),state=hex(STATE),callback_offsets=[80,88],
         key_path='/Library/Bluetooth/b5q-bt-root-keys.bin',ownership='root:wheel0600',
+        device_bond_path='/Library/Bluetooth/b5q-bt-device-bonds.bin',
+        device_bond_encoding='Opaque native CBNVRAMManager v5 serializer/parser; root-owned0600 atomic CRC envelope',
         upstream_modified=False,hardware_verified=False),indent=2)+'\n')
     return out

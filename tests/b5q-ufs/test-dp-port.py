@@ -116,7 +116,14 @@ int main(){unsigned cases=0;B5qDpPortState out{};
  // Early Attention/Status must wait for Enter, not reject and disable USB.
  reset();pdInterrupt=20;assert(b5q_dp_port_poll(&out)&&dpAlt.phase==AltMode::Phase::Identity&&dpStarted);
  vdmInterrupt=15;assert(b5q_dp_port_poll(&out)&&dpAlt.phase==AltMode::Phase::Configure);pdInterrupt=8;assert(b5q_dp_port_poll(&out)&&out.configured);cases++;
- reset();assert(b5q_dp_port_poll(&out));nowMs=3001;assert(!b5q_dp_port_poll(&out)&&out.error==unsigned(PdError::Timeout)&&!dpStarted&&dpFailed);cases++;
+ reset();assert(b5q_dp_port_poll(&out));nowMs=3001;assert(!b5q_dp_port_poll(&out)&&out.error==unsigned(PdError::Timeout)&&!dpStarted&&!dpFailed);
+ assert(dpStartAttempts==1&&dpPending==0&&dpRetryAt==4001);
+ nowMs=4000;assert(b5q_dp_port_poll(&out)&&!dpStarted&&enables==1);
+ nowMs=4001;assert(b5q_dp_port_poll(&out)&&dpStarted&&dpStartAttempts==2&&requests.back()==1);
+ nowMs=7002;assert(!b5q_dp_port_poll(&out)&&!dpFailed&&!dpStarted);
+ nowMs=8002;assert(b5q_dp_port_poll(&out)&&dpStarted&&dpStartAttempts==3);
+ nowMs=11003;assert(!b5q_dp_port_poll(&out)&&dpFailed&&!dpStarted);
+ const unsigned finalEnables=enables;nowMs=20000;assert(b5q_dp_port_poll(&out)&&enables==finalEnables);cases++;
  for(unsigned failure=0;failure<4;failure++){
   reset();active(out);if(failure==0)sampleOk=false;if(failure==1)cableSample.cc1=2;
   if(failure==2)cableSample.cc0=0;if(failure==3)interruptOk=false;

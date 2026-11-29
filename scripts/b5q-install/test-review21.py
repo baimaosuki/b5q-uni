@@ -19,7 +19,8 @@ def run(name,cmd,env=None):
 def host(t,name,s):
  p=t/(name+'.cpp');p.write_text(s);o=t/name;run(name+'-compile',['c++','-std=c++17','-O1','-g','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-Wno-unused-parameter','-fsanitize=address,undefined','-fno-sanitize-recover=all','-pthread',p,'-o',o]);run(name+'-ASan-UBSan',[o])
 policy=load('r21policy',R/'UniXNU-b5q/scripts/update-b5q-launchd-seed.py');pol=policy.policies()
-assert pol=={'disabled.plist':{'com.apple.watchdogd':True,'com.apple.softwareupdated':False,'com.openssh.sshd':False},'disabled.501.plist':{}}
+spotlight=['com.apple.metadata.mds','com.apple.metadata.mds.index','com.apple.metadata.mds.index.readonly','com.apple.metadata.mds.scan','com.apple.metadata.mds.spindump']
+assert pol=={'disabled.plist':dict({'com.apple.watchdogd':True,'com.apple.softwareupdated':False,'com.openssh.sshd':False},**{n:True for n in spotlight}),'disabled.501.plist':{}}
 assert list(map(len,policy.historical_policies().values()))==[58,25]
 before=json.loads((R/'artifacts/b5q-review21-local/before.json').read_text());wifi=load('r21wifi',R/'UniXNU-b5q/scripts/b5q_wifi.py');display=load('r21display',R/'UniXNU-b5q/scripts/b5q_display.py');peripherals=load('r21periph',R/'UniXNU-b5q/scripts/b5q_peripherals.py')
 with tempfile.TemporaryDirectory(prefix='review21-',dir=W)as td:
@@ -51,7 +52,7 @@ with tempfile.TemporaryDirectory(prefix='review21-',dir=W)as td:
 #include <cassert>
 #include <thread>
 #include <vector>
-using BOOL=bool;using id=void*;using SEL=void*;using NSInteger=long;
+using BOOL=bool;using id=void*;using SEL=void*;using NSUInteger=unsigned long;
 #define NO false
 #define MH_MAGIC_64 0xfeedfacf
 #define LC_ID_DYLIB 13
@@ -60,14 +61,14 @@ struct mach_header{uint32_t magic;};struct mach_header_64{uint32_t magic,cputype
 struct load_command{uint32_t cmd,cmdsize;};struct dylib_command{uint32_t cmd,cmdsize;struct{struct{uint32_t offset;}name;uint32_t timestamp,current_version,compatibility_version;}dylib;};
 struct segment_command_64{uint32_t cmd,cmdsize;char segname[16];uint64_t vmaddr,vmsize,fileoff,filesize;uint32_t maxprot,initprot,nsects,flags;};
 '''+callback+r'''
-static unsigned delegates;static bool delegate(id,SEL,NSInteger){++delegates;return true;}
+static unsigned delegates;static bool delegate(id,SEL,NSUInteger){++delegates;return true;}
 static uintptr_t host_pc;
 static void *strip(void*p,unsigned){return (void*)((uintptr_t)p&UINT64_C(0x0000ffffffffffff));}
 #define ptrauth_strip(p,k) strip(p,k)
 #define ptrauth_key_return_address 0
 #define __has_feature(x) 1
 #define __builtin_return_address(x) ((void*)host_pc)
-static BOOL (*gFamilyAnswer)(id,SEL,NSInteger)=delegate;
+static BOOL (*gFamilyAnswer)(id,SEL,NSUInteger)=delegate;
 '''+family+r'''
 struct Fake {mach_header_64 h{};dylib_command d{};char name[96]{};segment_command_64 seg{};};
 static Fake image(){Fake f;f.h.magic=MH_MAGIC_64;f.h.ncmds=2;f.h.sizeofcmds=sizeof(f)-sizeof(f.h);f.d.cmd=LC_ID_DYLIB;f.d.cmdsize=sizeof(f.d)+sizeof(f.name);f.d.dylib.name.offset=sizeof(f.d);strcpy(f.name,"/System/Library/PrivateFrameworks/RenderBox.framework/RenderBox");f.seg.cmd=LC_SEGMENT_64;f.seg.cmdsize=sizeof(f.seg);strcpy(f.seg.segname,"__TEXT");f.seg.vmaddr=0x1000;f.seg.vmsize=0x1000;return f;}
@@ -119,6 +120,8 @@ int main(){assert(gpuRowLog(0x96,0,"e0",0,0));assert(gpuRowLog(0x97,0,"H0 F0 f0"
  assert hashlib.sha256((R/'UniXNU-b5q/patches/xnu/series').read_bytes()).hexdigest()==before['hashes']['UniXNU-b5q/patches/xnu/series']
  assert len(' '.join(tomllib.loads((R/'UniXNU-b5q/board.toml').read_text())['payload']['kernel_args']).encode())==1023
  for n,digest in before['hashes'].items():
-  if n.startswith('UniXNU/drivers/AdrenoMetal/')or n.startswith('UniXNU/drivers/Adreno740/'):assert protected_digest(R/n)==digest,n
+  # Fetching the authorized upstream revision updates Git metadata, which is
+  # not a build input. Every recorded component source byte stays protected.
+  if '.git' not in Path(n).parts and (n.startswith('UniXNU/drivers/AdrenoMetal/')or n.startswith('UniXNU/drivers/Adreno740/')):assert protected_digest(R/n)==digest,n
  checks.append(dict(name='protected68-args1023-core-series-unchanged-no-direct-upstream-edits',passed=True))
 (W/'review21-tests.json').write_text(json.dumps(dict(passed=True,status='HOST_VERIFIED_PENDING_HARDWARE',hardware_verified=False,checks=checks,metal_full_target=target),indent=2)+'\n');print('PASS Review21 production host regressions; hardware pending')
