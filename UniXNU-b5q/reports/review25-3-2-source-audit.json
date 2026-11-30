@@ -1,0 +1,131 @@
+{
+  "status": "HOST_VERIFIED_PENDING_HARDWARE",
+  "at": "2026-11-30T08:59:43.385815+00:00",
+  "hardware_verified": false,
+  "base_commit": "7dfedf6889284670d3cab67cabab737662d00d9d",
+  "source_sha256": {
+    "UniXNU-b5q/package/B5qBootPolicy.c": "c52cc6610e41560ac51479b0368d191dd4670d8d7a6b197ca73dc3a024aca767",
+    "UniXNU-b5q/package/B5qBacklight.cpp": "3c548bc919bf86c70b4a1bd36026b6ad91851124e86c7f57ff4d1f4840c723b1",
+    "UniXNU-b5q/package/B5qPanelCommand.h": "3cff55dd6b88dd384122fb8738e0b79607337bb97a303be79449573fea02d0a9",
+    "UniXNU-b5q/patches/xnu/b5q-native-vm-volume.patch": "3bf00474cef0b04acc39ba8e1e3a091ad486ecd869240bc23d7fadc40cfa148c",
+    "UniXNU-b5q/patches/xnu/series": "033ad7c14155f86fd4e34c3e3a1b890fbc513f0b54526ffbc4987da431ea1d99",
+    "UniXNU-b5q/reports/xnu-patch-application.json": "57256716c8e551a19ee55dbb89b4cfbbaf588e3237af6619ee6524c9ad88a5cc",
+    "tests/b5q-ufs/test-panel-lid.cpp": "fcbc60acd9c047c007f0be99e83d038bd2e6b9f8822baea3202156b3ff2654cc",
+    "scripts/b5q-install/test-review25-3-2.py": "7c961eb35bb5553fa9fe9db435cc54dfa5939501448715098fac6a8fbf7d914d",
+    "scripts/b5q-install/test-mainline-alignment.py": "73fd23c3d998ab4275f63ff011259e36ac8910857523e199cbb952fcd551cf73",
+    "scripts/b5q-install/test-m2v-upstream.py": "c227fabbb523e94f79992e265fc474a83bb45d496115676ddfcb116445d9efd2",
+    "scripts/b5q-install/pre-ci-mainline.py": "bf03b82fe59a6af1df2d28780827e5cb7e20b49b8e4b7d4dae845560480d1323",
+    "scripts/b5q-install/audit-mainline-alignment.py": "9c9ae37c5906924fdaf3024631ed5e593bf5e46d952420432b79c6eaf7907093",
+    "UniXNU-b5q/porting.toml": "be895b3be9847598a7827a6b44b0a95f2162d8a0c79fbf8de9e890da11e4a272"
+  },
+  "checks": {
+    "gates.json": {
+      "path": "artifacts/b5q-review25-3-2-local/gates.json",
+      "sha256": "709b80d51f022cc8c7cba27c8daaac9035de49ced6000313ce45f399a99340cf",
+      "passed": true
+    },
+    "protected-inputs.json": {
+      "path": "artifacts/b5q-review25-3-2-local/protected-inputs.json",
+      "sha256": "f4b446dbc26c5b46b89c60dd36831d0781830b77df98c8a38e748727adb2e164",
+      "passed": true
+    },
+    "review25-3-2-tests.json": {
+      "path": "artifacts/b5q-review25-3-2-local/review25-3-2-tests.json",
+      "sha256": "4c54d60f5ce3f67186f2ff7f56be3eb2bfeeee592e2a2e7998c60b97e705b6a7",
+      "passed": true
+    },
+    "vm-target/report.json": {
+      "path": "artifacts/b5q-review25-3-2-local/vm-target/report.json",
+      "sha256": "3947c8a9f4d1109d7fa811fce8f71b76ce339ceb36c97704309df9fe3dc7d558",
+      "passed": true
+    },
+    "backlight-bootpolicy-arm64e": {
+      "passed": true,
+      "warnings": 0,
+      "objects": {
+        "B5qBootPolicy": {
+          "target": "arm64e-ios27",
+          "imports": 0,
+          "unresolved": [],
+          "expected_new_core_imports": []
+        },
+        "B5qBacklight": {
+          "target": "arm64e-ios27",
+          "imports": 317,
+          "unresolved": [],
+          "expected_new_core_imports": []
+        }
+      },
+      "log_sha256": "8a61598ea305b5d07fb0affe991cbc8ddc059b7cc5462b5de6e7f8765a028ec3"
+    }
+  },
+  "host_checks": "55/55",
+  "XNU_patches": "137/137",
+  "hardware_log": {
+    "path": "logs/b5q-xnu2log-review25-3-2/XNU2LOG.txt",
+    "bytes": 412806,
+    "sha256": "4e54789bcbb4fadcb6d1ad0280622eaddb99daded03a0bbad4fb2c15d99a030b",
+    "text_page_corruption_pid": 177,
+    "swap_open_errno": 30,
+    "brightness_busy_completions": 4
+  },
+  "separate_owner_crash_report": "initproc exited namespace2 subcode0xa;free0x2674c;not classified as OOM",
+  "changes": {
+    "timebase_user": 0,
+    "cpufreq_cap": 1950,
+    "MDP_idle_wait_us": 25000,
+    "pattern_idle_wait_us": 5000,
+    "poll_step_us": 10,
+    "backlight_retry_ms": 13,
+    "backlight_max_retries": 8,
+    "brightness_registry": "immediate requested level;written tracks FIFO completion",
+    "VM": "post-native-Data-mount volatile firmlink to existing/created Data/private/var/vm;real writable VM mount preferred"
+  },
+  "preserved": {
+    "board_sha256": "7dc661c0da9bc9029af6caf4c5363dd0841eb19c524fb7b7d86ff9849e223af7",
+    "userdata": true,
+    "BGRA_pair": [
+      "5de1134",
+      "5de63cc"
+    ],
+    "kernel_args_bytes": 324,
+    "vsync": 48,
+    "launchd_policy": true,
+    "code_signing_revalidation": true,
+    "gpu_dcvs": true,
+    "wifip2pd_not_denied": true
+  },
+  "protected_inputs": {
+    "unchanged": 67,
+    "explicit_authorized_exception": "XNUseries exact VM patch append;original bytes SHA-verified"
+  },
+  "CI": {
+    "status": "PENDING",
+    "main_only": true,
+    "reuse_firmware": true,
+    "reuse_runtime_run": 46309736254,
+    "reuse_runtime_commit": "d8dca65ab071d20dc0de33c8a8962a278f373de2",
+    "native_payload_only": true
+  },
+  "flash_scope": {
+    "ESP": "/dev/block/sda29",
+    "Entry36_written": false,
+    "GPT_written": false,
+    "automatic_reboot": false
+  },
+  "minimal_rebuild": [
+    "B5qBacklight.cpp including B5qPanelCommand.h",
+    "B5qBootPolicy.c",
+    "bsd/vfs/vfs_syscalls.c",
+    "incremental kernel relink and ESP payload"
+  ],
+  "runtime_rebuilt": false,
+  "System_Data_rebuilt": false,
+  "hardware_pending": [
+    "no signed-text corruption or launchd SIGBUS",
+    "swapfile creation withoutEROFS",
+    "physical brightness after Busy",
+    "frequency/thermal effects"
+  ],
+  "unrelated_dirty_files_preserved": true
+}

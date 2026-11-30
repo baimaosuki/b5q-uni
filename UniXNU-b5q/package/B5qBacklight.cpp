@@ -31,6 +31,7 @@ class B5qBacklight:public IOService {
     volatile uint32_t requested=B5qPanelLevels::maximum;
     uint32_t written=~0u,failures=0,requestSeen=0;
     uint32_t requestGeneration=0;
+    uint32_t requestLogs=0;
     bool published=false;
     void publish(uint32_t level) {
         OSDictionary *brightness=OSDictionary::withCapacity(3),*milliNits=OSDictionary::withCapacity(3),*parameters=OSDictionary::withCapacity(2);
@@ -90,8 +91,10 @@ class B5qBacklight:public IOService {
         IOLog("B5qBacklight: level=%u raw=%u inner-panel=1 completion=%u failures=%u\n",
             target,raw,unsigned(result),self->failures);
         if(result==B5qPanelCommand::Result::Error)IOLog("B5qBacklight: stage=DSI-error W1C=01000000 status=%08x\n",self->regs[B5qPanelCommand::interrupts/4]);
+        if(result==B5qPanelCommand::Result::Busy)IOLog("B5qBacklight: stage=busy status=%08x pattern=%08x retry=%u/8\n",
+            self->regs[B5qPanelCommand::status/4],self->regs[B5qPanelCommand::pattern/4],self->failures);
         if(result!=B5qPanelCommand::Result::Ok) {
-            if(++self->failures<=3)self->timer->setTimeoutMS(100);
+            if(++self->failures<=8)self->timer->setTimeoutMS(13);
             return;
         }
         self->written=target;self->failures=0;self->publish(wanted);
@@ -132,6 +135,9 @@ public:
             const int32_t value=int32_t(n->unsigned32BitValue());
             level=value<0?0:uint32_t(value)>B5qPanelLevels::maximum?B5qPanelLevels::maximum:uint32_t(value);
         }else return kIOReturnSuccess;
+        publish(level); // Requested OS-facing level; written still tracks completed FIFO output.
+        const uint32_t count=__atomic_add_fetch(&requestLogs,1u,__ATOMIC_RELAXED);
+        if(count<=16||!(count%1024))IOLog("B5qBacklight: stage=request level=%u count=%u\n",level,count);
         __atomic_store_n(&requested,level,__ATOMIC_RELEASE);__atomic_fetch_add(&requestGeneration,1u,__ATOMIC_RELEASE);timer->setTimeoutUS(1);
         return kIOReturnSuccess;
     }

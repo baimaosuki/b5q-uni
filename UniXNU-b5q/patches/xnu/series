@@ -40,3 +40,6 @@ b5q-wifi-association-event.patch
 
 # Read-only kernel_task thread CPU/name snapshot for the30s reporter.
 b5q-kernel-thread-stats.patch
+
+# Native Data mount finishes before launchd enable-swap; retain writable VM path.
+b5q-native-vm-volume.patch

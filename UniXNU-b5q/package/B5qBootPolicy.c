@@ -9,7 +9,8 @@ char PE_builtin_boot_args[] =
 "data-persist=2 b5q-psci-reset=1 b5q-smmu-reuse=1 offline-mobile-graphics-load=1 offline-legacy-register=1 "
 "offline-legacy-gop=1 offline-legacy-pm=1 offline-legacy-validate=1 offline-legacy-transfer=1 offline-legacy-cpu-present=1 "
 "offline-legacy-phase=4 offline-key-events=1 timebase-hz=24000000 cs-lazy=1 boot-payload-release=1 "
-"b5q-ws-signal=1 timebase-user=1 cpufreq=4 cpufreq-cap=2200 thermal=1 thermal-ms=100 "
+// Scaled reads must trap: in-place libsystem edits are not restored by signed-text revalidation.
+"b5q-ws-signal=1 timebase-user=0 cpufreq=4 cpufreq-cap=1950 thermal=1 thermal-ms=100 "
 "thermal-level=1 board-clock=1 offline-hid-input=1 offline-hid-home=1 offline-legacy-unit-scale=2 "
 "sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040 acm_fastsim=1 vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd "
 "gpu-owned-coherent=1 gpu-dcvs-min=1 gpu-dcvs-span=3 gpu-dcvs-boost-ms=200"

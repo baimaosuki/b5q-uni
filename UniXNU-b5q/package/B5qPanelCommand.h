@@ -20,9 +20,19 @@ Result brightness(Read read,Write write,Delay delay,uint32_t level) {
     if(!(read(control)&1))return Result::Off;
     // Original dsi_ctrl_hw_cmn_wait_for_cmd_mode_mdp_idle checks bit2.
     // Never change command control while the retained MDP transfer is busy.
-    if(read(status)&(1u<<2))return Result::Busy;
-    const uint32_t oldPattern=read(pattern);
-    if(oldPattern)return Result::Busy;
+    // Wait across a frame boundary, then recheck both guards immediately
+    // before writing. Never force a transfer over an active MDP/FIFO owner.
+    unsigned wait=0;
+    while(read(status)&(1u<<2)) {
+        if(wait==25000)return Result::Busy;
+        delay(10);wait+=10;
+    }
+    wait=0;
+    while(read(pattern)) {
+        if(wait==5000)return Result::Busy;
+        delay(10);wait+=10;
+    }
+    if((read(status)&(1u<<2))||read(pattern))return Result::Busy;
     const uint32_t oldDma=read(dmaControl),oldLength=read(length);
     // INT_CTRL mixes W1C status and enables. Acknowledge only DMA_DONE and
     // preserve enable bits; clear stale command error with its W1C bit.

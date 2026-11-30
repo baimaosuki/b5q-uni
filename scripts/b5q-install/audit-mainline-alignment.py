@@ -65,7 +65,7 @@ gates = json.loads((W / 'mainline-local-gates.json').read_text())
 findings = json.loads((W / 'upstream-compiler-findings.json').read_text())
 rust = json.loads((W / 'rust-final-tests.json').read_text())
 xnu = json.loads((R / 'UniXNU-b5q/reports/xnu-patch-application.json').read_text())
-assert xnu['result'] == 'PASS' and len(xnu['patches']) == 136
+assert xnu['result'] == 'PASS' and len(xnu['patches']) == 137
 subprocess.run(['git', '-C', R, 'diff', '--check'], check=True)
 loader = W / 'loader-full/build/DarwinBoot/DEBUG_CLANGPDB/AARCH64/DarwinBoot.efi'
 assert loader.is_file() and '- Done -' in (W / 'loader-full-build.log').read_text()

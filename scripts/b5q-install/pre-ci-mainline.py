@@ -32,7 +32,7 @@ names = [
 ]
 commands = [('hardware-' + n, [sys.executable, R / 'tests/b5q-ufs' / ('test-' + n + '.py')]) for n in names]
 commands += [(n, [sys.executable, R / 'scripts/b5q-install' / ('test-' + n + '.py')]) for n in
-             ['mainline-alignment', 'mainline-native-packaging', 'mainline-shared', 'mainline-closeout', 'mainline-ci-handoff', 'native-launchd-policy', 'm2v-upstream', 'm2v-mesa-memory', 'mesa-prefix', 'review29']]
+             ['mainline-alignment', 'mainline-native-packaging', 'mainline-shared', 'mainline-closeout', 'mainline-ci-handoff', 'native-launchd-policy', 'm2v-upstream', 'm2v-mesa-memory', 'mesa-prefix', 'review29', 'review25-3-2']]
 
 def snapshot():
     roots = [R / 'UniXNU-b5q/package', R / 'UniXNU-b5q/scripts', R / 'UniXNU-b5q/patches',

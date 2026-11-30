@@ -112,9 +112,16 @@ with tempfile.TemporaryDirectory(prefix='m2v-sync-', dir=W) as td:
 protected = json.loads((R / 'artifacts/b5q-review25-local/baseline.json').read_text())['protected_sha256']
 authorized = {'.github/workflows/b5q-p0-p5.yml', 'UniXNU-b5q/board.toml'}
 assert len(protected) == 70 and authorized <= set(protected)
+series_path='UniXNU-b5q/patches/xnu/series'
+series=(R/series_path).read_bytes()
+vm_append=b'\n# Native Data mount finishes before launchd enable-swap; retain writable VM path.\nb5q-native-vm-volume.patch\n'
+assert series.endswith(vm_append)
+# Only the requested VM patch append is authorized; all previous entries
+# must still match the protected baseline byte for byte.
+assert hashlib.sha256(series[:-len(vm_append)]).hexdigest()==protected[series_path]
 assert all(hashlib.sha256((R / path).read_bytes()).hexdigest() == digest
-           for path, digest in protected.items() if path not in authorized)
+           for path, digest in protected.items() if path not in authorized|{series_path})
 assert len(' '.join(tomllib.loads((R / 'UniXNU-b5q/board.toml').read_text())['payload']['kernel_args']).encode()) <= 1023
-passed('68-protected-inputs-unchanged-and-authorized-loader-line-within-limit')
+passed('67-protected-inputs-unchanged-plus-exact-authorized-VM-series-append-and-loader-limit')
 (W / 'm2v-upstream-tests.json').write_text(json.dumps(dict(passed=True, checks=checks,
     status='HOST_VERIFIED_PENDING_HARDWARE', hardware_verified=False), indent=2) + '\n')

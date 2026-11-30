@@ -1,0 +1,75 @@
+Native APFS: restore the upstream macos-vm-volume firmlink after native Data mount.
+
+diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -389,6 +389,59 @@
+ 	return error;
+ }
+ 
++#if XNU_TARGET_OS_OSX
++/* The native APFS path delegates Data mounting to apfs_boot_util. The
++ * legacy macos-vm-volume owner-Data callback is absent in that mode.
++ * Reuse its firmlink on the completed Data mount, before apfs_boot_util
++ * returns to launchd's enable-swap task. No on-disk System change is made. */
++static int mkdir1at(vfs_context_t, user_addr_t, struct vnode_attr *, int, enum uio_seg);
++volatile int b5q_native_vm_volume_status = -1;
++static void
++b5q_native_vm_after_mount(mount_t mp)
++{
++	unsigned native = 0;
++	extern volatile int native_owner_root_accepted;
++	if (!PE_parse_boot_argn("root-container", &native, sizeof(native)) || native != 1 ||
++	    !native_owner_root_accepted || vfs_isrdonly(mp) ||
++	    strcmp(vfs_statfs(mp)->f_fstypename, "apfs") ||
++	    strcmp(vfs_statfs(mp)->f_mntonname, "/System/Volumes/Data")) return;
++	vfs_context_t ctx = vfs_context_kernel();
++	vnode_t source = NULLVP, target = NULLVP, data = NULLVP;
++	int error = vnode_lookup("/System/Volumes/VM", 0, &source, ctx);
++	/* Respect a real writable VM-role mount if the native boot tools made it. */
++	if (!error && vnode_isdir(source) && !vfs_isrdonly(vnode_mount(source))) goto out;
++	if (source) {vnode_put(source); source = NULLVP;}
++	if (error) goto out;
++	error = vnode_lookup("/System/Volumes/Data", VNODE_LOOKUP_NOFOLLOW, &data, ctx);
++	if (!error && (vnode_mount(data) != mp || !vnode_isdir(data))) error = EXDEV;
++	if (error) goto out;
++	struct vnode_attr va;
++	VATTR_INIT(&va);
++	VATTR_SET(&va, va_mode, 0755);
++	VATTR_SET(&va, va_uid, 0);
++	VATTR_SET(&va, va_gid, 0);
++	/* Use the explicit Data path; /private/var may not be resolved yet. */
++	error = mkdir1at(ctx, CAST_USER_ADDR_T("/System/Volumes/Data/private/var/vm"), &va, AT_FDCWD, UIO_SYSSPACE);
++	if (error == EEXIST) error = 0;
++	if (!error) error = vnode_lookup("/System/Volumes/Data/private/var/vm", VNODE_LOOKUP_NOFOLLOW, &target, ctx);
++	if (!error && (!vnode_isdir(target) || vnode_mount(target) != mp)) error = EXDEV;
++	if (!error) {
++		VATTR_INIT(&va); VATTR_WANTED(&va, va_uid); VATTR_WANTED(&va, va_mode);
++		error = vnode_getattr(target, &va, ctx);
++		if (!error && (va.va_uid != 0 || (va.va_mode & 022))) error = EPERM;
++	}
++	if (!error) error = vnode_lookup("/System/Volumes/VM", VNODE_LOOKUP_NOFOLLOW, &source, ctx);
++	if (!error && (!vnode_isdir(source) || vnode_mount(source) != vnode_mount(rootvnode))) error = EXDEV;
++	if (!error) error = vnode_setasfirmlink(source, target);
++out:
++	if (target) vnode_put(target);
++	if (source) vnode_put(source);
++	if (data) vnode_put(data);
++	b5q_native_vm_volume_status = error;
++	printf("B5qVM: stage=Data-mounted VM-path-ready=%u status=%d\n", !error, error);
++}
++#endif
++
+ /*
+  * Mount a file system.
+  */
+@@ -2015,6 +2068,9 @@
+ 		mount_unlock(mp);
+ 	}
+ 
++#if XNU_TARGET_OS_OSX
++	if (!error) b5q_native_vm_after_mount(mp);
++#endif
+ 	return error;
+ 
+ /* Error condition exits */
