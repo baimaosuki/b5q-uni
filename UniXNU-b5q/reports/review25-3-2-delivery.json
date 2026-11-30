@@ -1,0 +1,215 @@
+{
+  "status": "FLASHED_PENDING_HARDWARE",
+  "at": "2026-11-30T09:21:43.054673+00:00",
+  "hardware_verified": false,
+  "build_commit": "2b7b6fdb12204f516c658272f0d9eacac6fab391",
+  "CI_run": 46386559720,
+  "CI_url": "https://github.com/baimaosuki/b5q-uni/actions/runs/46386559720",
+  "CI_conclusion": "success",
+  "main_only": true,
+  "commit_reuse_firmware": true,
+  "local_host_checks": "55/55",
+  "clean_XNU_patch_checks": "137/137",
+  "target_arm64e": {
+    "B5qBacklight": true,
+    "B5qBootPolicy": true,
+    "VM_helper_private_headers": true,
+    "warnings": 0
+  },
+  "full_vfs_syscalls_translation_unit_native_CI": "PASS",
+  "returned_binary_checks": {
+    "linked-PAC.json": {
+      "passed": true,
+      "sha256": "16c81110c93650883f85e0f65e4dd192230d6398d59062b247bd21e2812ae290",
+      "path": "artifacts/b5q-review25-3-2-release/linked-PAC.json"
+    },
+    "actual-map-cache.json": {
+      "passed": true,
+      "sha256": "bdaa1d91010c3f8f6e23acbfd963a7eea43c20e21db78f13c9a5fc5283812003",
+      "path": "artifacts/b5q-review25-3-2-release/actual-map-cache.json"
+    },
+    "media-DP-PAC.json": {
+      "passed": true,
+      "sha256": "6ac10d73ffea29ffdb4e7633acb2e8a9e900f65e5bc73bfff53523b08819ef15",
+      "path": "artifacts/b5q-review25-3-2-release/media-DP-PAC.json"
+    },
+    "wireless-closure.json": {
+      "passed": true,
+      "sha256": "d7e6fa63c0086200641c0b11ca9f0fd9a2b2433d8cd7cf8ceef50075334f08b4",
+      "path": "artifacts/b5q-review25-3-2-release/wireless-closure.json"
+    },
+    "media-closure.json": {
+      "passed": true,
+      "sha256": "7459821ffea5f6f4a662b92604be7c1a2d3eaa6e234dc56afdeb6c0bb90d133f",
+      "path": "artifacts/b5q-review25-3-2-release/media-closure.json"
+    },
+    "full-gpu-build.json": {
+      "passed": true,
+      "sha256": "aa00868a915148731df2d9d2a1ff35d7f54c7809d6d8f31ec399d031294567df",
+      "path": "artifacts/b5q-review25-3-2-release/full-gpu-build.json"
+    },
+    "actual-board-callbacks/report.json": {
+      "passed": true,
+      "sha256": "89e438a220a805965234c2d3ada33c59a3f0bf52377e3c2bb32bae4e8930c9d4",
+      "path": "artifacts/b5q-review25-3-2-release/actual-board-callbacks/report.json"
+    },
+    "DP-native-ABI/report.json": {
+      "passed": true,
+      "sha256": "a2235d7717c33ee531745704d78916cfe59016d95703d033278743fe113664f0",
+      "path": "artifacts/b5q-review25-3-2-release/DP-native-ABI/report.json"
+    }
+  },
+  "actual_kernel": {
+    "bytes": 143671296,
+    "sha256": "3d9af5ba1d5b3d4dba227bfafaa96ceaaa135fdb8cf9dc0f97b0dc1ceb432dc1"
+  },
+  "actual_payload": {
+    "bytes": 268435456,
+    "sha256": "e4ab4ba2a8ee633e8658fec1a7ea7cdbdbdabb243b1fe79ac327a052f966a4a5"
+  },
+  "actual_linked_boot_policy": {
+    "timebase_user": 0,
+    "cpufreq_cap": 1950,
+    "deny_exec": [
+      "mobileactivationd",
+      "cryptexd"
+    ],
+    "gpu_dcvs_min": 1,
+    "gpu_dcvs_span": 3,
+    "gpu_dcvs_boost_ms": 200
+  },
+  "actual_kernel_new_diagnostics": [
+    "B5qVM Data-mounted VM-path-ready/status",
+    "B5qBacklight busy status/pattern/retry",
+    "B5qBacklight input level/count"
+  ],
+  "package": {
+    "passed": true,
+    "status": "HOST_VERIFIED_PENDING_HARDWARE",
+    "ci_run": 46386559720,
+    "commit": "2b7b6fdb12204f516c658272f0d9eacac6fab391",
+    "esp": {
+      "bytes": 838860800,
+      "sha256": "cdb204f1eef4272a7f3ac9698a163090dfd7bd2f761527b7d4863e4fae547c29"
+    },
+    "members": {
+      "EFI/BOOT/BOOTAA64.EFI": {
+        "bytes": 105472,
+        "sha256": "cb68627c4a62a5f2aa46663edaaa0acbfd7477551a3bc7613f26c73b46455602"
+      },
+      "EFI/UniXNU/Drivers/DarwinBoot.efi": {
+        "bytes": 46592,
+        "sha256": "8aaa0c82f0057975d6844b0793c052d604d2752d9a4283dcea63dc0523fd5327"
+      },
+      "EFI/UniXNU/Payloads/kernel.macho": {
+        "bytes": 143671296,
+        "sha256": "0aacbc1d4c0e091ee8dd03a7ab1a5ed1332ac450305aa68b288e4be399bad238"
+      },
+      "EFI/UniXNU/Payloads/kernel.macho.adt": {
+        "bytes": 175424,
+        "sha256": "2ec475df98a6710dfe66f0a3164a08de5e221f37ee4e8afb150c4358518b9ae1"
+      },
+      "EFI/UniXNU/Payloads/kernel.macho.crypto-hmac.json": {
+        "bytes": 514,
+        "sha256": "4593d6c64f154e835297bc52055b30d18876b6d743ee23808ce2460e618ede2b"
+      },
+      "EFI/UniXNU/Payloads/kernel.macho.trustcache": {
+        "bytes": 451608,
+        "sha256": "e636fab650725a3327d748b55fb7fe6a980ac920b447bb544b50f8ffd823f876"
+      },
+      "EFI/UniXNU/Payloads/scratch-data.img": {
+        "bytes": 32,
+        "sha256": "51426aab93562531cb7a9e7fa78abfeaffb662b95a4c733a18bb4b0fe57eb08b"
+      },
+      "EFI/UniXNU/unixnu.toml": {
+        "bytes": 811,
+        "sha256": "1490141c17a4b1d9a1219824d10de4448de84478912eb5e8175bc47fb4766a9b"
+      },
+      "XNU2LOG.BIN": {
+        "bytes": 33566720,
+        "sha256": "62745f13056e396018ad20d9acc7c65457133454f648a67425e524eaf9e459ad"
+      },
+      "startup.nsh": {
+        "bytes": 24,
+        "sha256": "340d03ff8f9e721b8e42d7efc5a826a0295640266d343ee6379f7c64b792a862"
+      }
+    },
+    "fixups": [
+      "dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5",
+      "dyld_shared_cache_arm64e.03,5de63cc,1811981a,f803082a"
+    ],
+    "kernel_args_bytes": 324,
+    "linked_boot_policy_verified": true,
+    "backlight_source_identity_verified": true,
+    "firmware_rebuilt": false,
+    "runtime_rebuilt": false,
+    "system_Data_rebuilt": false,
+    "system_partition_written": false,
+    "GPT_written": false,
+    "native_UUID_preserved": true,
+    "hardware_verified": false
+  },
+  "flash": {
+    "passed": true,
+    "at": "2026-11-30T09:19:46.812042+00:00",
+    "ci_run": 46386559720,
+    "commit": "2b7b6fdb12204f516c658272f0d9eacac6fab391",
+    "ESP_only": true,
+    "target": "/dev/block/sda29",
+    "bytes": 838860800,
+    "sha256": "cdb204f1eef4272a7f3ac9698a163090dfd7bd2f761527b7d4863e4fae547c29",
+    "full_readback": true,
+    "elapsed_seconds": 45.9,
+    "battery_percent": 82,
+    "Entry36_accessed": false,
+    "system_partition_written": false,
+    "GPT_written": false,
+    "automatic_reboot": false,
+    "hardware_function_verified": false
+  },
+  "timings": {
+    "download": {
+      "seconds": 173.2,
+      "exit_code": 0
+    },
+    "package": {
+      "seconds": 10.42,
+      "exit_code": 0
+    },
+    "flash": {
+      "seconds": 46.54,
+      "exit_code": 0
+    }
+  },
+  "retained": {
+    "board_unchanged": true,
+    "userdata_geometry_unchanged": true,
+    "launchd_policy_unchanged": true,
+    "kernel_args_bytes": 324,
+    "vsync": 48,
+    "BGRA_fixups": [
+      "5de1134",
+      "5de63cc"
+    ],
+    "GPU_addon_SHA_reused": true,
+    "firmware_reused": true,
+    "System_Data_reused": true,
+    "Entry36_accessed": false,
+    "GPT_written": false
+  },
+  "VM_strategy": "volatile upstream-style firmlink to writable native Data/private/var/vm after native Data mount;respect existing writable VM mount;no disk-number guessing or persistent System change",
+  "pending_hardware": [
+    "absence of Text page corruption and launchd SIGBUS",
+    "swapfile creation without EROFS",
+    "physical brightness accepts Busy-to-idle requests",
+    "Prime shared-domain frequency and temperature"
+  ],
+  "current_device_state": "TWRP; no automatic reboot",
+  "post_build_audit_only_followup": {
+    "file": "scripts/b5q-install/audit-mainline-alignment.py",
+    "purpose": "accept only exact authorized VM-series append;67 other protected inputs unchanged",
+    "syntax_passed": true,
+    "production_guard_executed": true,
+    "binary_rebuild_required": false
+  }
+}

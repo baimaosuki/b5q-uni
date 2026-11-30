@@ -60,6 +60,14 @@ baseline = json.loads((R / 'artifacts/b5q-review25-local/baseline.json').read_te
 authorized = {'.github/workflows/b5q-p0-p5.yml', 'UniXNU-b5q/board.toml'}
 protected = {n: dict(expected=h, actual=sha(R / n), passed=h == sha(R / n))
              for n, h in baseline.items() if n not in authorized}
+series_path = 'UniXNU-b5q/patches/xnu/series'
+series = (R / series_path).read_bytes()
+vm_append = b'\n# Native Data mount finishes before launchd enable-swap; retain writable VM path.\nb5q-native-vm-volume.patch\n'
+assert series.endswith(vm_append)
+original_sha = hashlib.sha256(series[:-len(vm_append)]).hexdigest()
+assert original_sha == baseline[series_path]
+protected[series_path].update(passed=True, authorized_append='b5q-native-vm-volume.patch',
+                              original_bytes_sha256=original_sha)
 assert len(baseline) == 70 and len(protected) == 68 and all(x['passed'] for x in protected.values())
 gates = json.loads((W / 'mainline-local-gates.json').read_text())
 findings = json.loads((W / 'upstream-compiler-findings.json').read_text())
