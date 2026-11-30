@@ -4233,3 +4233,9 @@ kind = "source"
 reference = "../logs/b5q-xnu2log-review25-3/XNU2LOG.txt"
 command = "Read existing raw console log only; compare sources/b5q-mainline-alignment/UniXNU-sheng/package/AppleARMBacklight.cpp and existing CPU/GPU parameter parsers"
 result = "Raw log400782B SHA2565a226a0e378c9f0bc775af08178b299d3c0f02b700bb2d00bd95b2471a7a048a unchanged. Log evidence identifies absentd exit loop,missing brightness calls and high-frequency thermal behavior. Build/flash validation does not establish a new hardware result."
+
+[[area.evidence]]
+kind = "source"
+reference = "reports/review25-3-delivery.json"
+command = "main d14933b ARM CI46375708767; ordinary artifact fullSHA, actual linked BootPolicy/backlight source identity/PAC/closure/cache checks;4Kn ESP FAT/member/token validation;TWRP sda29 only write and800MiB fullSHA readback"
+result = "CI success;54/54 host checks and zero-warning arm64e targets passed. New kernel ce8f570bf166127a004c4d3525c40cae1a3067db7081b479addd723da2e09dd1;payload64e5443407884326130b236345721aee167bec05b424d16ba16964512cf35a03. ESP838860800B SHA103b6af37d22d469f73b46c9798b0d4e91f7c1c4ea15ba7b74d29748253ba030 fullreadbackPASS;XNU2LOG33566720B,verifyESPlogPASS. Firmware/GPUaddon/System/Data reused;Entry36/GPT untouched;userdata unchanged;bothBGRAfixups retained,args324B;no service-disable additions. RemainTWRP,noautomaticreboot;WiFi/brightness/thermal results pendinghardware. Exclude immutable native-template source from future artifact uploads;this metadata-only followup YAML/bash checked,no binary rebuild needed.416355584B duplicate test inputs released after SHA comparison with retained source."

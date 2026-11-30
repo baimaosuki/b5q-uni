@@ -1,0 +1,243 @@
+{
+  "status": "FLASHED_PENDING_HARDWARE",
+  "at": "2026-11-30T08:01:44.386527+00:00",
+  "hardware_verified": false,
+  "build_commit": "d14933b4b53bfa83061a72be719330131b36f83d",
+  "CI_run": 46375708767,
+  "CI_url": "https://github.com/baimaosuki/b5q-uni/actions/runs/46375708767",
+  "CI_conclusion": "success",
+  "main_only": true,
+  "commit_reuse_firmware": true,
+  "host_gates": {
+    "passed": true,
+    "count": 54,
+    "receipt": "artifacts/b5q-review25-3-local/gates.json"
+  },
+  "target_arm64e": {
+    "passed": true,
+    "warnings": 0,
+    "backlight_imports_resolved": 317
+  },
+  "returned_binary_checks": {
+    "linked-PAC.json": {
+      "path": "artifacts/b5q-review25-3-release/linked-PAC.json",
+      "sha256": "10c445ca268caf214858d08409cddd133bc5a68a1baf6696a735c64223c7d20f",
+      "passed": true
+    },
+    "actual-map-cache.json": {
+      "path": "artifacts/b5q-review25-3-release/actual-map-cache.json",
+      "sha256": "bdaa1d91010c3f8f6e23acbfd963a7eea43c20e21db78f13c9a5fc5283812003",
+      "passed": true
+    },
+    "media-DP-PAC.json": {
+      "path": "artifacts/b5q-review25-3-release/media-DP-PAC.json",
+      "sha256": "e337b7040902184e217b83c8c798c1702bf0fd7d1703f907d7749d40280349cc",
+      "passed": true
+    },
+    "wireless-closure.json": {
+      "path": "artifacts/b5q-review25-3-release/wireless-closure.json",
+      "sha256": "9507ed29888cc731ed37728edab3eb538135d04de0a2cf93c6b38d6172a580d6",
+      "passed": true
+    },
+    "media-closure.json": {
+      "path": "artifacts/b5q-review25-3-release/media-closure.json",
+      "sha256": "a6c8e76d863a094c804463935c959eaabb4edea3ebc0139d8bfed559aaec14f6",
+      "passed": true
+    },
+    "full-gpu-build.json": {
+      "path": "artifacts/b5q-review25-3-release/full-gpu-build.json",
+      "sha256": "aa00868a915148731df2d9d2a1ff35d7f54c7809d6d8f31ec399d031294567df",
+      "passed": true
+    },
+    "actual-board-callbacks/report.json": {
+      "path": "artifacts/b5q-review25-3-release/actual-board-callbacks/report.json",
+      "sha256": "388b16bfb50f71e055bda99f6f257619bc6d11ac018fb17fb38709b6e4b11658",
+      "passed": true
+    },
+    "DP-native-ABI/report.json": {
+      "path": "artifacts/b5q-review25-3-release/DP-native-ABI/report.json",
+      "sha256": "9b1c63af87574f28f29cfe4dcb26c0538a1ed5854abd4fb620252af368aac662",
+      "passed": true
+    }
+  },
+  "package": {
+    "passed": true,
+    "status": "HOST_VERIFIED_PENDING_HARDWARE",
+    "ci_run": 46375708767,
+    "commit": "d14933b4b53bfa83061a72be719330131b36f83d",
+    "esp": {
+      "bytes": 838860800,
+      "sha256": "103b6af37d22d469f73b46c9798b0d4e91f7c1c4ea15ba7b74d29748253ba030"
+    },
+    "members": {
+      "EFI/BOOT/BOOTAA64.EFI": {
+        "bytes": 105472,
+        "sha256": "cb68627c4a62a5f2aa46663edaaa0acbfd7477551a3bc7613f26c73b46455602"
+      },
+      "EFI/UniXNU/Drivers/DarwinBoot.efi": {
+        "bytes": 46592,
+        "sha256": "8aaa0c82f0057975d6844b0793c052d604d2752d9a4283dcea63dc0523fd5327"
+      },
+      "EFI/UniXNU/Payloads/kernel.macho": {
+        "bytes": 143671296,
+        "sha256": "b02ca3dcab066ddfb59d06a59fe8b57e632fd4ef4e538ac57948e1a8a5788b34"
+      },
+      "EFI/UniXNU/Payloads/kernel.macho.adt": {
+        "bytes": 175424,
+        "sha256": "2ec475df98a6710dfe66f0a3164a08de5e221f37ee4e8afb150c4358518b9ae1"
+      },
+      "EFI/UniXNU/Payloads/kernel.macho.crypto-hmac.json": {
+        "bytes": 514,
+        "sha256": "bb9f2574b2d2b848da579c4ccf4b13056ae286a422772644446ce414702aeefe"
+      },
+      "EFI/UniXNU/Payloads/kernel.macho.trustcache": {
+        "bytes": 451608,
+        "sha256": "e636fab650725a3327d748b55fb7fe6a980ac920b447bb544b50f8ffd823f876"
+      },
+      "EFI/UniXNU/Payloads/scratch-data.img": {
+        "bytes": 32,
+        "sha256": "51426aab93562531cb7a9e7fa78abfeaffb662b95a4c733a18bb4b0fe57eb08b"
+      },
+      "EFI/UniXNU/unixnu.toml": {
+        "bytes": 811,
+        "sha256": "1490141c17a4b1d9a1219824d10de4448de84478912eb5e8175bc47fb4766a9b"
+      },
+      "XNU2LOG.BIN": {
+        "bytes": 33566720,
+        "sha256": "62745f13056e396018ad20d9acc7c65457133454f648a67425e524eaf9e459ad"
+      },
+      "startup.nsh": {
+        "bytes": 24,
+        "sha256": "340d03ff8f9e721b8e42d7efc5a826a0295640266d343ee6379f7c64b792a862"
+      }
+    },
+    "fixups": [
+      "dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5",
+      "dyld_shared_cache_arm64e.03,5de63cc,1811981a,f803082a"
+    ],
+    "kernel_args_bytes": 324,
+    "linked_boot_policy_verified": true,
+    "backlight_source_identity_verified": true,
+    "firmware_rebuilt": false,
+    "runtime_rebuilt": false,
+    "system_Data_rebuilt": false,
+    "system_partition_written": false,
+    "GPT_written": false,
+    "native_UUID_preserved": true,
+    "hardware_verified": false
+  },
+  "flash": {
+    "passed": true,
+    "at": "2026-11-30T08:00:31.699937+00:00",
+    "ci_run": 46375708767,
+    "commit": "d14933b4b53bfa83061a72be719330131b36f83d",
+    "ESP_only": true,
+    "target": "/dev/block/sda29",
+    "bytes": 838860800,
+    "sha256": "103b6af37d22d469f73b46c9798b0d4e91f7c1c4ea15ba7b74d29748253ba030",
+    "full_readback": true,
+    "elapsed_seconds": 45.9,
+    "battery_percent": 97,
+    "Entry36_accessed": false,
+    "system_partition_written": false,
+    "GPT_written": false,
+    "automatic_reboot": false,
+    "hardware_function_verified": false
+  },
+  "protected_inputs": "68/68 SHA256 unchanged; board/workflow explicitly authorized",
+  "board_args_bytes": 324,
+  "BGRA_pair_preserved": true,
+  "userdata_configuration_unchanged": true,
+  "normal_services_not_newly_disabled": true,
+  "current_device_state": "TWRP; no automatic reboot",
+  "hardware_pending": [
+    "Wi-Fi scan and connection",
+    "physical brightness slider and DCS output",
+    "CPU/GPU temperature and responsiveness"
+  ],
+  "upload_manifest_followup": {
+    "only_change": "Exclude native-template directory from future artifacts",
+    "reason": "Initial uploader included two package manifests; whole archive SHA verified, source template excluded during local extraction",
+    "workflow_yaml_and_bash_passed": true,
+    "bash_blocks": 15,
+    "requires_binary_rebuild": false
+  },
+  "temporary_inputs_released": {
+    "removed": [
+      {
+        "path": "artifacts/b5q-review25-3-local/native-template/payload/payload.img",
+        "bytes": 268435456,
+        "sha256": "c9ef47dbb16c6e2dc9cc06290a4dadbb32d347acfe9907b9a673779c2a4ebb07",
+        "matching_retained_source": "artifacts/b5q-mainline-ci-46309736254/payload/payload.img"
+      },
+      {
+        "path": "artifacts/b5q-review25-3-local/runtime/gpuaddon.bin",
+        "bytes": 9041680,
+        "sha256": "4c3e49129fc6227db8bf344d955fdfe1bae3231785bcf05b6f7c526182ee81b5",
+        "matching_retained_source": "artifacts/b5q-mainline-ci-46309736254/runtime/gpuaddon.bin"
+      },
+      {
+        "path": "artifacts/b5q-review25-3-local/runtime/wifi-addon.bin",
+        "bytes": 17485744,
+        "sha256": "e50eb621c2630d7bf35935fad83cd271c2cdf6c0e9cab8104ee4b2340f68520a",
+        "matching_retained_source": "artifacts/b5q-mainline-ci-46309736254/runtime/wifi-addon.bin"
+      },
+      {
+        "path": "artifacts/b5q-review25-3-local/runtime/bluetooth-platform-trust.bundle",
+        "bytes": 451532,
+        "sha256": "8c6eb9b0f9246604ec299e3bf6cd76d5441219aed686bc3c035a2e6fc3c41759",
+        "matching_retained_source": "artifacts/b5q-mainline-ci-46309736254/runtime/bluetooth-platform-trust.bundle"
+      },
+      {
+        "path": "artifacts/b5q-review25-3-local/runtime/b5q-runtime-policy.bin",
+        "bytes": 17490728,
+        "sha256": "792c7e820cd33ada729db63a38e715766c1c0f8059d3959a3c616e6af93d302b",
+        "matching_retained_source": "artifacts/b5q-mainline-ci-46309736254/runtime/b5q-runtime-policy.bin"
+      },
+      {
+        "path": "artifacts/b5q-review25-3-local/runtime/absent-addon.bin",
+        "bytes": 17488296,
+        "sha256": "9443f338e91435bd23f05cd80c6ad16b4edc0a3d3152c0b0a076ec3c43d0ec39",
+        "matching_retained_source": "artifacts/b5q-mainline-ci-46309736254/runtime/absent-addon.bin"
+      },
+      {
+        "path": "artifacts/b5q-review25-3-local/runtime/bluetooth-addon.bin",
+        "bytes": 14269816,
+        "sha256": "f571957f685055d93f6ff63cea2807da4bb3e3afecb04ed482bf83a07e6342fe",
+        "matching_retained_source": "artifacts/b5q-mainline-ci-46309736254/runtime/bluetooth-addon.bin"
+      },
+      {
+        "path": "artifacts/b5q-review25-3-local/runtime/owner-trust.bundle",
+        "bytes": 451532,
+        "sha256": "ad76ded05364a281ae4b5dddaf133169d0a283642a5a470fbba412fd97883d78",
+        "matching_retained_source": "artifacts/b5q-mainline-ci-46309736254/runtime/owner-trust.bundle"
+      },
+      {
+        "path": "artifacts/b5q-review25-3-local/runtime/template-addon.bin",
+        "bytes": 17488384,
+        "sha256": "e8cdb634aba1f2fb7ae589fffd4855978ebbb0403db47e9d09413425ba43a2ef",
+        "matching_retained_source": "artifacts/b5q-mainline-ci-46309736254/runtime/template-addon.bin"
+      },
+      {
+        "path": "artifacts/b5q-review25-3-local/runtime/media-owner-trust.bundle",
+        "bytes": 451608,
+        "sha256": "e636fab650725a3327d748b55fb7fe6a980ac920b447bb544b50f8ffd823f876",
+        "matching_retained_source": "artifacts/b5q-mainline-ci-46309736254/runtime/media-owner-trust.bundle"
+      },
+      {
+        "path": "artifacts/b5q-review25-3-local/runtime/media-addon.bin",
+        "bytes": 35810824,
+        "sha256": "16619f8fc019cab7661c8b6fbfae0d9085b4303909d4a475efa0bef795428cec",
+        "matching_retained_source": "artifacts/b5q-mainline-ci-46309736254/runtime/media-addon.bin"
+      },
+      {
+        "path": "artifacts/b5q-review25-3-local/runtime/desktop-addon.bin",
+        "bytes": 17489984,
+        "sha256": "c4a47fff7ac8e1506400318ba96259fa69c04b3476df55b36b613eec021dda82",
+        "matching_retained_source": "artifacts/b5q-mainline-ci-46309736254/runtime/desktop-addon.bin"
+      }
+    ],
+    "bytes_released": 416355584,
+    "only_duplicate_test_inputs_removed": true
+  }
+}
