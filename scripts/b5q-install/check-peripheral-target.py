@@ -64,6 +64,8 @@ with tempfile.TemporaryDirectory(prefix='b5q-native-input-check-')as t:
   adapted=t/'NativeKeyStoreEvents.cpp'
   adapted.write_text(eval(compile(ast.Expression(assignment.value),'owned-keystore-adapter','eval'),{'keyevents_original':original}))
   sources.append(adapted)
+ if a.sources and 'B5qBacklight.cpp'in a.sources.split(','):
+  sources.append(ROOT/'UniXNU-b5q/package/B5qBacklight.cpp')
  if a.sources and 'NativeRamBlock.cpp'in a.sources.split(','):
   from b5q_ramblock import prepare_source
   sources.append(prepare_source(ROOT/'UniXNU/drivers/RamBlock/NativeRamBlock.cpp',t/'NativeRamBlock.cpp'))

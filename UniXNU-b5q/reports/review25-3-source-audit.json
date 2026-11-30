@@ -1,0 +1,102 @@
+{
+  "status": "HOST_VERIFIED_PENDING_HARDWARE",
+  "at": "2026-11-30T07:41:08.861298+00:00",
+  "base_commit": "bf80f6e96d68357cc406dded099065a3b038fd91",
+  "source_sha256": {
+    ".github/workflows/b5q-p0-p5.yml": "c6c2c6d11609426b21275ab7e9ec818bb170282221d1b7fc7a358d4ee152013c",
+    "UniXNU-b5q/board.toml": "7dc661c0da9bc9029af6caf4c5363dd0841eb19c524fb7b7d86ff9849e223af7",
+    "UniXNU-b5q/package/B5qBacklight.cpp": "178c9ba4ac3cce40cecd9bc265e70daee2dcea3a437e0d9c7c2e07c8a4b875df",
+    "UniXNU-b5q/package/B5qBootPolicy.c": "6cd4cb34dde87f90a33017e8f8615589888a21e40966e526f8c48a1914420be4",
+    "UniXNU-b5q/scripts/stage-b5q-native-runtime.py": "272f6e7089be99eadb5c00b7cabc3bb81290984e5f7bf5bd7eb8a179d7e957e1",
+    "UniXNU-b5q/scripts/rebuild-b5q-native-payload.py": "a6d1eae74e01569df35d51b112eecb8a3b9576117aa2d19174c5d94423d8919b",
+    "scripts/b5q-install/check-peripheral-target.py": "0ec12f90f8008c354e94f1e8dd924c83626dcaceb68a8c3a36af7be32b170f37",
+    "scripts/b5q-install/test-mainline-closeout.py": "837c74c09ff4810bfc286e91270cb60c5b0f335f2e6da5c11c7744a00c15b851",
+    "scripts/b5q-install/test-native-payload-reuse.py": "0833066722484a46c43bc317de5ffda6853bd10c2a681e653bb3800c9dc80373",
+    "UniXNU-b5q/reports/mainline-alignment-ledgers.md": "426d14c7e2524bdbc1df93063fe09a21eeaa063703724b611c31a9b8a8b03c66",
+    "UniXNU-b5q/reports/b5q-bgra-fixups.md": "e10f49d8d72aac4b167621be93cb9a717d852281fb4ff76382ae712ef1c78c4c",
+    "UniXNU-b5q/reports/bgra-pair-hotfix.json": "e0e88bbfb28c359b81b12ae05ef9fb076358c11ce9a0b204c0dd3d36c987c199",
+    "UniXNU-b5q/porting.toml": "3bc6cd2f9b90bf9a368af5fc2b6bf248b59f0148b46cc79c9a555e8de6c77aef"
+  },
+  "checks": {
+    "gates.json": {
+      "path": "artifacts/b5q-review25-3-local/gates.json",
+      "sha256": "0beced6e61bb2ac8d07d05d08e35b4c5d1085969d50b13764399070e93f562fe",
+      "passed": true
+    },
+    "source-checks.json": {
+      "path": "artifacts/b5q-review25-3-local/source-checks.json",
+      "sha256": "a29b97cce8ad89fbe31144addfedc4e975318a618ef3e54213bc7a252334d7c8",
+      "passed": true
+    },
+    "protected-inputs.json": {
+      "path": "artifacts/b5q-review25-3-local/protected-inputs.json",
+      "sha256": "7fba2e7da84548a9409ba2caaf229261627dea289cf1ef5fb8584074a7bbdff6",
+      "passed": true
+    },
+    "native-reuse-tests.json": {
+      "path": "artifacts/b5q-review25-3-local/native-reuse-tests.json",
+      "sha256": "98310a65fa544a5fed5bba486b8055a7715f0704114e7621628ff6e5a89694dc",
+      "passed": true
+    },
+    "arm64e": {
+      "passed": true,
+      "objects": {
+        "B5qBootPolicy": {
+          "target": "arm64e-ios27",
+          "imports": 0,
+          "unresolved": [],
+          "expected_new_core_imports": []
+        },
+        "B5qBacklight": {
+          "target": "arm64e-ios27",
+          "imports": 317,
+          "unresolved": [],
+          "expected_new_core_imports": []
+        }
+      },
+      "warnings": 0,
+      "log_sha256": "8a61598ea305b5d07fb0affe991cbc8ddc059b7cc5462b5de6e7f8765a028ec3"
+    }
+  },
+  "host_checks": "54/54",
+  "hardware_verified": false,
+  "log_input": {
+    "path": "logs/b5q-xnu2log-review25-3/XNU2LOG.txt",
+    "sha256": "5a226a0e378c9f0bc775af08178b299d3c0f02b700bb2d00bd95b2471a7a048a",
+    "invalid_label_exits": 25,
+    "active_scans": 0,
+    "brightness_updates": 1
+  },
+  "protected_inputs": "68/68 unchanged; board/workflow are explicit authorized changes",
+  "kernel_args_bytes": 324,
+  "BGRA_fixups": [
+    "5de1134",
+    "5de63cc"
+  ],
+  "userdata_unchanged": true,
+  "launchd_policy_unchanged": true,
+  "CI": {
+    "status": "PENDING",
+    "main_only": true,
+    "reuse_firmware": true,
+    "reuse_runtime_run": 46309736254,
+    "reuse_runtime_commit": "d8dca65ab071d20dc0de33c8a8962a278f373de2",
+    "native_payload_only": true
+  },
+  "flash_scope": {
+    "ESP": "/dev/block/sda29",
+    "Entry36_written": false,
+    "GPT_written": false,
+    "automatic_reboot": false
+  },
+  "minimal_rebuild": [
+    "B5qBacklight.cpp",
+    "B5qBootPolicy.c",
+    "incremental board archive and kernel relink",
+    "payload kernel/ADT text-fixups/menu only"
+  ],
+  "runtime_rebuilt": false,
+  "system_Data_rebuilt": false,
+  "thermal_target": "about75C is requested, hardware pending",
+  "unrelated_dirty_files_preserved": true
+}

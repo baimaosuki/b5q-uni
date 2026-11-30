@@ -60,12 +60,19 @@ title = "UniXNU b5q macOS 27.3"
 panic_screen = true
 # Paired macOS 27.3 hardware-Metal BGRA choices; no software compositor rules.
 tools = true
-# Keep QuartzCore's virtualized capabilities; change only its BGRA branch.
-text_fixups = ["dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5"]
+# B5Q REQUIRED PAIR (macOS 27.3 26C5035r): keep BOTH BGRA fixups when syncing upstream/sheng.
+# 5de1134 alone can still select b3a8/XR10 (Metal fmt550); 5de63cc forces the page surface to BGRA.
+# Dropping 5de63cc caused texture=nil -> WindowServer SIGABRT before its first frame;
+# m2v-mac-family=0 did not fix it. Restoring the pair recovered the visible desktop.
+# Evidence: reports/b5q-bgra-fixups.md and logs/b5q-xnu2log-review25-2/BGRA-FIXUP-REQUIRED.log.
+text_fixups = [
+  "dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5",
+  "dyld_shared_cache_arm64e.03,5de63cc,1811981a,f803082a",
+]
 # UniXNU#242 / sheng#94: native APFS System/Data group; b5q transport and ESP journal.
 # The existing ArmCpu secondary/SM8550 IPI path is opt-in. no-lc selects the
 # already-built launch-constraint policy for signed, owner-trusted boot shims.
-kernel_args = ["-v", "debug=334", "no-lc=1", "ethernet=1", "vsync=60", "vsync-fixed=1", "wifi=5", "bluetooth=1", "log-bluetooth=2", "aks=1", "usb=1", "gpu-power=9", "gpu-metal=1", "fb-gpu=1", "fb-bgra=1", "fb-half=2", "gpu-dcvs=1", "gpu-addon=1", "b5q-log=1", "b5q-log-token=411839cbaebac4088c251c0ea57579a2", "ca-triple-buffer=1", "ca-free-wakeup=1", "ci-mps=0", "buttons=1", "touch=1", "touch-hid=1", "dpu=1", "b5q-dp=1"]
+kernel_args = ["-v", "debug=334", "no-lc=1", "ethernet=1", "vsync=48", "vsync-fixed=1", "wifi=5", "bluetooth=1", "log-bluetooth=2", "aks=1", "usb=1", "gpu-power=9", "gpu-metal=1", "fb-gpu=1", "fb-bgra=1", "fb-half=2", "gpu-dcvs=1", "gpu-addon=1", "b5q-log=1", "b5q-log-token=411839cbaebac4088c251c0ea57579a2", "ca-triple-buffer=1", "ca-free-wakeup=1", "ci-mps=0", "buttons=1", "touch=1", "touch-hid=1", "dpu=1", "b5q-dp=1"]
 
 [payload.adt]
 # EFI allocator chooses a real contiguous window; no physical DRAM address is invented.

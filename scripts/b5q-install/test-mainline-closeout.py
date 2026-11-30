@@ -160,7 +160,9 @@ int main(){OriginalLegacySwapRequest request;Display d;d.cpu(&request);assert(d.
  subprocess.run(['rustc','--edition=2021',rust,'-o',t/'family'],check=True);subprocess.run([t/'family'],check=True)
  checks.append(dict(name='actual-SDR-family-contract-rejects-Apple2-3-preserves-Mac-toggle',passed=True))
  board=tomllib.loads((R/'UniXNU-b5q/board.toml').read_text());policy=(R/'UniXNU-b5q/package/B5qBootPolicy.c').read_text()
- assert board['payload']['text_fixups']==['dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5']
+ assert board['payload']['text_fixups']==[
+  'dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5',
+  'dyld_shared_cache_arm64e.03,5de63cc,1811981a,f803082a']
  assert 'vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd 'in policy and 'vmm-hide=WindowServer'not in policy
  assert 'b5q_ufs_shutdown_prepare'not in(R/'UniXNU-b5q/package/B5qPower.cpp').read_text()
  for name,marker in [('b5q-v33b-runtime-repair.patch','unlink('),('b5q-wireless-runtime.patch','vnode_lookup('),('b5q-media-runtime.patch','vnode_lookup(')]:

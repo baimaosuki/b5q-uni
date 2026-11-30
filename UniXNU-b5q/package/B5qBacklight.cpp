@@ -107,7 +107,13 @@ public:
         if(!(regs[B5qPanelCommand::control/4]&1)){IOLog("B5qBacklight: stage=control result=disabled reg=%08x\n",regs[B5qPanelCommand::control/4]);return false;}
         loop=IOWorkLoop::workLoop();timer=IOTimerEventSource::timerEventSource(this,tick);
         if(!loop||!timer||loop->addEventSource(timer)!=kIOReturnSuccess){IOLog("B5qBacklight: stage=workloop-timer result=failed\n");return false;}
-        setName("B5qBacklight");setProperty("backlight-control",true);calibration();
+        setName("B5qBacklight");setProperty("backlight-control",true);
+        setProperty("NativeSandboxGrantProcess","backboardd,WindowServer,corebrightnessd");
+        const uint8_t force=1;
+        if(auto *data=OSData::withBytes(&force,sizeof(force))) {
+            setProperty("force-brightness-control",data);data->release();
+        }
+        calibration();
         // Successful FIFO completion precedes publication. A controller
         // failure never invents a brightness reading or blocks system boot.
         timer->setTimeoutMS(1);return true;

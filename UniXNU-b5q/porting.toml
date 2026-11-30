@@ -4184,3 +4184,52 @@ reference = "reports/mainline-native-delivery.json"
 revision = "d8dca65ab071d20dc0de33c8a8962a278f373de2"
 command = "ARM46305889185 nativeIPSW System/Data construction; ARM46309736254 fullXNU/link/runtimepair/newDarwinBoot/payload; returnedSHA/PAC/ABI/sourceidentity/POST/FAT/nativeGPTlog checks; TWRP bounded37extent write+SHAreadback, prefixlast;800MiBESP write+fullSHAreadback"
 result = "FLASHED_PENDING_HARDWARE_BOOT: GPTEntry36 3406336..59654134,Entry37removed,exact10GiBtail unused; realnativeSystem/Data18309054464B allocated extents+prefixreadbackPASS; ESP838860800B SHA256 35070f41f43d25069d47067c5d567d7925cb1a55fce8649e16a7e23f7b2506cf fullreadbackPASS; XNU2LOG33566720B,actual16MiBlogcapacity; kernel143671296B no missing/stubs;70installedaddon files on-disk verified. OriginalFD reused; no protectedpartitioncontents accessed. RemainsTWRP,no macOSboot claim. Transfer-only18.31GBchunksdeleted after verified sparseIMG retained."
+
+[[area]]
+id = "review25-m2v-native-first-frame"
+status = "implemented"
+components = ["AdrenoMetal", "GopFramebuffer"]
+paths = ["../artifacts/b5q-m2v-review25-ab/boot-ab.json"]
+findings = ["Mandatory b5q BGRA pair5de1134+5de63cc: mainline single-fixup alignment was a regression; macfamily0 did not repair it. Restored pair recovered visible desktop per owner. Explicit sourcecomment, manual log sidecar andMarkdown warning recorded; rawhardwarelogs unmodified; postrepairlog remains pending", "Native System/Data mounted; repeatedWSsignal6 frames3/4 resolve to SkyLight composite destination/render update using cache_slide0x18b94000. No frames presented. Family cause remains hypothesis until single-variable real boot", "Actual plugin maps m2v-mac-family=0 to METAL2VULKAN_MAC_FAMILY=0. Only ESP menuargs changed; unchanged kernel/ADT/trust/seed hashes compared with successfulCI payload. No firmware/GPT/nativeSystem modification"]
+[[area.evidence]]
+kind = "source"
+reference = "../artifacts/b5q-m2v-review25-ab/boot-ab.json"
+command = "Compare suppliedXNU2LOG; inspect actualplugin/nativefamily switch; TWRP ESPmenu edit and readbackSHA; preserve all payloadbytes"
+result = "A/B argumentinstalled,args340B; initialrenderresult pending. InputlogSHA 3ee07eed2fc4043b4abea090b4fedc1b085257fbb96800c9778c31fa3d261495; configurationafterSHA 23ca5a7261920fe566165daad85d9ee97aa62ba5388c609c4a4ee18afc70474a; no rootcause successclaim."
+
+[[area.evidence]]
+kind = "source"
+reference = "../artifacts/b5q-bgra-pair-hotfix/source-checks.json"
+command = "Compare actual review24 vs review25-2; restore exact pairedBGRA fixups; repack only existing payload/ESP ADT, compare every otherFAT member SHA; remove live A/Bmenuarg"
+result = "review24 both5de1134/5de63cc thenfirstBGRAframe,noWSfatal; review25-2 firstfixuponly,6WSfatal despite macfamily0. Board change onlyadds required5de63cc1811981a->f803082a; nativeuserdata geometry/kernel/m2v remainunchanged. Runtimevalidation pending; ownerexplicitlyauthorized ESPonlyflash+reboot."
+
+[[area.evidence]]
+kind = "hardware"
+reference = "reports/bgra-pair-hotfix.json"
+command = "ESPonly localrepack/fullSHAreadback,owner-authorizedreboot; ownerconfirmedvisiblelogin/desktop"
+result = "Userconfirmed已显示桌面或登录界面 after pairedBGRAfixups restored andmacfamily0 removed. ESP838860800B SHA256 f6496ccd5ca673fd5188fc0122fd4f4ed1bdb08e415eb35e13b2dc0b6ca96c0a fullreadbackPASS; onlyADTtextfixups andtrialmenuargumentchanged,allothermembers unchanged. No kernel/m2vbuild/nativeSystemwrite. Newboot fixup/BGRA/WSfatal logs stillpending."
+
+[[area.evidence]]
+kind = "source"
+reference = "reports/b5q-bgra-fixups.md"
+command = "Owner requested emphasis in comment, log and Markdown; correct stale single-fixup alignment entry; preserve rawXNUlog SHA; TOML parse and payload geometry check"
+result = "Recorded mandatorypairedBGRA rule in boardcomment/manualLOG/MD; rawreview25-2SHA unchanged 1c67110e0d7ddb4923588258ecbe341e91ebceb2d7e1fa02423e1da708f9db8f; fileSHA256 {\"UniXNU-b5q/board.toml\": \"4dc4b90ea6d5e4b76783636bc5e87a910ba62d5fb9281c6cf5d2baacf5c25004\", \"UniXNU-b5q/reports/b5q-bgra-fixups.md\": \"e10f49d8d72aac4b167621be93cb9a717d852281fb4ff76382ae712ef1c78c4c\", \"UniXNU-b5q/reports/mainline-alignment-ledgers.md\": \"426d14c7e2524bdbc1df93063fe09a21eeaa063703724b611c31a9b8a8b03c66\", \"logs/b5q-xnu2log-review25-2/BGRA-FIXUP-REQUIRED.log\": \"3835c780871202d3fa72f26ffe5e2089bebb57d1789f8a88d9ffd5bf980d3975\"}; no build,CI,repack,phoneaccess orreboot in this documentation step."
+
+[[area]]
+id = "review25-3-services-backlight-thermal"
+status = "implemented"
+components = ["B5qBootPolicy", "B5qBacklight", "B5qGpu", "CpuFreqProbe"]
+paths = ["package/B5qBootPolicy.c", "package/B5qBacklight.cpp", "board.toml", "scripts/rebuild-b5q-native-payload.py"]
+findings = ["review25-3 raw log SHA256 5a226a0e378c9f0bc775af08178b299d3c0f02b700bb2d00bd95b2471a7a048a:25 invalid-label-exit loops,no scan type1,one initial brightness update. Restore wifip2pd execution; retain existing services and launchd policy", "Mirror mainline AppleARMBacklight NativeSandboxGrantProcess and one-byte force-brightness-control OSData. Existing sandbox grant XNU patch already present; physical brightness hardware result pending", "Use existing CPU mode4 cap2200 and GPU min1/span3/boost200ms controls plus vsync48; no service shutdown. Temperature around75C is a requested hardware target,not a host-verified result", "Mandatory BGRA pair5de1134+5de63cc retained. Native userdata configuration and actual System/Data/addon/trust inputs remain unchanged. Incremental CI reuses verified successful runtime/native payload; only kernel,ADT fixups and menu are repackaged. Only ESP sda29 authorized; no Entry36/GPT writes"]
+
+[[area.evidence]]
+kind = "source"
+reference = "reports/review25-3-source-audit.json"
+command = "Target arm64e B5qBacklight/B5qBootPolicy compilation and ABI resolution; pre-ci-mainline; real native-payload reuse regression; protected SHA check; Python/YAML/bash syntax"
+result = "arm64e targets PASS,zero warnings,317 backlight imports resolved; production FAT/panic-screen/seal/manifest regression PASS with native UUID and all unrelated members unchanged,tampered source rejected;68 protected inputs identical; userdata unchanged;args324B; full host gate receipt and incremental CI outcome recorded in audit. HOST_VERIFIED_PENDING_HARDWARE; no cooling/scan/brightness success claimed."
+
+[[area.evidence]]
+kind = "source"
+reference = "../logs/b5q-xnu2log-review25-3/XNU2LOG.txt"
+command = "Read existing raw console log only; compare sources/b5q-mainline-alignment/UniXNU-sheng/package/AppleARMBacklight.cpp and existing CPU/GPU parameter parsers"
+result = "Raw log400782B SHA2565a226a0e378c9f0bc775af08178b299d3c0f02b700bb2d00bd95b2471a7a048a unchanged. Log evidence identifies absentd exit loop,missing brightness calls and high-frequency thermal behavior. Build/flash validation does not establish a new hardware result."

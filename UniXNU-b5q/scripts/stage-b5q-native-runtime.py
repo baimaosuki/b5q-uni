@@ -19,6 +19,7 @@ def main():
     p.add_argument('--run',type=int,required=True)
     p.add_argument('--commit',required=True)
     p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--payload-out',type=Path,help='Also preserve a successful native payload template; no System/Data reconstruction')
     a=p.parse_args()
     base='https://api.github.com/repos/baimaosuki/b5q-uni'
     headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'User-Agent':'b5q-native-runtime'}
@@ -62,6 +63,24 @@ def main():
                 if target.exists(): raise ValueError('Refuse existing runtime output: '+str(rel))
                 with z.open(v) as source,target.open('xb') as output:
                     shutil.copyfileobj(source,output,8<<20)
+            if a.payload_out:
+                assert info['conclusion']=='success','Payload template requires successful source CI'
+                a.payload_out.mkdir(parents=True,exist_ok=False)
+                work=prefix.parent;files={}
+                allowed={'package.manifest.json','payload/payload.img','payload/payload.json'}
+                for v in z.infolist():
+                    name=Path(v.filename)
+                    if v.is_dir() or not name.is_relative_to(work):continue
+                    rel=name.relative_to(work)
+                    if rel.as_posix() not in allowed and not (rel.parent==Path('native-system') and rel.suffix=='.json'):continue
+                    assert not name.is_absolute() and '..' not in name.parts
+                    assert stat.S_IFMT(v.external_attr>>16)!=stat.S_IFLNK
+                    target=a.payload_out/rel;target.parent.mkdir(parents=True,exist_ok=True)
+                    with z.open(v) as source,target.open('xb') as output:shutil.copyfileobj(source,output,8<<20)
+                    with target.open('rb') as f:files[rel.as_posix()]=hashlib.file_digest(f,'sha256').hexdigest()
+                assert allowed<=files.keys() and 'native-system/disk.json'in files
+                (a.payload_out/'template-source.json').write_text(json.dumps(dict(source_run=a.run,
+                    source_commit=a.commit,artifact_sha256=digest,files=files),indent=2)+'\n')
         source_inputs=json.loads((a.out/'inputs.json').read_text())
         generated=json.loads((a.out/'generated.json').read_text())
         original_metadata=dict(inputs_sha256=hashlib.sha256((a.out/'inputs.json').read_bytes()).hexdigest(),

@@ -1,0 +1,102 @@
+{
+  "status": "VISIBLE_DESKTOP_CONFIRMED_LOG_CHECK_PENDING",
+  "package": {
+    "passed": true,
+    "status": "PACKAGED_PENDING_FLASH",
+    "fixups": [
+      "dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5",
+      "dyld_shared_cache_arm64e.03,5de63cc,1811981a,f803082a"
+    ],
+    "only_changed_ADT_property": [
+      [
+        "/chosen",
+        "text-fixups"
+      ]
+    ],
+    "changed_local_ESP_members": [
+      "EFI/UniXNU/Payloads/kernel.macho.adt"
+    ],
+    "live_A_B_arg_removed": true,
+    "boot_args_bytes": 324,
+    "userdata_geometry": {
+      "layout": "apfs-container",
+      "first_lba": 3406336,
+      "last_lba": 59654134,
+      "lba_bytes": 4096,
+      "log_reserve_mib": 0,
+      "source_system_uuid": "84581E99-85BE-4957-AC53-2947E887B3E4"
+    },
+    "kernel_rebuilt": false,
+    "m2v_rebuilt": false,
+    "system_partition_written": false,
+    "new_CI": false,
+    "source_kernel_run": 46309736254,
+    "payload": {
+      "bytes": 268435456,
+      "sha256": "e2725af105bb93044bed0285edf0c609bddf3f1b428060644de4b030fbb4f9ce"
+    },
+    "esp": {
+      "bytes": 838860800,
+      "sha256": "f6496ccd5ca673fd5188fc0122fd4f4ed1bdb08e415eb35e13b2dc0b6ca96c0a"
+    },
+    "kernel_unchanged": true,
+    "all_other_ESP_members_SHA_unchanged": true,
+    "ADT_native_UUID_and_GPU_firmware_unchanged": true,
+    "hardware_verified": false
+  },
+  "flash": {
+    "passed": true,
+    "ESP_only": true,
+    "system_written": false,
+    "GPT_written": false,
+    "sha256": "f6496ccd5ca673fd5188fc0122fd4f4ed1bdb08e415eb35e13b2dc0b6ca96c0a",
+    "bytes": 838860800,
+    "full_readback": true,
+    "fixups": [
+      "dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5",
+      "dyld_shared_cache_arm64e.03,5de63cc,1811981a,f803082a"
+    ],
+    "mac_family_AB_arg_removed": true,
+    "at": "2026-11-29T21:58:00.525190+00:00",
+    "hardware_render_verified": false
+  },
+  "hardware": {
+    "at": "2026-11-29T22:00:19.995581+00:00",
+    "user_observation": "已显示桌面或登录界面",
+    "render_visible_verified_by_user": true,
+    "fixup_pair_restored": true,
+    "mac_family_AB_switch_removed": true,
+    "only_ESP_written": true,
+    "kernel_rebuilt": false,
+    "m2v_rebuilt": false,
+    "system_reflashed": false,
+    "log_verification": "PENDING",
+    "ESP_sha256": "f6496ccd5ca673fd5188fc0122fd4f4ed1bdb08e415eb35e13b2dc0b6ca96c0a"
+  },
+  "source_validation": {
+    "passed": true,
+    "only_board_change": "payload.text_fixups adds5de63cc",
+    "userdata_unchanged": true,
+    "logs": {
+      "b5q-xnu2log-review24-dp-reboot": {
+        "sha256": "2f0d690222d221b8832ea20fabd17fb5516b512153a053f60bc2773fa09b498e",
+        "first_fixup_applied": true,
+        "second_fixup_applied": true,
+        "BGRA_first_frame": true,
+        "WS_fatal_count": 0
+      },
+      "b5q-xnu2log-review25-2": {
+        "sha256": "1c67110e0d7ddb4923588258ecbe341e91ebceb2d7e1fa02423e1da708f9db8f",
+        "first_fixup_applied": true,
+        "second_fixup_applied": false,
+        "BGRA_first_frame": false,
+        "WS_fatal_count": 6
+      }
+    },
+    "hardware_result_pending": true
+  },
+  "regression": {
+    "passed": true,
+    "log_sha256": "4a4fd446e9a2ff6fd783495f7048e65c60c42e246420b605de44a86285825709"
+  }
+}
