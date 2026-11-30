@@ -278,6 +278,20 @@ bool ensureMaximReady(){
  return b5q_usb_typec_init();
 }
 }
+namespace {
+// Called only with the physical MAX77705 bus lock held, by the role owner or
+// the existing battery timer. A new Source request blocks all Sink enables.
+void maintainSinkCharge(bool sourceRequested){
+ B5qMax77705::ChargePolicy policy;
+ const bool ok=B5qMax77705::sinkCharge(*maxim,sourceRequested,policy);
+ static unsigned count;static uint32_t last=~0u;
+ const uint32_t signature=unsigned(ok)|(policy.stage<<1)|(policy.reason<<6)|(uint32_t(policy.after[0])<<8)|(uint32_t(policy.after[1])<<16)|(uint32_t(policy.after[2])<<24);
+ if(policy.changed||signature!=last){
+  last=signature;
+  if(++count<=32||!(count%256))IOLog("B5qBattery: charge-policy ok=%u stage=%u eligible=%u source=%u reason=%u input_ma=%u charge_ma=%u B3=%02x PD0=%02x B7=%02x->%02x B9=%02x->%02x C0=%02x->%02x changed=%u count=%u\n",ok,policy.stage,policy.eligible,sourceRequested,policy.reason,policy.inputMa,policy.chargeMa,policy.details,policy.pd0,policy.before[0],policy.after[0],policy.before[1],policy.after[1],policy.before[2],policy.after[2],policy.changed,count);
+ }
+}
+}
 // Battery and USB share the same physical SE8 engine and lock. Read-only
 // gauge/charger sampling never changes charge policy or clears IRQ status.
 extern "C" bool b5q_battery_snapshot(B5qFuelGauge::Raw *raw,
@@ -285,6 +299,7 @@ extern "C" bool b5q_battery_snapshot(B5qFuelGauge::Raw *raw,
  if(!raw||!cable||!detail||!openMaxim())return false;
  B5qFuelGauge::Raw pending{};B5qMax77705::Cable next{};uint8_t chargerDetail=0;
  IOLockLock(maxim->lock);
+ maintainSinkCharge(otgOn);
  const bool ok=B5qFuelGauge::read([](uint8_t address,uint8_t reg,uint16_t &value){
     return maxim->readWord(address,reg,value);
    },pending)&&B5qMax77705::readCable(*maxim,next)&&maxim->read(0x69,0xb4,chargerDetail);
@@ -324,7 +339,9 @@ extern "C" int b5q_usb_cable_role(void){
 extern "C" bool b5q_usb_otg(bool on){
  if(!ensureMaximReady())return false;IOLockLock(maxim->lock);
  // The caller follows the PDIC power role, independently of Host/Device.
+ if(on)maintainSinkCharge(true);
  const bool ok=B5qMax77705::otg(*maxim,on,[](unsigned us){IODelay(us);});
+ if(ok&&!on)maintainSinkCharge(false);
  if(ok)otgOn=on;uint8_t mode=0,ilim=0,c3=0;maxim->read(0x69,0xb7,mode);maxim->read(0x69,0xb9,ilim);maxim->read(0x69,0xc3,c3);
  IOLockUnlock(maxim->lock);IOLog("qcom-dwc3: Charger69 OTG=%u verified=%u B7=%02x B9=%02x C3=%02x\n",on,ok,mode,ilim,c3);return ok;
 }

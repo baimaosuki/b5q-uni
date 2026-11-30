@@ -1,7 +1,7 @@
 {
   "os_profile": "macos-27.3-26C5035r",
   "xnu_revision": "ac9718fb1af618d5ce8678d0dc6e8a58f252216f",
-  "scope": "Ordered clean git apply --check and apply; not hardware validation",
+  "scope": "Ordered git apply test only; not source generation, compilation or hardware validation",
   "patches": [
     {
       "name": "bcm2837-machine-config.patch",
@@ -685,7 +685,7 @@
     },
     {
       "name": "b5q-native-vm-volume.patch",
-      "sha256": "3bf00474cef0b04acc39ba8e1e3a091ad486ecd869240bc23d7fadc40cfa148c",
+      "sha256": "b2519f4ec6cc90dc65685c9d9adab40194d1a6e3d39796350c2c3d203f6055c1",
       "result": "PASS"
     }
   ],

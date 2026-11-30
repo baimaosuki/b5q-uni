@@ -1,0 +1,159 @@
+{
+  "status": "HOST_VERIFIED_PENDING_HARDWARE",
+  "hardware_verified": false,
+  "at": "2026-11-30T12:50:16.358079+00:00",
+  "base_commit": "0e4c56ca7657e14b8714138580ed87ccccdae53d",
+  "scope": [
+    "UniXNU-b5q/package/B5qDpDpuResources.h",
+    "UniXNU-b5q/package/B5qDpLink.cpp",
+    "UniXNU-b5q/package/B5qMax77705.h",
+    "UniXNU-b5q/package/B5qUsbBoard.cpp",
+    "UniXNU-b5q/package/B5qUsbHostEvent.h",
+    "UniXNU-b5q/package/QcomDwc3.cpp",
+    "UniXNU-b5q/patches/xnu/b5q-native-vm-volume.patch",
+    "UniXNU-b5q/reports/xnu-patch-application.json",
+    "UniXNU-b5q/scripts/b5q_video.py",
+    "scripts/b5q-install/pre-ci-mainline.py",
+    "scripts/b5q-install/test-review25-3-2.py",
+    "scripts/b5q-install/test-review25-3-4.py",
+    "scripts/b5q-install/audit-review25-3-4-video.py",
+    "tests/b5q-ufs/test-v24-usb.cpp",
+    "tests/b5q-ufs/test-v33d-review4.py",
+    "UniXNU-b5q/reports/review25-3-4-video-memory.md",
+    "UniXNU-b5q/porting.toml",
+    "UniXNU-b5q/reports/review25-3-4-source-audit.json"
+  ],
+  "source_sha256": {
+    "UniXNU-b5q/package/B5qDpDpuResources.h": "e43dbc5324d2614848f458795c057caab040880e72e41d91ff4e550fd69f658f",
+    "UniXNU-b5q/package/B5qDpLink.cpp": "81f78c2cd3d52a7986fc6b565a2412f2124b68907df56a9e9be9ce976520e873",
+    "UniXNU-b5q/package/B5qMax77705.h": "6fc94b21ccb644961173ad769f88557b3e8059e20715a43cb719b3f43b56972a",
+    "UniXNU-b5q/package/B5qUsbBoard.cpp": "b32d303bbbcbe892d05b7b4732d38d8cef85a8ceee1bf54d9f5248baefd8c929",
+    "UniXNU-b5q/package/B5qUsbHostEvent.h": "4a759978015aea1e3a003acb20e9e71d2dd24db859b1535295741b1885948fcc",
+    "UniXNU-b5q/package/QcomDwc3.cpp": "90d7575a2df43532be8121d8706a312d6bcda35a56560d95fc78d395385f9b60",
+    "UniXNU-b5q/patches/xnu/b5q-native-vm-volume.patch": "b2519f4ec6cc90dc65685c9d9adab40194d1a6e3d39796350c2c3d203f6055c1",
+    "UniXNU-b5q/reports/xnu-patch-application.json": "8e0211d57f897028e939acfc034eeefeb844aced6ee6c4a5b1c638521413f615",
+    "UniXNU-b5q/scripts/b5q_video.py": "201c43daa300d158ffcf282645e2fa0c37089d3117569f9f1c5f1d9dd03e80e5",
+    "scripts/b5q-install/pre-ci-mainline.py": "24a291d202639f257422a59987bbe4bc252195962d9e8991fbae63a20894d6fd",
+    "scripts/b5q-install/test-review25-3-2.py": "4696a0fb716bcfc0f63bbe7ae6a35fc7cb6bfed94dc9d933e43acf0f38f5c9d3",
+    "scripts/b5q-install/test-review25-3-4.py": "b31546b821e124cbb391fc9f37f54aa3117578c79a48c7650dfc11139e58bcc5",
+    "scripts/b5q-install/audit-review25-3-4-video.py": "b127658c6c8c044dff585c53bd5edc74f427d7710f49e8ca45e48d3522fd43d1",
+    "tests/b5q-ufs/test-v24-usb.cpp": "6c27b828955bac42953e2d396c6ac6e75d7b3451b22fdd3b1a37dd2b84a76e14",
+    "tests/b5q-ufs/test-v33d-review4.py": "bed7aeeda8f8f7c1315461d172289530e2c495aa9f80549c67948297d6aefa68",
+    "UniXNU-b5q/reports/review25-3-4-video-memory.md": "22d1f19f47dd8c34a7d0c5aa01d34401786e2c306401ebcb9f847b6bd4b8750a",
+    "UniXNU-b5q/porting.toml": "0b3a84269c3704198deb77300164bfaa860732f3afe39aeb74fb88f2739ce72f"
+  },
+  "evidence_sha256": {
+    "logs/b5q-xnu2log-review25-3-4/XNU2LOG.txt": "32de0d0b0c1fbceca67b696c892d09debe175361e740c6b793232b717a8d8762",
+    "logs/b5q-ssh-review25-3-3/log-index.json": "ece5a0052cedd6afc21bc9cdcd56b10710c3ed75679527c223205aa98e84125a",
+    "b5q-runtime.fdt": "74aaf1524d9aca9b8e01c1854fbfcdaf6060f189f3f37db00196d866e3d57be6",
+    "artifacts/b5q-runtime-v24-work/samsung-source/max77705_charger.c": "f3c980d9f14548983ce8e97fc0a5b306d7900c6d0e4eab3d6e8d7787e18e9f35",
+    "artifacts/b5q-runtime-v24-work/samsung-source/max77705_charger.h": "181a74c910b0b7819346a215aa4bb2b9c72da152867b160e10af14adb7cd8eb5",
+    "artifacts/b5q-runtime-v24-work/samsung-source/max77705.h": "2ccd9413496884c31bde2326a61d4093e6f6c71b1b448024e6e29f1143877e88",
+    "artifacts/b5q-review24-local/stock-source/core.c": "388425c921281016eaf0a68d71f1124abf46f4750d14b1636ee9c0cb6c1a3a91",
+    "artifacts/b5q-review24-local/stock-source/core.h": "6f57d63cdfd0fe6f687bfd928ab34b9836e413df9632a2c1739966eb5cd060db",
+    "artifacts/b5q-review20-local/reference/dwc3-core.c": "74bb63d884584f0d6f7a45724ba022ba461d48b46afa05ca7a0024d83fbd1c2e",
+    "artifacts/b5q-review20-local/reference/dwc3-core.h": "a68158690b09c2b6f117b214b6c5caf7bd7048db1d4aca68f4654cfd78638e9c",
+    "artifacts/b5q-p5-work/source-extra/qcom/opensource/display-drivers/msm/sde/sde_hw_ctl.c": "bc3b3322210c44bc1139af30fd69976507e6f23ea58b3bb9b26565f76aeb2b71",
+    "artifacts/b5q-p5-work/source-extra/qcom/opensource/display-drivers/msm/sde/sde_hw_lm.c": "2e85b966c12d1628a59d23ffcf81237a642e81ac85ce456de7f98ee6396469aa",
+    "artifacts/b5q-p5-work/source-extra/qcom/opensource/display-drivers/msm/sde/sde_hw_sspp.c": "f4458bbd38a8da2d500abd427182bb9cd7c1617d80c4e90ef146d9be61cec75a"
+  },
+  "checks": {
+    "mainline-local-gates.json": {
+      "path": "artifacts/b5q-review25-3-4-local/mainline-local-gates.json",
+      "sha256": "e78f1469f4af6e1d498a3ba89a47e63d2c77d6ce68622c5141b0d66833c098eb"
+    },
+    "media-target.json": {
+      "path": "artifacts/b5q-review25-3-4-local/media-target.json",
+      "sha256": "848c56106cb090558273bf422dfa5b5e32b3316e7a1a7602da76181eb06565e3"
+    },
+    "dp-target.json": {
+      "path": "artifacts/b5q-review25-3-4-local/dp-target.json",
+      "sha256": "d9cfc75e13fa3baa6d9bd6885aac05fac59e35910b9a2d2673ca9c35c8449b27"
+    },
+    "media-target.log": {
+      "path": "artifacts/b5q-review25-3-4-local/media-target.log",
+      "sha256": "9a17002cddfa3dbd02e2ecb1f4bfa806af503d74af328d9d4029edc1687820ae"
+    },
+    "dp-target.log": {
+      "path": "artifacts/b5q-review25-3-4-local/dp-target.log",
+      "sha256": "27d4a680ce5ce44cec0ad15951e5970dcd0436dd13760ea2b1e5226bcac2a90d"
+    },
+    "vm-target.log": {
+      "path": "artifacts/b5q-review25-3-4-local/vm-target.log",
+      "sha256": "fa425be15e6c0f4d1fb014f1361551dc101d64acf2aecd579392b05d82662d3a"
+    },
+    "media-closure.json": {
+      "path": "artifacts/b5q-review25-3-4-local/media-closure.json",
+      "sha256": "92a493a6ac953f5502bd612397e37fdb6596d14c0f7538383aa6f3ef373512f2"
+    },
+    "media-DP-PAC.json": {
+      "path": "artifacts/b5q-review25-3-4-local/media-DP-PAC.json",
+      "sha256": "2e06db2ec5fd4816ee50db39dfaa71e6a54a5f6855507d0bb31f3d18b72fa1c7"
+    },
+    "protected-inputs.json": {
+      "path": "artifacts/b5q-review25-3-4-local/protected-inputs.json",
+      "sha256": "636340661e215dddac7b4ff94cd994bf9dbd9b37c8aae9ec7ac510a3f42e2540"
+    },
+    "xnu-patches.json": {
+      "path": "artifacts/b5q-review25-3-4-local/xnu-patches.json",
+      "sha256": "8e0211d57f897028e939acfc034eeefeb844aced6ee6c4a5b1c638521413f615"
+    },
+    "review25-3-4-tests.json": {
+      "path": "artifacts/b5q-review25-3-4-local/review25-3-4-tests.json",
+      "sha256": "58b074b4a686c22866c79cb5c44668dc62eeeef929c6dc8037351f405bd70ace"
+    },
+    "vm-target/report.json": {
+      "path": "artifacts/b5q-review25-3-4-local/vm-target/report.json",
+      "sha256": "8ccaa847be7e5a15714c433ec61f3391070fa9b997f5cffef4c6ddc7c18a1ad1"
+    },
+    "vm-target/diagnostic-report.json": {
+      "path": "artifacts/b5q-review25-3-4-local/vm-target/diagnostic-report.json",
+      "sha256": "1b65a9b2095d351c755579a248e175241db0d1572b39608eacfa33d82df2a0dd"
+    },
+    "video-memory-ledger.json": {
+      "path": "artifacts/b5q-review25-3-4-local/video-memory-ledger.json",
+      "sha256": "5383dabf3acb9879d6caef0d1ca79c9f9c307b8148e347ba396a2dcc63f73662"
+    }
+  },
+  "host_checks": "65/65",
+  "XNU_patch_checks": "137/137 clean ordered apply/check",
+  "arm64e_warnings": 0,
+  "kernel_argument_bytes": 324,
+  "board_and_bootpolicy_unchanged": true,
+  "audio_backlight_IR1_preserved": true,
+  "normal_system_services_preserved": true,
+  "fixes": {
+    "charging": "MAX77705 Sink charge enable,BC/CC-qualified500/1500mA input and500/1500mA charge;PD0nonzero not authorization;masked preserving writes/readback/role rechecks;CHG cleared beforeSourceOTG",
+    "VM": "conditionalclearnoswap only validatedDataafterfirmlink;realNOSWAP branch andcreatefilefail/success boundedlogs",
+    "DP": "sourceaudit no proven safe vacancy override;all resource masks andraw causes captured;firsttrained20x4 true fromnewpersistentconsole",
+    "USB": "DT/coreauditnoevidencefornewMMIOwrites;firstAddress/Configure/Evaluateinputcontexts fromactualcommandCompletionTRB;8byteDeviceDescriptor fromactualTD,loaderqualifiedRAMonly",
+    "VT": "unknownmessagefirst16FourCC+parameterkeys/types/sizes;actual per-buffer required sizes/fwminimum/bitdepth/stage beforeCAPTURE"
+  },
+  "limitations": {
+    "DP": "dpu-choose not claimed fixed;no arbitrary reclaimofretainedconfig orprimaryDPUwrites",
+    "swap": "DataNOSWAPactualflagnotpresentinoldlogs;conditionalclearandnewlogsverifyhypothesis;whyapfs_boot_utilskipsVMroleunknown;do_not_changeEntry36",
+    "charging": "hardwarepositivecurrentandstate<=2notyetverified;existingautonomousprotectionsretained",
+    "tile": "exactunknownprotocolneedsliveprobe;no guessedTileSessionhandler",
+    "video": "128MiB unchanged;256MiBinsufficient;minimum10bitmodel326.066MiBwithDPB,fw_min4assumed;actualfwminimum/stageandliveEFIextentsneededbeforefirmwareexpansion",
+    "target": "actual fullBSDswapfileTU+exactVMhelper/logger compiledlocally;fullosfmkTU firstgeneratedMIG/typeenvironmenterrors retained in vm-target/full-swap-target.json;nativeCI mustcompilefullTU"
+  },
+  "hardware_log_correction": {
+    "trained_success_line": 64284,
+    "detail_line": 64285,
+    "dpu_choose_failure_line": 64286,
+    "SSH_previous": "LaterCRfailureonlywasincomplete;newpersistentlogprovesfirsttrainingworks"
+  },
+  "no_UEFI_changes": true,
+  "firmware_reuse": true,
+  "minimal_rebuild": [
+    "XNU vfs_syscalls/vm_compressor_backing_file/vm_compressor_backing_store andrequiredcoredependencies",
+    "boardUSB/charging/DP/mediaobjects+kernel link",
+    "payload+ESP"
+  ],
+  "reuse": [
+    "GPUaddon",
+    "UEFIfirmware",
+    "Entry36nativeSystemData"
+  ],
+  "device_write_scope": "/dev/block/sda29 only;no reboot;full800MiBreadback"
+}

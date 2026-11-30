@@ -121,6 +121,26 @@ void QcomIrisDeviceRelease(QcomIrisBuffer *b) {
         '                    b5q_video_pool_log(input?"OUTPUT-before":"CAPTURE-before",m->id,m->width,m->height,need,4096,0);\n                    const int allocation=QcomIrisDeviceMap(memory,0,need,&slot.map);\n                    b5q_video_pool_log(input?"OUTPUT-after":"CAPTURE-after",m->id,m->width,m->height,need,4096,allocation,allocation!=0);\n                    if(allocation)r=Enomem;', 'session pool pressure before/after')
     media=replace(media,'        m->used = false;',
         '        b5q_video_pool_log("session-closed",m->id,m->width,m->height,0,4096,0,true);\n        m->used = false;', 'pool watermark after all session mappings return')
+    requirements=r'''void b5qVideoRequirements(Media *m){
+    static unsigned count;const unsigned n=++count;if(n>16&&n%256)return;
+    const auto &is=m->iris;
+    struct qcom_iris_buffer_query q={};q.codec=is.codec;q.src_width=is.src_width;q.src_height=is.src_height;
+    q.dst_width=is.dst_width;q.dst_height=is.dst_height;q.crop_width=m->width;q.crop_height=m->height;
+    q.fw_min_count=is.fw_min_count;q.output_min_count=is.output_min_count;q.num_vpp_pipe=is.num_vpp_pipe;
+    q.ten_bit=(m->info.bit_depth&0xffff)==10;q.max_mbpf=(8192*4352)/256;q.stage=is.caps[QcomIrisCapStage].value;
+    uint64_t internal=0;
+    const unsigned types[]={QcomIrisBufBin,QcomIrisBufComv,QcomIrisBufNonComv,QcomIrisBufLine,QcomIrisBufPersist,QcomIrisBufDpb};
+    for(unsigned type:types){
+        const unsigned bytes=qcom_iris_buffer_size(&q,static_cast<qcom_iris_buffer>(type)),amount=qcom_iris_buffer_count(&q,static_cast<qcom_iris_buffer>(type));
+        const uint64_t rounded=(uint64_t(bytes)+4095)&~4095ull;internal+=rounded*amount;
+        IOLog("B5qVideo: requirement session=%u wxh=%ux%u type=%u requested=%u rounded=%llu count=%u\n",m->id,m->width,m->height,type,bytes,rounded,amount);
+    }
+    IOLog("B5qVideo: requirement-total session=%u fw_min=%u output_min=%u ten_bit=%u pipes=%u internal=%llu output_plane=%u capture_plane=%u stage=%u\n",m->id,is.fw_min_count,is.output_min_count,q.ten_bit,is.num_vpp_pipe,internal,qcom_iris_buffer_size(&q,QcomIrisBufInput),qcom_iris_buffer_size(&q,QcomIrisBufOutput),q.stage);
+}
+'''
+    media=replace(media,'uint32_t outputBytes(const Media *m) {',requirements+'\nuint32_t outputBytes(const Media *m) {','exact future firmware minimum and buffer requirement ledger')
+    media=replace(media,'case IocGFmt: r = size >= sizeof(V4l2Format) ? getFormat(m, static_cast<V4l2Format *>(payload)) : Einval; break;',
+        'case IocGFmt: r = size >= sizeof(V4l2Format) ? getFormat(m, static_cast<V4l2Format *>(payload)) : Einval;if(!r&&m->haveInfo)b5qVideoRequirements(m);break;', 'capture requirements before any failing capture queue allocation')
     (out/'IrisMedia.cpp').write_text(media)
     host=(iris/'kernel/VtHost.cpp').read_text()
     host=replace(host,'#include <IOKit/IOUserClient.h>',
@@ -167,6 +187,25 @@ void failOutstanding(Session *s,int32_t error){
         '            if(allocationError){answerAllFrames(s,allocationError);IOLog("B5qVideo: session=%u wxh=%ux%u allocation-error=%d pending-replies-cleared=1\\n",s->v4l2,s->width,s->height,allocationError);}\n            if (finish) replyStatus(s->client,h,allocationError);', 'dfin and residual frames get explicit allocation error')
     host=replace(host,'            if (!s->captureStreaming) setUpCapture(s);',
         '            if(!s->captureStreaming&&!setUpCapture(s))s->allocationError=-12904;', 'capture setup map/query/stream errors cannot hang guest')
+    unknown=r'''void b5qUnknownMessage(const Header &h,const uint8_t *message,uint32_t bytes){
+    static uint32_t count;
+    const uint32_t n=__atomic_add_fetch(&count,1,__ATOMIC_RELAXED);
+    if(n>16)return;
+    auto printable=[](uint32_t value,char out[5]){for(unsigned i=0;i<4;i++){unsigned c=(value>>(24-8*i))&255;out[i]=c>=32&&c<127?char(c):'?';}out[4]=0;};
+    char type[5];printable(h.type,type);
+    IOLog("B5qVideo: unknown-message type=%s hex=%08x flags=%x bytes=%u count=%u\n",type,h.type,h.flags,bytes,n);
+    if(!message||bytes<HeaderBytes)return;
+    const uint8_t *at=message,*end=message+bytes;Atom atom;unsigned parameters=0;
+    while(next(at,end,atom)&&parameters<16){
+        if(atom.type!=cc("para")||atom.size<8)continue;
+        char key[5],kind[5];printable(be32(atom.body),key);printable(be32(atom.body+4),kind);
+        IOLog("B5qVideo: unknown-parameter key=%s type=%s bytes=%u\n",key,kind,atom.size-8);++parameters;
+    }
+}
+'''
+    host=replace(host,'void failed(uint32_t stage, int32_t value) {',unknown+'\nvoid failed(uint32_t stage, int32_t value) {','bounded unknown VT message metadata')
+    host=replace(host,'        vt_host_unknown = vt_host_unknown + 1;',
+        '        b5qUnknownMessage(h,m,n);\n        vt_host_unknown = vt_host_unknown + 1;', 'unknown decoder/tile message first16')
     (out/'VtHost.cpp').write_text(host)
     header=(iris/'include/QcomIrisDevice.h').read_text()
     header=replace(header,'    IOMemoryMap *map;','    IOMemoryMap *map;\n    uint64_t clientBytes; /* bounded client plane length, distinct from rounded pool extent */','logical bounds')

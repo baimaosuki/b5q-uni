@@ -33,7 +33,7 @@ int main(){
  {Smmu x;x.regs[0x804]=0x80001234;B5qUsbSmmu::Plan q;assert(!B5qUsbSmmu::plan([&](unsigned o){return x.read(o);},q));}
  {Smmu x;B5qUsbSmmu::Plan q;auto r=[&](unsigned o){return x.read(o);};assert(B5qUsbSmmu::plan(r,q));x.regs[0x1018]=0x1f000;assert(!B5qUsbSmmu::install(r,[&](unsigned o,uint32_t v){x.write(o,v);},[]{},[](unsigned){},q,0x8c0001000));assert(x.writes.empty());}
  {Smmu x;B5qUsbSmmu::Plan q;auto r=[&](unsigned o){return x.read(o);};assert(B5qUsbSmmu::plan(r,q));x.regs[0x87f4]=1;assert(!B5qUsbSmmu::install(r,[&](unsigned o,uint32_t v){x.write(o,v);},[]{},[](unsigned){},q,0x8c0001000));assert(x.regs[0x804]==0);}
- for(auto pair:std::vector<std::pair<unsigned,unsigned>>{{0,10},{4,14},{5,15},{8,10},{12,14},{13,14},{10,10},{14,14},{15,15}}){
+ for(auto pair:std::vector<std::pair<unsigned,unsigned>>{{0,10},{4,14},{5,14},{8,10},{12,14},{13,14},{10,10},{14,14},{15,14}}){
   Pmic x;x.regs[0xb7]=0x80|pair.first;unsigned waited=0;assert(B5qMax77705::otg(x,true,[&](unsigned n){waited+=n;}));
   assert((x.regs[0xb7]&15)==pair.second&&(x.regs[0xb7]&0xf0)==0x80&&x.regs[0xc3]==0x60&&(x.regs[0xb9]&0xc0)==0x40);
   assert(waited==((pair.first==8||pair.first==12||pair.first==13)?1000u:0u));
@@ -45,6 +45,6 @@ int main(){
  assert((B5qMax77705::Cable{0x82,0,0x80,0,true}.role()==2));
  assert((B5qMax77705::Cable{0x81,0,0x80,0,true}.role()==2));
  assert((B5qMax77705::Cable{0x82,2,0x80,0,true}.role()==0));
- {B5qUsbIrq::Window w;for(unsigned n=0;n<8192;n++)assert(!w.observe(100,1000));assert(w.observe(100,1000));assert(!w.observe(1100,1000));}
+ {B5qUsbIrq::Window w;for(unsigned n=0;n<B5qUsbIrq::Window::limit;n++)assert(!w.observe(100,1000));assert(w.observe(100,1000));assert(!w.observe(1100,1000));}
  puts("PASS production CBAR planner/install:display+slot0+bypass isolated,existingSID/full/race/TLBtimeout negatives;max77705state/readback/rails;IRQtimewindow");
 }

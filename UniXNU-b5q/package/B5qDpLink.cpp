@@ -355,7 +355,16 @@ struct Owner {
   if(!initialized){void *handle=OSMetaClass::preModLoad(g_kernel_kmod_info.name);
    if(!handle)return failure("static-init");b5q_dp_display_static_init();if(OSMetaClass::postModLoad(handle))return failure("static-init");initialized=true;}
   B5qDp::DpuResources r;r.inspect([&](unsigned off){return io.read(Block::Dpu,off);});
-  if(!r.choose(m.width))return failure("dpu-choose");
+  if(!r.choose(m.width)){
+   static unsigned failures;const unsigned n=++failures;
+   if(n<=4||!(n%128)){
+    IOLog("B5qDP: dpu-busy dpBusy=%u usedCtl=%02x usedLm=%02x usedPipe=%03x usedPp=%02x usedMerge=%x count=%u read-again=1\n",r.dpBusy,r.mask(r.usedCtl),r.mask(r.usedLm),r.mask(r.usedPipe),r.mask(r.usedPp),r.mask(r.usedMerge),n);
+    r.dump([&](unsigned off){return io.read(Block::Dpu,off);},[](const char *kind,unsigned index,uint32_t a,uint32_t b,uint32_t c,uint32_t d){
+     IOLog("B5qDP: dpu-busy-raw kind=%s index=%u raw=%08x:%08x:%08x:%08x\n",kind,index,a,b,c,d);
+    });
+   }
+   return failure("dpu-choose");
+  }
   IOLog("B5qDP: dpu-resources ctl=%u lm0=%u lm1=%u pipe0=%u pipe1=%u count=%u\n",
     r.ctl,r.lm[0],r.lm[1],r.pipe[0],r.pipe[1],r.count);
   if(slot>dma.PoolBytes/2)return failure("pool-slot");

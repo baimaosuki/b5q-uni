@@ -28,12 +28,12 @@ names = [
     'media-producer', 'media-firmware', 'audio-math', 'audio-queue', 'audio-tdm',
     'audio-lifecycle', 'tfa9878', 'tfa-container', 'video-pool', 'wifi-platform',
     'wifi-diagnostics', 'wcn-power', 'ath11k-qca6490', 'read-status', 'compiler-auth-metadata',
-    'dp-training', 'dp-session', 'dp-phy', 'dp-clock', 'dp-controller', 'dp-native-pipeline',
+    'dp-dpu-resources', 'dp-dpu', 'dp-training', 'dp-session', 'dp-phy', 'dp-clock', 'dp-controller', 'dp-native-pipeline',
     'gmu-archive-index', 'gpu-adt-preservation', 'inner-only', 'unified-apfs-layout',
 ]
 commands = [('hardware-' + n, [sys.executable, R / 'tests/b5q-ufs' / ('test-' + n + '.py')]) for n in names]
 commands += [(n, [sys.executable, R / 'scripts/b5q-install' / ('test-' + n + '.py')]) for n in
-             ['mainline-alignment', 'mainline-native-packaging', 'mainline-shared', 'mainline-closeout', 'mainline-ci-handoff', 'native-launchd-policy', 'm2v-upstream', 'm2v-mesa-memory', 'mesa-prefix', 'review29', 'review25-3-2', 'review25-3-3']]
+             ['mainline-alignment', 'mainline-native-packaging', 'mainline-shared', 'mainline-closeout', 'mainline-ci-handoff', 'native-launchd-policy', 'm2v-upstream', 'm2v-mesa-memory', 'mesa-prefix', 'review29', 'review25-3-2', 'review25-3-3', 'review25-3-4']]
 
 def snapshot():
     roots = [R / 'UniXNU-b5q/package', R / 'UniXNU-b5q/scripts', R / 'UniXNU-b5q/patches',

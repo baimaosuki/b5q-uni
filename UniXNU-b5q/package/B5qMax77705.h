@@ -106,6 +106,63 @@ template<class Io> bool update(Io &io,uint8_t reg,uint8_t mask,uint8_t value){
  const uint8_t next=(old&~mask)|(value&mask);
  return (old==next||io.write(charger,reg,next))&&io.read(charger,reg,check)&&check==next;
 }
+// Samsung BC_STATUS ChgTyp[1:0]: SDP1/CDP2/DCP3; CC_STATUS0
+// CCIStat[5:4]:1=default,2=1.5A,3=3A. PD_STATUS0 is a message ID,
+// not a negotiated current contract: nonzero never authorizes more current.
+struct ChargePolicy {
+ unsigned stage=0,inputMa=500,chargeMa=500,reason=0;
+ uint8_t before[3]={255,255,255},after[3]={255,255,255},details=255,pd0=255;
+ bool changed=false,eligible=false;
+};
+inline unsigned sinkInputMa(const Cable &c,unsigned &reason){
+ const unsigned cc=(c.cc0>>4)&3,bc=c.bc&3;
+ if(cc>=2){reason=1;return 1500;}
+ if(bc==2||bc==3){reason=2;return 1500;}
+ reason=0;return 500;
+}
+template<class Io>bool sinkCharge(Io &io,bool sourceRequested,ChargePolicy &s){
+ s={};Cable cable;
+ s.stage=1;
+ if(!readCable(io,cable)||!io.read(charger,0xb3,s.details)||!io.read(muic,0x0c,s.pd0))return false;
+ const uint8_t regs[]={0xb7,0xb9,0xc0};
+ for(unsigned i=0;i<3;i++)if(!io.read(charger,regs[i],s.before[i]))return false;
+ for(unsigned i=0;i<3;i++)s.after[i]=s.before[i];
+ const unsigned mode=s.before[0]&15;
+ const bool sink=!sourceRequested&&cable.power()==1&&!cable.water()&&
+                  (cable.bc&0x80)&&((s.details>>5)&3)==3;
+ // Touch only normal BUCK/CHG modes; never convert UNO/boost/OTG into charging.
+ if(!sink){
+  if(mode==5){s.stage=2;s.changed=true;return update(io,0xb7,15,4)&&io.read(charger,0xb7,s.after[0]);}
+  s.stage=8;return true;
+ }
+ if(mode!=0&&mode!=4&&mode!=5){s.stage=8;return true;}
+ s.eligible=true;s.inputMa=sinkInputMa(cable,s.reason);s.chargeMa=s.inputMa;
+ // Configure current before enabling CHG. Revalidate CC/CHGIN before each
+ // write, not just the initial snapshot: hardware role changes asynchronously.
+ auto stillSink=[&](){Cable live;uint8_t d=0,m=0;
+  return !sourceRequested&&readCable(io,live)&&live.power()==1&&!live.water()&&
+   live.cc0==cable.cc0&&live.pd==cable.pd&&live.bc==cable.bc&&
+   io.read(charger,0xb3,d)&&((d>>5)&3)==3&&io.read(charger,0xb7,m)&&
+   ((m&15)==0||(m&15)==4||(m&15)==5);};
+ const uint8_t values[]={5,uint8_t(s.chargeMa/50),uint8_t(s.inputMa/25-1)};
+ const uint8_t masks[]={15,0x3f,0x7f};
+ const unsigned order[]={2,1,0};
+ for(unsigned index:order){
+  s.stage=3+index;
+  if(!stillSink()){uint8_t current=0;if(io.read(charger,0xb7,current)&&(current&15)==5)update(io,0xb7,1,0);return false;}
+  const uint8_t wanted=(s.before[index]&~masks[index])|(values[index]&masks[index]);
+  if(s.before[index]!=wanted)s.changed=true;
+  if(!update(io,regs[index],masks[index],values[index])||!io.read(charger,regs[index],s.after[index])){
+   // Fail closed. Only the CHG bit is removed, leaving any new OTG mode intact.
+   uint8_t modeNow=0;if(io.read(charger,0xb7,modeNow)&&(modeNow&15)==5)update(io,0xb7,1,0);
+   return false;
+  }
+ }
+ // Check the hardware role once more after readback. CC can change during
+ // an I2C transaction; remove CHG if the final snapshot is no longer Sink.
+ if(!stillSink()){uint8_t current=0;if(io.read(charger,0xb7,current)&&(current&15)==5)update(io,0xb7,1,0);return false;}
+ s.stage=7;return true;
+}
 template<class Io,class Delay> bool otg(Io &io,bool on,Delay delay){
  uint8_t mode=0,ok=0;if(!io.read(charger,0xb7,mode))return false;
  if(!on){
@@ -113,6 +170,7 @@ template<class Io,class Delay> bool otg(Io &io,bool on,Delay delay){
   return update(io,0xbd,0x0c,0x0c)&&update(io,0xb7,15,next);
  }
  if(!io.read(charger,0xb2,ok) || !(ok&4) || (ok&0x20))return false;
+ if((mode&15)==5||(mode&15)==15){if(!update(io,0xb7,1,0))return false;mode&=~1u;}
  if(!update(io,0xbd,0x0c,0x0c)||!update(io,0xb9,0xc0,0x40)||!update(io,0xc2,0x7f,0))return false;
  unsigned m=mode&15,next=0;
  switch(m){case 0:next=10;break;case 4:next=14;break;case 5:next=15;break;

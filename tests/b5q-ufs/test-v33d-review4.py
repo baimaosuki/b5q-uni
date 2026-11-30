@@ -53,6 +53,7 @@ void IOSleep(unsigned n){ms+=n;unsigned at=++waits;if(releaseAfter&&at==releaseA
 void IODelay(unsigned){}void IOLockLock(std::mutex*m){m->lock();}void IOLockUnlock(std::mutex*m){m->unlock();}
 uint64_t mach_absolute_time(){return ms*1000000;}void absolutetime_to_nanoseconds(uint64_t t,uint64_t *n){*n=t;}
 void IOLog(const char*,...){}
+MAINTAIN
 OPEN
 INIT
 ENSURE
@@ -74,7 +75,7 @@ int main(){
  failOpen=false;ms+=1001;assert(b5q_usb_cable_state(&cable)&&maximReady&&opens==before+2);assert(b5q_usb_otg(true));
  reset();assert(!lives);
  puts("PASS production MAXIM recovery:concurrent1.2sSE8open,6sboundedtimeout,latebusready auto-recovers cable andOTG; failedopen returnsstate0,1sthrottle and retry succeed");}
-'''.replace('OPEN',f(board,'bool openMaxim(')).replace('INIT',f(board,'extern "C" bool b5q_usb_typec_init(')).replace('ENSURE',f(board,'bool ensureMaximReady(')).replace('CABLE',f(board,'extern "C" bool b5q_usb_cable_state(')).replace('\nOTG\n','\n'+f(board,'extern "C" bool b5q_usb_otg(')+'\n'))
+'''.replace('MAINTAIN',f(board,'void maintainSinkCharge(')).replace('OPEN',f(board,'bool openMaxim(')).replace('INIT',f(board,'extern "C" bool b5q_usb_typec_init(')).replace('ENSURE',f(board,'bool ensureMaximReady(')).replace('CABLE',f(board,'extern "C" bool b5q_usb_cable_state(')).replace('\nOTG\n','\n'+f(board,'extern "C" bool b5q_usb_otg(')+'\n'))
 q=(P/'QcomDwc3.cpp').read_text();role=f(q,'bool setCoreRole(');restore=f(q,'void restoreHostGlobals() {')
 run('core-only-reset',base+r'''
 constexpr int kRoleHost=2,kRoleDevice=1;bool gDeviceStackAllowed=false;int gCoreRole=1;

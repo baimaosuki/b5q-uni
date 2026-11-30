@@ -63,6 +63,25 @@ struct DpuResources {
   }
   for(unsigned m=0;m<mixers;m++)usedLm[m]=usedLm[m]||usedPp[m];
  }
+ template<unsigned N>static unsigned mask(const bool (&values)[N]){unsigned bits=0;for(unsigned i=0;i<N;i++)if(values[i])bits|=1u<<i;return bits;}
+ // Re-read only on a bounded failure path. Retained size/flush state is
+ // still reserved until a hardware snapshot proves a safe ownership rule.
+ template<class Read,class Emit>void dump(Read read,Emit emit)const{
+  emit("mask",0,dpBusy,mask(usedCtl),mask(usedLm),mask(usedPipe));
+  emit("mask-extra",0,mask(usedPp),mask(usedMerge),ctl,count);
+  for(unsigned c=0;c<ctls;c++){
+   emit("ctl",c,read(ctlBase[c]+0xf4),read(ctlBase[c]+0xfc),read(ctlBase[c]+0x14),read(ctlBase[c]+0x64));
+   emit("ctl-state",c,read(ctlBase[c]+0x18),read(ctlBase[c]+0xe4),usedCtl[c],ctlBase[c]);
+   for(unsigned m=0;m<mixers;m++)for(unsigned e=0;e<5;e++){
+    const unsigned off=layer(c,m,e);const uint32_t value=read(off);
+    if(value)emit("ctl-layer",c,m,e,off,value);
+   }
+  }
+  for(unsigned m=0;m<mixers;m++)emit("lm",m,lmBase[m],read(lmBase[m]+4),usedLm[m],usedPp[m]);
+  for(unsigned p=0;p<pipes;p++)emit("pipe",p,pipeBase[p],read(pipeBase[p]),read(pipeBase[p]+0x16c),usedPipe[p]);
+  for(unsigned i=0;i<3;i++)emit("merge",i,mergeBase[i],read(mergeBase[i]+4),usedMerge[i],0);
+  for(unsigned i=0;i<4;i++)emit("intf",i,0x35000+i*0x1000,read(0x35000+i*0x1000),read(0x3525c+i*0x1000),0);
+ }
  bool choose(unsigned width){
   ctl=ctls;lm[0]=lm[1]=mixers;pipe[0]=pipe[1]=pipes;count=0;
   if(dpBusy||!width||width>5120)return false;

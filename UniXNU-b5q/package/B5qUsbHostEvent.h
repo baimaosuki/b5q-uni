@@ -85,6 +85,35 @@ bool interrupter(unsigned runtime,unsigned index,unsigned windowBytes,Read32 rea
     return true;
 }
 
+// Command Completion points back to the submitted Address/Configure command.
+// Read only its validated Input Context; never use a fixed previous-boot PA.
+struct InputContext {uint64_t command=0,address=0,control[2]{},slot[2]{},ep0[2]{};unsigned type=0;};
+template<class Read>bool inputContext(uint64_t command,unsigned stride,unsigned slot,Read read,InputContext &out){
+ out={};if(!command||(command&15u)||command>UINT64_MAX-16u||(stride!=32&&stride!=64)||slot<2||slot>255)return false;
+ uint64_t address=0,word=0;if(!read(command,address)||!read(command+8,word))return false;
+ const unsigned type=unsigned(word>>42)&63u;
+ if((type!=11&&type!=12&&type!=13)||unsigned(word>>56)!=slot||!address||(address&63u)||address>UINT64_MAX-2u*stride-16u)return false;
+ out.command=command;out.address=address;out.type=type;
+ return read(address,out.control[0])&&read(address+8,out.control[1])&&
+  read(address+stride,out.slot[0])&&read(address+stride+8,out.slot[1])&&
+  read(address+2u*stride,out.ep0[0])&&read(address+2u*stride+8,out.ep0[1]);
+}
+struct Descriptor8 {uint64_t address=0,value=0,setup=0;};
+template<class Read>bool descriptor8(const Event &e,Read read,Descriptor8 &out){
+ out={};if(e.type!=32||e.slot<2||e.endpoint!=1||!e.parameter||(e.parameter&15u))return false;
+ for(unsigned back=0;back<3;back++){
+  if(e.parameter<uint64_t(back)*16u)continue;
+  const uint64_t setup=e.parameter-uint64_t(back)*16u;if(setup>UINT64_MAX-32u)continue;
+  uint64_t request=0,control=0,data=0,word=0;
+  if(!read(setup,request)||!read(setup+8,control)||((control>>42)&63u)!=2||!(control&(1ull<<38)))continue;
+  // GET_DESCRIPTOR(Device), eight bytes, device-to-host only.
+  if((request&0xffffffffull)!=0x01000680ull||(request>>48)!=8)continue;
+  if(!read(setup+16,data)||!read(setup+24,word)||((word>>42)&63u)!=3||
+    (uint32_t(word)&0x1ffffu)!=8||!data||(data&7u)||data>UINT64_MAX-8)return false;
+  out.address=data;out.setup=setup;return read(data,out.value);
+ }
+ return false;
+}
 struct TransferBases {
     uint64_t values[2]{};unsigned count=0;
     void observe(const Event &event){

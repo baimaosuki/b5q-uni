@@ -1,9 +1,9 @@
-Native APFS: restore the upstream macos-vm-volume firmlink after native Data mount.
+Native APFS: validated Data swap policy and bounded real swap-file diagnostics.
 
 diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
 --- a/bsd/vfs/vfs_syscalls.c
 +++ b/bsd/vfs/vfs_syscalls.c
-@@ -389,6 +389,59 @@
+@@ -389,6 +389,68 @@
  	return error;
  }
  
@@ -51,6 +51,15 @@ diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
 +	if (!error) error = vnode_lookup("/System/Volumes/VM", VNODE_LOOKUP_NOFOLLOW, &source, ctx);
 +	if (!error && (!vnode_isdir(source) || vnode_mount(source) != vnode_mount(rootvnode))) error = EXDEV;
 +	if (!error) error = vnode_setasfirmlink(source, target);
++	/* APFS marks ordinary Data NOSWAP. Only this verified native writable
++	 * Data target, after the firmlink succeeded, is authorized for swap.
++	 * Never clear flags on root, foreign mounts, or rejected paths. */
++	if (!error) {
++		const uint32_t before = mp->mnt_kern_flag;
++		if (before & MNTK_NOSWAP) vfs_clearnoswap(mp);
++		printf("B5qVM: stage=swap-mount flags=%08x->%08x noswap-cleared=%u\n",
++		    before, mp->mnt_kern_flag, !!(before & MNTK_NOSWAP));
++	}
 +out:
 +	if (target) vnode_put(target);
 +	if (source) vnode_put(source);
@@ -63,7 +72,7 @@ diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
  /*
   * Mount a file system.
   */
-@@ -2015,6 +2068,9 @@
+@@ -2015,6 +2077,9 @@
  		mount_unlock(mp);
  	}
  
@@ -73,3 +82,79 @@ diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
  	return error;
  
  /* Error condition exits */
+diff --git a/bsd/vm/vm_compressor_backing_file.c b/bsd/vm/vm_compressor_backing_file.c
+--- a/bsd/vm/vm_compressor_backing_file.c
++++ b/bsd/vm/vm_compressor_backing_file.c
+@@ -43,6 +43,9 @@
+ #include <vm/vm_ubc.h>
+ #include <vm/vm_compressor_backing_store_internal.h>
+ 
++#if XNU_TARGET_OS_OSX
++extern void b5q_vm_swap_diagnostic(unsigned, uint32_t, int);
++#endif
+ void
+ vm_swapfile_open(const char *path, vnode_t *vp)
+ {
+@@ -58,6 +61,9 @@
+ 		ctx);
+ 	if (error) {
+ 		printf("Failed to open swap file %d\n", error);
++#if XNU_TARGET_OS_OSX
++		b5q_vm_swap_diagnostic(1, 0, error);
++#endif
+ 		*vp = NULL;
+ 		return;
+ 	}
+@@ -68,6 +74,9 @@
+ 	 * vnode.
+ 	 */
+ 	if ((*vp)->v_mount->mnt_kern_flag & MNTK_NOSWAP) {
++#if XNU_TARGET_OS_OSX
++		b5q_vm_swap_diagnostic(2, (*vp)->v_mount->mnt_kern_flag, EINVAL);
++#endif
+ 		vnode_put(*vp);
+ 		vm_swapfile_close((uint64_t)path, *vp);
+ 		*vp = NULL;
+diff --git a/osfmk/vm/vm_compressor_backing_store.c b/osfmk/vm/vm_compressor_backing_store.c
+--- a/osfmk/vm/vm_compressor_backing_store.c
++++ b/osfmk/vm/vm_compressor_backing_store.c
+@@ -1561,6 +1561,20 @@
+ }
+ 
+ 
++#if XNU_TARGET_OS_OSX
++/* Per-phase bound keeps repeated cswap failures from flooding the console. */
++void b5q_vm_swap_diagnostic(unsigned, uint32_t, int);
++void
++b5q_vm_swap_diagnostic(unsigned phase, uint32_t flags, int error)
++{
++	static uint32_t counts[6];
++	if (phase >= 6) return;
++	const uint32_t n = __atomic_add_fetch(&counts[phase], 1, __ATOMIC_RELAXED);
++	if (n <= 16 || !(n % 256)) printf("B5qVM: swap phase=%u mnt_kern_flag=%08x error=%d vm_num_swap_files=%u vm_swapfile_can_be_created=%u count=%u\n",
++	    phase, flags, error, __atomic_load_n(&vm_num_swap_files, __ATOMIC_RELAXED),
++	    __atomic_load_n(&vm_swapfile_can_be_created, __ATOMIC_RELAXED), n);
++}
++#endif
+ boolean_t
+ vm_swap_create_file()
+ {
+@@ -1612,6 +1626,9 @@
+ 	vm_swapfile_open(swf->swp_path, &swf->swp_vp);
+ 
+ 	if (swf->swp_vp == NULL) {
++#if XNU_TARGET_OS_OSX
++		b5q_vm_swap_diagnostic(3, 0, -1);
++#endif
+ 		if (swap_file_reuse == FALSE) {
+ 			kfree_data(swf->swp_path, swf->swp_pathlen);
+ 			kfree_type(struct swapfile, swf);
+@@ -1684,5 +1701,8 @@
+ 			size = size / 2;
+ 		}
+ 	}
++#if XNU_TARGET_OS_OSX
++	b5q_vm_swap_diagnostic(swap_file_created ? 5 : 4, 0, swap_file_created ? 0 : -1);
++#endif
+ 	if (swap_file_created == FALSE) {
+ 		vm_swapfile_close((uint64_t)(swf->swp_path), swf->swp_vp);

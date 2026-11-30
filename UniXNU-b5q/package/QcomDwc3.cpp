@@ -855,6 +855,7 @@ static void hostIrqBridge(void *, wait_result_t) {
         const bool active=active1||active2;
         // Thread context, before the secondary callback advances ERDP or
         // clears failed slot/EP0 contexts. No logging or mapping in the IRQ.
+        captureHostFailures(0);
         if(active1)captureHostFailures(1);
         if(active2)captureHostFailures(2);
         if(!active){
@@ -1118,9 +1119,9 @@ void captureHostFailures(unsigned source){
     if(__atomic_exchange_n(&scanning,true,__ATOMIC_ACQUIRE))return;
     struct ScanDone{bool &flag;~ScanDone(){__atomic_store_n(&flag,false,__ATOMIC_RELEASE);}} done{scanning};
     if(source>2u||!gXhciRegs.va||gCoreRole!=kRoleHost)return;
-    static uint32_t epoch=0,count=0;static uint64_t seen[8]{};
+    static uint32_t epoch=0,count=0,inputCount=0;static uint64_t seen[8]{},inputSeen[8]{};
     struct Cursor {uint64_t erst,erdp;};static Cursor cursors[3]{};
-    if(epoch!=gHostEpoch){epoch=gHostEpoch;count=0;memset(seen,0,sizeof seen);memset(cursors,0,sizeof cursors);}
+    if(epoch!=gHostEpoch){epoch=gHostEpoch;count=inputCount=0;memset(inputSeen,0,sizeof inputSeen);memset(seen,0,sizeof seen);memset(cursors,0,sizeof cursors);}
     if(count>=8u)return;
     const unsigned cap=gXhciRegs.va[0]&255u,rt=gXhciRegs.va[0x18/4]&~31u;
     if(cap>kXhciRegisterBytes-0x38u)return;
@@ -1136,11 +1137,28 @@ void captureHostFailures(unsigned source){
     cursor={ir.erst,ir.erdp};
     auto read=[](uint64_t pa,uint64_t &v){return dmaRead64(pa,v);};
     auto observe=[&](unsigned segment,unsigned index,const B5qUsbHostEvent::Event &event){
+        if(event.type==33u&&event.slot>1u&&inputCount<8u){
+            bool known=false;for(unsigned i=0;i<inputCount;i++)known|=inputSeen[i]==event.parameter;
+            if(!known){B5qUsbHostEvent::InputContext input;
+                if(B5qUsbHostEvent::inputContext(event.parameter,stride,event.slot,read,input)){
+                    inputSeen[inputCount++]=event.parameter;
+                    IOLog("qcom-dwc3: host-input-context slot=%u command_type=%u cc=%u cmd=%llx input=%llx csz=%u control=%08x:%08x:%08x:%08x slotdw=%08x:%08x:%08x:%08x ep0=%08x:%08x:%08x:%08x\n",
+                        event.slot,input.type,event.completion,input.command,input.address,stride,
+                        uint32_t(input.control[0]),uint32_t(input.control[0]>>32),uint32_t(input.control[1]),uint32_t(input.control[1]>>32),
+                        uint32_t(input.slot[0]),uint32_t(input.slot[0]>>32),uint32_t(input.slot[1]),uint32_t(input.slot[1]>>32),
+                        uint32_t(input.ep0[0]),uint32_t(input.ep0[0]>>32),uint32_t(input.ep0[1]),uint32_t(input.ep0[1]>>32));
+                }
+            }
+        }
         if(event.type!=32u||event.slot<2u||event.completion==1u||count>=8u)return;
         const uint64_t key=(ir.erst&~63ULL)^(uint64_t(segment)<<48)^(uint64_t(index)<<32)^event.parameter^event.control;
         for(unsigned i=0;i<count;i++)if(seen[i]==key)return;
         seen[count++]=key;
         const auto fault=B5qUsbHostEvent::failure(event,dcbaa,stride,read);
+        B5qUsbHostEvent::Descriptor8 desc;const bool haveDescriptor=B5qUsbHostEvent::descriptor8(event,read,desc);
+        IOLog("qcom-dwc3: host-descriptor8 slot=%u cc=%u read=%u dma=%llx setup=%llx raw=%02x %02x %02x %02x %02x %02x %02x %02x valid-transfer=0\n",event.slot,event.completion,haveDescriptor,desc.address,desc.setup,
+            unsigned(desc.value&255),unsigned((desc.value>>8)&255),unsigned((desc.value>>16)&255),unsigned((desc.value>>24)&255),
+            unsigned((desc.value>>32)&255),unsigned((desc.value>>40)&255),unsigned((desc.value>>48)&255),unsigned((desc.value>>56)&255));
         IOLog("qcom-dwc3: host-failure-now ir=%u index=%u cc=%u slot=%u ep=%u parameter=%llx status=%08x control=%08x\n",
             source,index,event.completion,event.slot,event.endpoint,event.parameter,event.status,event.control);
         for(unsigned i=0;i<3;i++)IOLog("qcom-dwc3: host-failure-trb rel=%d read=%u dw=%08x:%08x:%08x:%08x\n",

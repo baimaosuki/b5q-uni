@@ -49,7 +49,9 @@ typedef uintptr_t user_addr_t;
 typedef void *vfs_context_t;
 enum uio_seg {segment};
 struct statfs_fake {const char *f_fstypename,*f_mntonname;};
-struct mount_fake {bool readonly;struct statfs_fake stat;};
+struct mount_fake {bool readonly;struct statfs_fake stat;uint32_t mnt_kern_flag;};
+#define MNTK_NOSWAP 0x80u
+static void vfs_clearnoswap(struct mount_fake *m){m->mnt_kern_flag&=~MNTK_NOSWAP;}
 typedef struct mount_fake *mount_t;
 struct node {mount_t mount;bool directory;unsigned uid,mode,refs;};
 typedef struct node *vnode_t;
@@ -81,10 +83,10 @@ static int mkdir1at(vfs_context_t c,user_addr_t path,struct vnode_attr *v,int fd
  ++creates;if(mkdir_error)return mkdir_error;bool existed=!target_missing;target_missing=false;return existed?EEXIST:0;
 }
 static void reset(void){
- dataMount=(struct mount_fake){false,{"apfs","/System/Volumes/Data"}};
- systemMount=(struct mount_fake){true,{"apfs","/"}};
- vmMount=(struct mount_fake){false,{"apfs","/System/Volumes/VM"}};
- foreignMount=(struct mount_fake){false,{"apfs","/foreign"}};
+ dataMount=(struct mount_fake){false,{"apfs","/System/Volumes/Data"},MNTK_NOSWAP|0x1000};
+ systemMount=(struct mount_fake){true,{"apfs","/"},MNTK_NOSWAP};
+ vmMount=(struct mount_fake){false,{"apfs","/System/Volumes/VM"},0};
+ foreignMount=(struct mount_fake){false,{"apfs","/foreign"},MNTK_NOSWAP};
  dataNode=(struct node){&dataMount,true,0,0755,0};sourceNode=(struct node){&systemMount,true,0,0755,0};targetNode=(struct node){&dataMount,true,0,0755,0};
  native=1;native_owner_root_accepted=1;links=creates=lookup_error=mkdir_error=0;target_missing=false;
 }
@@ -92,7 +94,7 @@ static void released(void){assert(!dataNode.refs&&!sourceNode.refs&&!targetNode.
 '''
 tests=r'''
 int main(void){
- reset();b5q_native_vm_after_mount(&dataMount);assert(links==1&&creates==1&&b5q_native_vm_volume_status==0);released();
+ reset();b5q_native_vm_after_mount(&dataMount);assert(links==1&&creates==1&&b5q_native_vm_volume_status==0&&dataMount.mnt_kern_flag==0x1000&&systemMount.mnt_kern_flag==MNTK_NOSWAP);released();
  reset();target_missing=true;b5q_native_vm_after_mount(&dataMount);assert(links==1&&!target_missing);released();
  reset();sourceNode.mount=&vmMount;b5q_native_vm_after_mount(&dataMount);assert(!links&&!creates&&b5q_native_vm_volume_status==0);released();
  reset();native=0;b5q_native_vm_after_mount(&dataMount);assert(!links&&!creates);released();
@@ -103,8 +105,8 @@ int main(void){
  reset();lookup_error=ENOENT;b5q_native_vm_after_mount(&dataMount);assert(!links&&!creates&&b5q_native_vm_volume_status==ENOENT);released();
  reset();targetNode.mount=&foreignMount;b5q_native_vm_after_mount(&dataMount);assert(!links&&b5q_native_vm_volume_status==EXDEV);released();
  reset();targetNode.directory=false;b5q_native_vm_after_mount(&dataMount);assert(!links&&b5q_native_vm_volume_status==EXDEV);released();
- reset();targetNode.uid=501;b5q_native_vm_after_mount(&dataMount);assert(!links&&b5q_native_vm_volume_status==EPERM);released();
- reset();targetNode.mode=0777;b5q_native_vm_after_mount(&dataMount);assert(!links&&b5q_native_vm_volume_status==EPERM);released();
+ reset();targetNode.uid=501;b5q_native_vm_after_mount(&dataMount);assert(!links&&b5q_native_vm_volume_status==EPERM&&(dataMount.mnt_kern_flag&MNTK_NOSWAP));released();
+ reset();targetNode.mode=0777;b5q_native_vm_after_mount(&dataMount);assert(!links&&b5q_native_vm_volume_status==EPERM&&(dataMount.mnt_kern_flag&MNTK_NOSWAP));released();
  puts("PASS production VM helper: writable native/Data path, real VM preferred, mkdir, ref balance and fail-closed errors");
 }
 '''
