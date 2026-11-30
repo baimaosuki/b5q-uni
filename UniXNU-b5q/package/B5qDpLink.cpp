@@ -348,6 +348,7 @@ struct Owner {
   io.trace("scanout");
   const auto &m=session.selected;const unsigned stride=B5qDp::Modes::scanoutStride(m);
   const uint64_t slot=B5qDp::Modes::scanoutSlot(m);
+  const uint32_t intfFrameBefore=io.read(Block::Dpu,0x350ac);
   auto failure=[&](const char *step){
    IOLog("B5qDP: stage=scanout failed step=%s width=%u height=%u slot=%llu halfPool=%llu dpuActive=%u\n",
      step,m.width,m.height,slot,dma.PoolBytes/2,presentation.dpu.active);return false;};
@@ -371,6 +372,7 @@ struct Owner {
   const B5qDp::ScanoutBuffer buffers[2]={{dma.PoolBase,slot},{dma.PoolBase+slot,slot}};
   IOLockLock(scanLock);__atomic_store_n(&scanClosing,0u,__ATOMIC_RELEASE);
   const bool started=presentation.begin(scan,r,m,buffers,stride);IOLockUnlock(scanLock);
+  IOLog("B5qDP: scanout-frames begin=%u after=%u timing=%08x status=%08x started=%u\n",intfFrameBefore,io.read(Block::Dpu,0x350ac),io.read(Block::Dpu,0x35000),io.read(Block::Dpu,0x3526c),started);
   if(!started){
    IOLog("B5qDP: scanout-detail video_stage=%u clk_failed=%u clk_last=%08x ctrl_failed=%u ctrl_last=%08x streaming=%u\n",
     session.videoStage,session.clock.failed,session.clockLast,session.controller.failed,session.controller.last,session.streaming);
@@ -384,6 +386,7 @@ struct Owner {
   IOService *next=b5q_dp_display_create(provider,&config);
   IOLockLock(scanLock);display=next;IOLockUnlock(scanLock);
   IOLog("B5qDP: iomfb-create ok=%u provider=%p display=%p\n",display!=nullptr,provider,display);
+  IOLog("B5qDP: iomfb-frames begin=%u after=%u timing=%08x status=%08x\n",intfFrameBefore,io.read(Block::Dpu,0x350ac),io.read(Block::Dpu,0x35000),io.read(Block::Dpu,0x3526c));
   if(!display)return failure("iomfb-create");
   return true;
  }

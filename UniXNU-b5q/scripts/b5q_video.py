@@ -206,6 +206,44 @@ void failOutstanding(Session *s,int32_t error){
     host=replace(host,'void failed(uint32_t stage, int32_t value) {',unknown+'\nvoid failed(uint32_t stage, int32_t value) {','bounded unknown VT message metadata')
     host=replace(host,'        vt_host_unknown = vt_host_unknown + 1;',
         '        b5qUnknownMessage(h,m,n);\n        vt_host_unknown = vt_host_unknown + 1;', 'unknown decoder/tile message first16')
+    # Observe the request values and lookup branch without guessing protocol.
+    host=replace(host,'int proc_selfpid(void);','int proc_selfpid(void);\nvoid proc_name(int,char *,int);','process name KPI')
+    host=replace(host,'    IOReturn status;\n    if (holder) {','    IOReturn status;unsigned lookupSelector=SurfaceLookup;\n    if (holder) {','surface lookup branch')
+    host=replace(host,'        status = surfaceMethod(holder, SurfaceCreatePort, create, 2, &port, 1, nullptr, 0);','        lookupSelector=SurfaceCreatePort;\n        status = surfaceMethod(holder, SurfaceCreatePort, create, 2, &port, 1, nullptr, 0);','surface create-port branch')
+    host=replace(host,'            status = surfaceMethod(client, SurfaceLookupFromPort, &port, 1, nullptr, 0, result, LockResultBytes);','            lookupSelector=SurfaceLookupFromPort;\n            status = surfaceMethod(client, SurfaceLookupFromPort, &port, 1, nullptr, 0, result, LockResultBytes);','surface lookup-port branch')
+    host=replace(host,'        failed(41, status);',r'''        failed(41,status);
+        static uint32_t lookupErrors;const unsigned n=__atomic_add_fetch(&lookupErrors,1,__ATOMIC_RELAXED);
+        if(n<=16 || !(n%1024)){
+            char name[32]={};const int pid=proc_selfpid();proc_name(pid,name,sizeof name);
+            auto *creator=OSDynamicCast(OSString,client->getProperty(kIOUserClientCreatorKey));
+            IOLog("B5qVideo: surface-lookup id=%u selector=%x branch=%s error=%x pid=%d process=%s creator=%.80s count=%u\n",
+                id,lookupSelector,lookupSelector==SurfaceCreatePort?"CreatePort":lookupSelector==SurfaceLookupFromPort?"LookupFromPort":"SurfaceLookup",
+                status,pid,name,creator?creator->getCStringNoCopy():"unknown",n);
+        }''','bounded surface failure owner')
+    details=r'''    static uint32_t typedCount[2];
+    if(h.type==cc("dcap")||h.type==cc("dsts")){
+        const unsigned which=h.type==cc("dsts"),t=__atomic_add_fetch(&typedCount[which],1,__ATOMIC_RELAXED);
+        if(t<=16 && message && bytes>=HeaderBytes){
+            int32_t version=0,codec=0;const bool haveVersion=paramS32(message,bytes,cc(",ver"),version),haveCodec=paramS32(message,bytes,cc(",cod"),codec);
+            IOLog("B5qVideo: request-details type=%s version_valid=%u version=%d codec_valid=%u codec=%08x bytes=%u count=%u\n",which?"dsts":"dcap",haveVersion,version,haveCodec,codec,bytes,t);
+            Param fds;
+            if(which && param(message,bytes,cc(",fds"),fds)){
+                // Fixed ImageDescription size/type only; no private payload.
+                IOLog("B5qVideo: tile-format type=%08x bytes=%u header_size=%u header_codec=%08x header_valid=%u\n",
+                    fds.type,fds.size,fds.size>=4?be32(fds.value):0,fds.size>=8?be32(fds.value+4):0,fds.size>=8);
+            }
+        }
+    }
+'''
+    host=replace(host,'    static uint32_t count;\n    const uint32_t n=__atomic_add_fetch(&count,1,__ATOMIC_RELAXED);',details+'    static uint32_t count;\n    const uint32_t n=__atomic_add_fetch(&count,1,__ATOMIC_RELAXED);','typed protocol evidence')
+    host=replace(host,'    case cc("dsta"): {',r'''    case cc("dsts"):
+        // 26C5035r native host at197207394 returns-0x31ee when the
+        // decoder lacks the StartTileSession callback. Iris exposes full
+        // frames, not the tile-coordinate contract; return that exact
+        // unsupported-callback result, never a fabricated success.
+        b5qUnknownMessage(h,m,n);
+        replyStatus(c,h,s?-12782:-12903);break;
+    case cc("dsta"): {''','native unsupported tile callback reply')
     (out/'VtHost.cpp').write_text(host)
     header=(iris/'include/QcomIrisDevice.h').read_text()
     header=replace(header,'    IOMemoryMap *map;','    IOMemoryMap *map;\n    uint64_t clientBytes; /* bounded client plane length, distinct from rounded pool extent */','logical bounds')

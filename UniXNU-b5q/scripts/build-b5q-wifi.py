@@ -142,6 +142,21 @@ def prepare(module,out):
         '\tret = ath11k_wmi_cmd_send(wmi, skb,\n\t\t\t\t  WMI_VDEV_SET_WMM_PARAMS_CMDID);\n',
         'WMM four-AC probe')
     p.write_text('extern void b5q_ath11k_trace_tx(u32, u32, size_t);\nextern void b5q_ath11k_trace_startup(u32, u32, size_t, int);\nextern void b5q_ath11k_wmi_timeout(u32);\n'+s)
+    # Identify the exact20s callback seen in the production kernel. These
+    # probes preserve both scan completion waits and country restrictions.
+    p=gen/'reg.c';s=p.read_text()
+    begin=s.index('void ath11k_regd_update_chan_list_work(');end=s.index('\nstatic bool ath11k_reg_is_world_alpha',begin)
+    body=s[begin:end]
+    body=replace(body,'\tint left;','\tint left;static unsigned traceCount;const bool trace=traceCount++<32;u64 waitedAt=0;\n\tif(trace)ath11k_info(ar->ab,"B5qWifi: regulatory-enter mono_ms=%llu scan=%u state11d=%u state=%u\\n",lx_now_ms(),ar->scan.state,ar->state_11d,ar->state);','regulatory wait entry')
+    for field,label in [('completed_11d_scan','11d'),('scan.completed','hardware')]:
+        anchor='\t\t\tleft = wait_for_completion_timeout(&ar->'+field+','
+        body=replace(body,anchor,'\t\t\twaitedAt=lx_now_ms();if(trace)ath11k_info(ar->ab,"B5qWifi: regulatory-wait kind='+label+' mono_ms=%llu scan=%u state11d=%u\\n",waitedAt,ar->scan.state,ar->state_11d);\n'+anchor,'regulatory '+label+' wait')
+        anchor='\t\t\t\t\t\t\t   ATH11K_SCAN_TIMEOUT_HZ);'
+        # Each wait has the same continuation; replace the next one only.
+        at=body.index('left = wait_for_completion_timeout(&ar->'+field+',');stop=body.index('ATH11K_SCAN_TIMEOUT_HZ);',at)+len('ATH11K_SCAN_TIMEOUT_HZ);')
+        body=body[:stop]+'\n\t\t\tif(trace)ath11k_info(ar->ab,"B5qWifi: regulatory-wake kind='+label+' mono_ms=%llu elapsed_ms=%llu left=%d scan=%u state11d=%u\\n",lx_now_ms(),lx_now_ms()-waitedAt,left,ar->scan.state,ar->state_11d);'+body[stop:]
+    body=replace(body,'\t\tath11k_wmi_send_scan_chan_list_cmd(ar, params);','\t\tif(trace)ath11k_info(ar->ab,"B5qWifi: regulatory-send mono_ms=%llu scan=%u state11d=%u\\n",lx_now_ms(),ar->scan.state,ar->state_11d);\n\t\tath11k_wmi_send_scan_chan_list_cmd(ar, params);','regulatory submit')
+    p.write_text(s[:begin]+body+s[end:])
     p=gen/'htc.c';s=p.read_text()
     s=replace(s,'\tif (eid >= ATH11K_HTC_EP_COUNT) {\n'
         '\t\tath11k_warn(ab, "Invalid endpoint id: %d\\n", eid);\n'

@@ -1,0 +1,88 @@
+diff --git a/osfmk/vm/vm_compressor_backing_store.c b/osfmk/vm/vm_compressor_backing_store.c
+--- a/osfmk/vm/vm_compressor_backing_store.c
++++ b/osfmk/vm/vm_compressor_backing_store.c
+@@ -826,6 +826,24 @@
+ 	       (delta_failed_creation_ns > vm_swapfile_creation_delay_ns);
+ }
+ 
++/* Observe the real create predicates; never force swap policy or bypass
++ * mount/file checks. The OSX enable operation retains its privilege gate. */
++void b5q_vm_swap_state(unsigned);
++void
++b5q_vm_swap_state(unsigned phase)
++{
++ static uint32_t count[16];
++ if(phase>=16)return;
++ const unsigned n=__atomic_add_fetch(&count[phase],1,__ATOMIC_RELAXED);
++ if(n>16 && n%1024)return;
++ const uint64_t now=mach_absolute_time();
++ printf("B5qVM: state phase=%u abs=%llu stop=%u mode=%d enabled=%d files=%d config=%d cancreate=%u should=%u free_segs=%u hiwater=%llu busy=%u hibernate=%u count=%u\n",
++     phase,now,compressor_store_stop_compaction,vm_compressor_mode,vm_swap_enabled,
++     vm_num_swap_files,vm_num_swap_files_config,vm_swapfile_can_be_created,vm_swapfile_should_create(now),
++     vm_swapfile_total_segs_alloced-vm_swapfile_total_segs_used,vm_swapfile_hiwater_segs,
++     !!VM_SWAP_BUSY(),hibernate_in_progress_with_pinned_swap,n);
++}
++
+ bool vm_swapfile_create_thread_inited = false;
+ 
+ OS_NORETURN
+@@ -844,6 +862,7 @@
+ 	}
+ 
+ 	vm_swapfile_create_thread_awakened++;
++	b5q_vm_swap_state(1);
+ 	vm_swapfile_create_thread_running = 1;
+ 
+ 	while (TRUE) {
+@@ -862,11 +881,13 @@
+ 		}
+ 
+ 		if (compressor_store_stop_compaction == TRUE) {
++			b5q_vm_swap_state(3);
+ 			break;
+ 		}
+ 
+ 		now = mach_absolute_time();
+ 
++		b5q_vm_swap_state(2);
+ 		if (!vm_swapfile_should_create(now)) {
+ 			break;
+ 		}
+diff --git a/bsd/vm/dp_backing_file.c b/bsd/vm/dp_backing_file.c
+--- a/bsd/vm/dp_backing_file.c
++++ b/bsd/vm/dp_backing_file.c
+@@ -59,6 +59,7 @@
+ #include <kern/locks.h>
+ #include <kern/host.h>
+ #include <kern/task.h>
++#include <kern/sched_prim.h>
+ #include <kern/zalloc.h>
+ #include <kern/policy_internal.h>
+ 
+@@ -123,12 +124,17 @@
+  *      mach_macx_triggers -> macx_backing_store_compaction
+  */
+ extern int vm_swap_enabled;
++extern void b5q_vm_swap_state(unsigned);
++extern boolean_t vm_swapfile_create_needed;
+ int
+ macx_backing_store_compaction(int flags)
+ {
+ 	int error;
+ 
++	b5q_vm_swap_state(4);
++	printf("B5qVM: enable-swap flags=%x\n", flags);
+ 	if ((error = suser(kauth_cred_get(), 0))) {
++		printf("B5qVM: enable-swap denied=%d\n", error);
+ 		return error;
+ 	}
+ 
+@@ -152,5 +158,8 @@
+ 	} else if (flags & SWAP_COMPACT_ENABLE) {
+ 		compressor_store_stop_compaction = FALSE;
+ 		vm_swap_enabled = 1;
++		/* The creator may already be asleep from its boot-time stop gate. */
++		thread_wakeup((event_t)&vm_swapfile_create_needed);
++		b5q_vm_swap_state(5);
+ 		kprintf("compressor_store_stop_compaction = FALSE\n");
+ 	}

@@ -1,0 +1,19 @@
+diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
+--- a/NativeLegacyDisplay.cpp
++++ b/NativeLegacyDisplay.cpp
+@@ -2162,6 +2162,15 @@
+                !putNumber(source,"MaxSrcRectWidth",8192) || !putNumber(source,"MaxSrcRectTotal",0) ||
+                !putNumber(source,"IOMFBMaxCompressedSizeInBytes",0))break;
+             if(!putNumber(scaling,"RGBLayer_MinScaleFraction",4) || !putNumber(scaling,"RGBLayer_MaxScale",4))break;
++            // The IODisplay compatibility child may be unavailable during
++            // early boot (allocClassWithName returns null). Publish the same
++            // built-in SDR profile on the actual framebuffer, independently.
++            OSData *srgb=OSData::withBytes(b5qBuiltinSrgbProfile,sizeof(b5qBuiltinSrgbProfile));
++            const bool profiled=srgb && attributes->setObject("DisplayCSProfile",srgb) &&
++                                setProperty("IODisplayAttributes",attributes);
++            OSSafeReleaseNULL(srgb);
++            IOLog("B5qDisplay: builtin sRGB ICC bytes=%lu published=%u path=framebuffer\n",(unsigned long)sizeof(b5qBuiltinSrgbProfile),profiled);
++            if(!profiled)break;
+             done=setProperty("DisplayAttributes",attributes) && setProperty("Transport",transport) && setProperty("ColorElements",colors) &&
+                  setProperty("TimingElements",timings) && setProperty("IOMFBMaxSrcPixels",source) && setProperty("IOMFBScalingLimits",scaling);
+         } while(false);

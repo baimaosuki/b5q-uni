@@ -913,13 +913,21 @@ void restoreHostGlobals() {
     auto *gctl=gGlobals.va+0x110/4;
     auto *usb2=gGlobals.va+0x200/4,*usb3=gGlobals.va+0x2c0/4;
     *gctl|=kGctlDisableClockGating;
-    *usb2&=~(kUsb2SuspendPhy|kUsb2EnableLpm);*usb3&=~kUsb3SuspendPhy;
+    // Stock core.c745: b5q lacks dis_enblslpm_quirk. usb2-lpm-disable
+    // disables host LPM separately; it does not clear PHY ENBLSLPM.
+    *usb2=(*usb2&~kUsb2SuspendPhy)|kUsb2EnableLpm;*usb3&=~kUsb3SuspendPhy;
     // Samsung core.c:1095-1104: ENDXFER polling exists only on DWC_usb3
     // >=3.10a, explicitly not DWC_usb31. b5q reports GSNPSID=33313130.
     // GUCTL2 is c19c; c60c is GUCTL3 and no dis_split_quirk is in b5q DT.
     const uint32_t id=gGlobals.va[0x120/4];
     if((id&0xffff0000u)==0x55330000u && (id&0xffffu)>=0x310au)
         gGlobals.va[0x19c/4]|=kGuctl2ResetActiveBitLater;
+    // Stock core.c1127-1139: these generic revision-qualified bits also
+    // apply to DWC_usb31. No unsupported HS park/Split quirk is invented.
+    if((id&0xffff0000u)==0x33310000u || ((id&0xffff0000u)==0x55330000u && (id&0xffffu)>=0x290au))
+        gGlobals.va[0x11c/4]|=1u<<24; // DEV_L1_EXIT_BY_HW
+    if((id&0xffff0000u)==0x33310000u || ((id&0xffff0000u)==0x55330000u && (id&0xffffu)>=0x300au))
+        gGlobals.va[0x11c/4]|=1u<<31; // DEV_DECOUPLE_L1L2_EVT
     barrier();
 }
 void wantRole(int role) {
@@ -1121,7 +1129,11 @@ void captureHostFailures(unsigned source){
     if(source>2u||!gXhciRegs.va||gCoreRole!=kRoleHost)return;
     static uint32_t epoch=0,count=0,inputCount=0;static uint64_t seen[8]{},inputSeen[8]{};
     struct Cursor {uint64_t erst,erdp;};static Cursor cursors[3]{};
-    if(epoch!=gHostEpoch){epoch=gHostEpoch;count=inputCount=0;memset(inputSeen,0,sizeof inputSeen);memset(seen,0,sizeof seen);memset(cursors,0,sizeof cursors);}
+    struct HubHistory {uint64_t key,ns,setup,request;uint32_t status,completion;unsigned port;bool statusRead;};
+    static HubHistory hubHistory[16]{};static unsigned hubCount=0;
+    static uint64_t addressedAt[256]{};static bool firstCc27=false;
+
+    if(epoch!=gHostEpoch){hubCount=0;firstCc27=false;memset(hubHistory,0,sizeof hubHistory);memset(addressedAt,0,sizeof addressedAt);epoch=gHostEpoch;count=inputCount=0;memset(inputSeen,0,sizeof inputSeen);memset(seen,0,sizeof seen);memset(cursors,0,sizeof cursors);}
     if(count>=8u)return;
     const unsigned cap=gXhciRegs.va[0]&255u,rt=gXhciRegs.va[0x18/4]&~31u;
     if(cap>kXhciRegisterBytes-0x38u)return;
@@ -1137,11 +1149,23 @@ void captureHostFailures(unsigned source){
     cursor={ir.erst,ir.erdp};
     auto read=[](uint64_t pa,uint64_t &v){return dmaRead64(pa,v);};
     auto observe=[&](unsigned segment,unsigned index,const B5qUsbHostEvent::Event &event){
+        uint64_t now=0;absolutetime_to_nanoseconds(mach_absolute_time(),&now);
+        B5qUsbHostEvent::HubRequest request;
+        if(B5qUsbHostEvent::hubRequest(event,read,request)){
+            const uint64_t key=event.parameter^request.request^event.control;
+            bool known=false;for(unsigned i=0;i<16;i++)known=known||hubHistory[i].key==key;
+            if(!known){
+                hubHistory[hubCount++%16]={key,now,request.setup,request.request,request.status,event.completion,request.port,request.statusRead};
+                if(hubCount<=32)IOLog("qcom-dwc3: hub-control ns=%llu port=%u setup8=%016llx cc=%u statusRead=%u status=%08x\n",now,request.port,request.request,event.completion,request.statusRead,request.status);
+            }
+        }
+
         if(event.type==33u&&event.slot>1u&&inputCount<8u){
             bool known=false;for(unsigned i=0;i<inputCount;i++)known|=inputSeen[i]==event.parameter;
             if(!known){B5qUsbHostEvent::InputContext input;
                 if(B5qUsbHostEvent::inputContext(event.parameter,stride,event.slot,read,input)){
                     inputSeen[inputCount++]=event.parameter;
+                    if(input.type==11&&event.completion==1)addressedAt[event.slot]=now;
                     IOLog("qcom-dwc3: host-input-context slot=%u command_type=%u cc=%u cmd=%llx input=%llx csz=%u control=%08x:%08x:%08x:%08x slotdw=%08x:%08x:%08x:%08x ep0=%08x:%08x:%08x:%08x\n",
                         event.slot,input.type,event.completion,input.command,input.address,stride,
                         uint32_t(input.control[0]),uint32_t(input.control[0]>>32),uint32_t(input.control[1]),uint32_t(input.control[1]>>32),
@@ -1155,6 +1179,19 @@ void captureHostFailures(unsigned source){
         for(unsigned i=0;i<count;i++)if(seen[i]==key)return;
         seen[count++]=key;
         const auto fault=B5qUsbHostEvent::failure(event,dcbaa,stride,read);
+        IOLog("qcom-dwc3: host-first-packet ns=%llu slot=%u cc=%u address_age_us=%llu address_seen=%u\n",now,event.slot,event.completion,addressedAt[event.slot]&&now>=addressedAt[event.slot]?(now-addressedAt[event.slot])/1000:0,addressedAt[event.slot]!=0);
+        if(event.completion==27&&!firstCc27){
+            firstCc27=true;
+            const unsigned n=hubCount<16?hubCount:16;
+            for(unsigned j=0;j<n;j++){
+                const auto &h=hubHistory[(hubCount-n+j)%16];
+                IOLog("qcom-dwc3: hub-history-before-cc27 ns=%llu age_us=%llu port=%u setup8=%016llx cc=%u statusRead=%u status=%08x\n",h.ns,now>=h.ns?(now-h.ns)/1000:0,h.port,h.request,h.completion,h.statusRead,h.status);
+            }
+            if(fault.contextRead)B5qUsbHostEvent::dequeueTrbs(fault.ep0[1],read,[](unsigned i,uint64_t pa,bool ok,uint64_t lo,uint64_t hi){
+                IOLog("qcom-dwc3: host-cc27-dequeue index=%u pa=%llx read=%u dw=%08x:%08x:%08x:%08x\n",i,pa,ok,uint32_t(lo),uint32_t(lo>>32),uint32_t(hi),uint32_t(hi>>32));
+            });
+        }
+
         B5qUsbHostEvent::Descriptor8 desc;const bool haveDescriptor=B5qUsbHostEvent::descriptor8(event,read,desc);
         IOLog("qcom-dwc3: host-descriptor8 slot=%u cc=%u read=%u dma=%llx setup=%llx raw=%02x %02x %02x %02x %02x %02x %02x %02x valid-transfer=0\n",event.slot,event.completion,haveDescriptor,desc.address,desc.setup,
             unsigned(desc.value&255),unsigned((desc.value>>8)&255),unsigned((desc.value>>16)&255),unsigned((desc.value>>24)&255),

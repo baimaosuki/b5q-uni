@@ -14,10 +14,17 @@ def select_shared(source,out):
 volatile uint64_t b5q_wifi_last_slow[4];
 extern volatile uint64_t nw_wifi_where[4];
 struct b5q_callback { uint64_t previous[4],kind,offset,began,depth; };
+static uintptr_t b5q_callback_address(const void *fn) {
+#if defined(__arm64e__)
+  return (uintptr_t)__builtin_ptrauth_strip(fn,0);
+#else
+  return (uintptr_t)fn;
+#endif
+}
 static struct b5q_callback b5q_callback_begin(unsigned kind,const void *fn) {
   struct b5q_callback c;
   for(unsigned i=0;i<4;i++)c.previous[i]=nw_wifi_where[i];
-  c.kind=kind;c.offset=fn?(uint64_t)((uintptr_t)fn-(uintptr_t)lx_now_ms):0;
+  c.kind=kind;c.offset=fn?(uint64_t)(b5q_callback_address(fn)-b5q_callback_address((const void *)lx_now_ms)):0;
   c.began=lx_now_ms();c.depth=g_depth;
   nw_wifi_where[0]=kind;nw_wifi_where[1]=c.offset;nw_wifi_where[2]=c.depth;nw_wifi_where[3]=c.began;
   return c;
@@ -26,7 +33,7 @@ void b5q_wifi_slow_note(unsigned kind,const void *fn,uint64_t began,uint64_t dep
   const uint64_t now=lx_now_ms(),dur=now>=began?now-began:0;
   if(dur>200 && dur>__atomic_load_n(&b5q_wifi_last_slow[2],__ATOMIC_RELAXED)) {
     __atomic_store_n(&b5q_wifi_last_slow[0],kind,__ATOMIC_RELAXED);
-    __atomic_store_n(&b5q_wifi_last_slow[1],fn?(uint64_t)((uintptr_t)fn-(uintptr_t)lx_now_ms):0,__ATOMIC_RELAXED);
+    __atomic_store_n(&b5q_wifi_last_slow[1],fn?(uint64_t)(b5q_callback_address(fn)-b5q_callback_address((const void *)lx_now_ms)):0,__ATOMIC_RELAXED);
     __atomic_store_n(&b5q_wifi_last_slow[3],depth,__ATOMIC_RELAXED);
     __atomic_store_n(&b5q_wifi_last_slow[2],dur,__ATOMIC_RELEASE);
   }
@@ -70,7 +77,7 @@ static void b5q_callback_end(const struct b5q_callback *c) {
     if source.name=='nw_cfg80211_control.c':
         text=source.read_text()
         anchor='static void opened(void *unused, uint64_t session) { (void)unused; owner = session; generation++; snapshot_free(); }'
-        replacement='static unsigned b5q_owner_logs;\nstatic void b5q_owner_trace(const char *event) {\n  if (__atomic_fetch_add(&b5q_owner_logs, 1u, __ATOMIC_RELAXED) < 64u)\n    lx_log(6, "B5qWifi: control-%s owner_connected=%u radio_enabled=%u generation=%u", event, !!owner, radio_enabled, generation);\n}\nint b5q_control_owner_connected(void) { return !!owner; }\nint b5q_control_radio_enabled(void) { return radio_enabled; }\nstatic void opened(void *unused, uint64_t session) { (void)unused; owner = session; generation++; snapshot_free(); b5q_owner_trace("opened"); }'
+        replacement='static unsigned b5q_owner_logs;\nstatic void b5q_owner_trace(const char *event) {\n  if (__atomic_fetch_add(&b5q_owner_logs, 1u, __ATOMIC_RELAXED) < 64u)\n    lx_log(6, "B5qWifi: control-%s owner_connected=%u radio_enabled=%u generation=%u mono_ms=%llu", event, !!owner, radio_enabled, generation, lx_now_ms());\n}\nint b5q_control_owner_connected(void) { return !!owner; }\nint b5q_control_radio_enabled(void) { return radio_enabled; }\nstatic void opened(void *unused, uint64_t session) { (void)unused; owner = session; generation++; snapshot_free(); b5q_owner_trace("opened"); }'
         if text.count(anchor)!=1:raise ValueError('Pinned control opened changed')
         text=text.replace(anchor,replacement)
         anchor='static int native_request(void *unused, uint64_t session, const struct nw_control_view *request, struct nw_control_builder *reply) {\n  (void)unused;'
@@ -85,6 +92,13 @@ static void b5q_callback_end(const struct b5q_callback *c) {
         anchor='  owner = 0; generation++; snapshot_free();'
         if text.count(anchor)!=1:raise ValueError('Pinned control closed changed')
         text=text.replace(anchor,anchor+' b5q_owner_trace("closed");')
+        anchor='  if (!primary) return -ENODEV;\n  if (radio_enabled == !!enabled'
+        replacement='  static unsigned powerLogs;const u64 powerBegan=lx_now_ms();const bool powerTrace=powerLogs++<32;\n  if(powerTrace)lx_log(6,"B5qWifi: power-begin mono_ms=%llu requested=%u previous=%u primary=%u running=%u owner=%u",powerBegan,!!enabled,radio_enabled,!!primary,primary?netif_running(primary):0,!!owner);\n'+anchor
+        if text.count(anchor)!=1:raise ValueError('Pinned power transition entry changed')
+        text=text.replace(anchor,replacement)
+        anchor='  rtnl_unlock(); return result;\n}'
+        if text.count(anchor)!=1:raise ValueError('Pinned power transition exit changed')
+        text=text.replace(anchor,'  rtnl_unlock();if(powerTrace)lx_log(6,"B5qWifi: power-end mono_ms=%llu elapsed_ms=%llu enabled=%u result=%d",lx_now_ms(),lx_now_ms()-powerBegan,radio_enabled,result);return result;\n}')
         out.mkdir(parents=True,exist_ok=True);target=out/'b5q_nw_cfg80211_control.c';target.write_text(text);return target
     if source.name=='nw_mainline.c':
         text=source.read_text()
@@ -197,6 +211,9 @@ static void probe_frame(const uint8_t *frame, size_t length, bool out) {
       frame[6], frame[7], frame[8], frame[9], frame[10], frame[11], type);
 }
 '''
+    power='case kPower: { uint32_t in[6]; if (copy_in(rq, in, sizeof in)) return EFAULT;'
+    if text.count(power)!=1:raise ValueError('Pinned Apple80211 power request changed')
+    text=text.replace(power,power+' static unsigned powerLogs;if(powerLogs++<32)log(6,"wifi-net: power-request mono_ms=%llu pid=%d requested=%u previous=%u",continuous_ms(),proc_selfpid(),in[2],gPower);')
     replacements=[
         ('''    if (joinState) {
       nw_wifi_status current; visible_status(current);

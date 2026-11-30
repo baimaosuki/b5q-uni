@@ -26,7 +26,13 @@ struct DpuResources {
   uint32_t activeInterfaces=0;
   for(unsigned c=0;c<ctls;c++){
    const uint32_t active=read(ctlBase[c]+0xf4),fetch=read(ctlBase[c]+0xfc);
-   usedCtl[c]=active||fetch||read(ctlBase[c]+0x14)||read(ctlBase[c]+0x64)||read(ctlBase[c]+0x18);
+   // Samsung sde_hw_ctl_intf_cfg_v1 writes f0000000 even with no
+   // interface/fetch/layer routing. CTL_STATUS=1 also occurs on all four
+   // idle CTLs in the captured boot; neither is an ownership bit.
+   // Keep any non-default TOP mode, pending FLUSH and unexplained STATUS
+   // bits reserved. Activity/routing checks below preserve both DSI paths.
+   const uint32_t top=read(ctlBase[c]+0x14),status=read(ctlBase[c]+0x64);
+   usedCtl[c]=active||fetch||(top&&top!=0xf0000000u)||(status&~1u)||read(ctlBase[c]+0x18);
    activeInterfaces|=active;
    const uint32_t merge=read(ctlBase[c]+0xe4);
    usedCtl[c]=usedCtl[c]||merge;

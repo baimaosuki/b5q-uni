@@ -68,6 +68,7 @@ def prepare(tree):
     components = [
         ('GopFramebuffer', 'b5q-samsung-panel-gop.patch'),
         ('AdrenoMetal', 'b5q-samsung-panel-metal.patch'),
+        ('GopFramebuffer', 'b5q-review25-3-5-gop-profile.patch'),
     ]
     for component, name in components:
         path = tree / 'drivers' / component

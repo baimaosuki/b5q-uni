@@ -353,15 +353,15 @@ void worker(void *,wait_result_t) {
                 sheng_wifi_net_start(mac);
                 if(!sheng_ethernet_wifi_attached()){error=-ENXIO;native_wifi_logf(3,"stage=network-interface result=%d callbacks=0",error);goto failed;}
                 netStarted=true;
-                native_wifi_logf(6,"stage=network-interface result=0 callbacks=1 state=%s",sheng_ethernet_ifnet()?"attached":"waiting-for-ifnet");
+                native_wifi_logf(6,"stage=network-interface result=0 callbacks=1 state=%s mono_ms=%llu",sheng_ethernet_ifnet()?"attached":"waiting-for-ifnet",nowMs());
             }
             const uint64_t readyNow=nowMs();
             if(netStarted && !readyPublished && readyNow>=nextReadyTry && sheng_ethernet_ifnet()) {
                 const int ready=b5q_wifi_publish_ready();
                 readyPublished=wifiReadyAccepted(ready,readyNow,nextReadyTry);
                 if(readyPublished||++readyFailures<=4||!(readyFailures%30))
-                    native_wifi_logf(readyPublished?6:3,"stage=supplicant-ready result=%d firmware=%u interface=1 retry-ms=%llu",
-                        ready,nw_wifi_stats.stage,(unsigned long long)(readyPublished?0:nextReadyTry-readyNow));
+                    native_wifi_logf(readyPublished?6:3,"stage=supplicant-ready result=%d firmware=%u interface=1 retry-ms=%llu mono_ms=%llu",
+                        ready,nw_wifi_stats.stage,(unsigned long long)(readyPublished?0:nextReadyTry-readyNow),readyNow);
             }
             if(nowMs()>=nextReport) {
                 nextReport=nowMs()+30000;native_wifi_stats[1]=nw_wifi_stats.stage;

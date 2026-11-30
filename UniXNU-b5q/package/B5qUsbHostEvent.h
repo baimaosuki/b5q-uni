@@ -99,6 +99,34 @@ template<class Read>bool inputContext(uint64_t command,unsigned stride,unsigned 
   read(address+2u*stride,out.ep0[0])&&read(address+2u*stride+8,out.ep0[1]);
 }
 struct Descriptor8 {uint64_t address=0,value=0,setup=0;};
+struct HubRequest {uint64_t setup=0,request=0;unsigned port=0;uint32_t status=0;bool statusRead=false;};
+template<class Read>bool hubRequest(const Event &e,Read read,HubRequest &out){
+ out={};
+ if(e.type!=32||e.slot!=1||e.endpoint!=1||(e.control&4u)||!e.parameter||(e.parameter&15u))return false;
+ for(unsigned back=0;back<3;back++){
+  if(e.parameter<uint64_t(back)*16u)continue;
+  const uint64_t pa=e.parameter-uint64_t(back)*16u;if(pa>UINT64_MAX-32u)continue;
+  uint64_t request=0,control=0;
+  if(!read(pa,request)||!read(pa+8,control)||((control>>42)&63u)!=2u||!(control&(1ull<<38)))continue;
+  const unsigned code=unsigned(request)&65535u,port=unsigned(request>>32)&65535u;
+  if((code!=0x00a3u&&code!=0x0323u&&code!=0x0123u)||!port||port>255)continue;
+  out.setup=pa;out.request=request;out.port=port;
+  if(code==0x00a3u&&e.completion==1u&&(request>>48)==4u){
+   uint64_t data=0,word=0,value=0;
+   if(read(pa+16,data)&&read(pa+24,word)&&((word>>42)&63u)==3u&&(uint32_t(word)&0x1ffffu)==4u&&
+      data&&!(data&7u)&&data<=UINT64_MAX-8u&&read(data,value)){out.status=uint32_t(value);out.statusRead=true;}
+  }
+  return true;
+ }
+ return false;
+}
+template<class Read,class Emit>void dequeueTrbs(uint64_t pointer,Read read,Emit emit){
+ const uint64_t base=pointer&~15ull;if(!base||base>UINT64_MAX-64u)return;
+ for(unsigned i=0;i<4;i++){
+  uint64_t lo=0,hi=0;const bool ok=read(base+16u*i,lo)&&read(base+16u*i+8u,hi);
+  emit(i,base+16u*i,ok,lo,hi);
+ }
+}
 template<class Read>bool descriptor8(const Event &e,Read read,Descriptor8 &out){
  out={};if(e.type!=32||e.slot<2||e.endpoint!=1||!e.parameter||(e.parameter&15u))return false;
  for(unsigned back=0;back<3;back++){
