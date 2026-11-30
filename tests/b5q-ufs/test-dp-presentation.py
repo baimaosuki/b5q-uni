@@ -16,7 +16,7 @@ struct Io {
  unsigned fills=0,cleans=0,copies=0,notifies=0,arms=0,disarms=0,stops=0;
  uint64_t tick=100;bool allowed=true,copyOk=true,cleanOk=true,fillOk=true,
  armOk=true,videoOk=true,stopOk=true,drainOk=true,running=true,autoFlush=true;
- uint32_t read(unsigned off){return regs[off];}
+ uint32_t read(unsigned off){if(off>=0x16000&&off<0x1c000&&(off&0xfff)==0x30){regs[off]=0;regs[off-0x18]=0;}return regs[off];}
  void write(unsigned off,uint32_t value){writes.push_back(off);regs[off]=value;}
  void barrier(){}
  void delay(unsigned us){tick+=us;if(running){regs[0x3526c]=regs[0x35000]&1;
@@ -49,8 +49,8 @@ int main(){unsigned cases=0;int source=1;
   if(failure==6)io.armOk=false;if(failure==7)io.videoOk=false;if(failure==8)io.running=false;
   DpuResources r;assert(r.choose(mode.width));assert(!p.begin(io,r,mode,b,1920*4));
   if(failure<4)assert(!io.fills&&!io.cleans);
-  if(failure<6)assert(io.writes.empty()&&!p.dpu.active);
-  if(failure>=6)assert(p.dpu.active);uint64_t cancelled=99;
+  if(failure<6||failure==7)assert(io.writes.empty()&&!p.dpu.active);
+  if(failure==6||failure==8)assert(p.dpu.active);uint64_t cancelled=99;
   io.running=true;assert(p.stop(io,cancelled)&&!cancelled&&!p.dpu.active&&!p.pendingTag);cases++;
  }
  {Presentation p;Io io;assert(begin(p,io)&&p.ready&&p.current==0);

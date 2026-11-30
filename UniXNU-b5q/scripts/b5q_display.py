@@ -11,7 +11,7 @@ MESA_PATCHES=(
     'b5q-review26-turnip-diagnostics.patch',
 )
 
-def apply_mesa(mesa,patches,revision):
+def apply_mesa(mesa,patches,revision,derived=()):
     """Accept only the pinned tree or an exact ordered patch prefix.
 
     The isolated index compares all tracked and nonignored source files and
@@ -32,13 +32,13 @@ def apply_mesa(mesa,patches,revision):
             git('apply','--cached',Path(patch).resolve())
             states.append(git('write-tree',output=True))
         git('read-tree','HEAD')
-        git('add','-A')
+        git('add','-A','--','.',*[f':(exclude){n}' for n in derived])
         current=git('write-tree',output=True)
         if current not in states:
-            raise ValueError('Mesa source differs from exact qualified patch prefixes')
+            raise ValueError(str(mesa)+' differs from exact qualified patch prefixes')
         for patch in patches[states.index(current):]:
             git('apply',Path(patch).resolve())
-        git('add','-A')
+        git('add','-A','--','.',*[f':(exclude){n}' for n in derived])
         if git('write-tree',output=True)!=states[-1]:
             raise ValueError('Mesa result differs from the complete qualified source')
 
@@ -69,15 +69,24 @@ def prepare(tree):
         ('GopFramebuffer', 'b5q-samsung-panel-gop.patch'),
         ('AdrenoMetal', 'b5q-samsung-panel-metal.patch'),
         ('GopFramebuffer', 'b5q-review25-3-5-gop-profile.patch'),
+        ('GopFramebuffer', 'b5q-display-identity.patch'),
     ]
+    # Later board patches may overlap earlier context. Validate the complete
+    # ordered prefix using an isolated index, rather than reversing each
+    # individual patch against a tree that already contains its successors.
+    for component in dict.fromkeys(c for c,n in components):
+        path=tree/'drivers'/component
+        revision=subprocess.check_output(['git','-C',str(path),'rev-parse','HEAD'],text=True).strip()
+        derived=[]
+        if component=='AdrenoMetal':
+            for n in MESA_PATCHES:
+                relative='bridge/'+n+'.input.patch';p=path/relative
+                if p.exists() and p.read_bytes()!=(DEVICE/'patches/tools'/n).read_bytes():
+                    raise ValueError('Derived Metal input differs: '+relative)
+                derived.append(relative)
+        apply_mesa(path,[DEVICE/'patches/tools'/n for c,n in components if c==component],revision,derived)
     for component, name in components:
-        path = tree / 'drivers' / component
         patch = DEVICE / 'patches/tools' / name
-        reverse = subprocess.run(['git', '-C', str(path), 'apply', '--reverse', '--check', str(patch)],
-                                 capture_output=True)
-        if reverse.returncode:
-            subprocess.run(['git', '-C', str(path), 'apply', '--check', str(patch)], check=True)
-            subprocess.run(['git', '-C', str(path), 'apply', str(patch)], check=True)
         rows.append(dict(component=component, board_scope='Samsung panel rotation and color metadata only',
                          patch_sha256=hashlib.sha256(patch.read_bytes()).hexdigest()))
     # Pair board KMD diagnostic/error-path fixes with the addon cache identity.

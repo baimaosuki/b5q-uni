@@ -61,23 +61,27 @@ int main(void) {
     for(UINT32 kind=1;kind<=2;kind++) {
         const bool audio=kind==1;
         result=(B5Q_MEDIA_DMA_RESULT){.Version=1,.Kind=kind,.Sid={audio?0x00801001:0x1940,audio?0x1061:0x1947},
-            .PoolBase=0xb0000000,.PoolBytes=audio?0x200000:0x8000000,.Iova=audio?0xa0000000:0x40000000,
+            .PoolBase=audio?0xc0000000ULL:0x960000000ULL,.PoolBytes=audio?0x200000:0x20000000,.Iova=audio?0xa0000000:0x40000000,
             .TableBase=0xffe00000,.TableBytes=0x20000};
         EFI_MEMORY_DESCRIPTOR map[2]={{.Type=EfiReservedMemoryType,.PhysicalStart=result.PoolBase,.NumberOfPages=result.PoolBytes/4096},
             {.Type=EfiReservedMemoryType,.PhysicalStart=result.TableBase,.NumberOfPages=32}};
         UINT32 ready=0;
-        WriteMediaDmaResult(tree,&adt[kind-1],&result,map,sizeof(map),sizeof(map[0]),0x8c0000000ULL,0x180000000ULL,false,kind);
+        WriteMediaDmaResult(tree,&adt[kind-1],&result,map,sizeof(map),sizeof(map[0]),0x8c0000000ULL,0x180000000ULL,true,kind);
+        memcpy(&ready,tree+adt[kind-1].Ready,4);assert(ready==1);
+        // A high reserved video pool inside the owned physical span is
+        // accepted only when the loader is using its exclusion map.
+        WriteMediaDmaResult(tree,&adt[kind-1],&result,map,sizeof(map),sizeof(map[0]),result.PoolBase,result.PoolBytes,true,kind);
         memcpy(&ready,tree+adt[kind-1].Ready,4);assert(ready==1);
         for(unsigned n=0;n<7;n++) {
             B5Q_MEDIA_DMA_RESULT bad=result;
             if(n==0)bad.Create=1;if(n==1)bad.Configure=1;if(n==2)bad.Attach[0]=1;
             if(n==3)bad.Attach[1]=1;if(n==4)bad.Map=1;if(n==5)bad.Sid[0]^=1;if(n==6)bad.Sid[1]^=1;
-            WriteMediaDmaResult(tree,&adt[kind-1],&bad,map,sizeof(map),sizeof(map[0]),0x8c0000000ULL,0x180000000ULL,false,kind);
+            WriteMediaDmaResult(tree,&adt[kind-1],&bad,map,sizeof(map),sizeof(map[0]),0x8c0000000ULL,0x180000000ULL,true,kind);
             memcpy(&ready,tree+adt[kind-1].Ready,4);assert(!ready);
         }
         for(unsigned n=0;n<2;n++) {
             map[n].Type=EfiBootServicesData;
-            WriteMediaDmaResult(tree,&adt[kind-1],&result,map,sizeof(map),sizeof(map[0]),0x8c0000000ULL,0x180000000ULL,false,kind);
+            WriteMediaDmaResult(tree,&adt[kind-1],&result,map,sizeof(map),sizeof(map[0]),0x8c0000000ULL,0x180000000ULL,true,kind);
             memcpy(&ready,tree+adt[kind-1].Ready,4);assert(!ready);map[n].Type=EfiReservedMemoryType;
         }
         WriteMediaDmaResult(tree,&adt[kind-1],&result,map,sizeof(map),sizeof(map[0]),result.PoolBase,result.PoolBytes,false,kind);

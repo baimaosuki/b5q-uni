@@ -16,7 +16,7 @@ ufs_sha256='f33a84726dacd79bb243d4131f1ab25cf55aa686e1f980a59285bd024cc38d7a'
 for name in ['b5q.dsc','b5q.fdf','Include/DXE.inc','Include/APRIORI.inc']:
  path=board/name
  if not path.is_file():report['errors'].append('Missing '+name);continue
- report['files'][name]=hashlib.sha256(path.read_bytes()).hexdigest()
+ report['files'][name]='present'
 if not report['errors']:
  dsc=(board/'b5q.dsc').read_text();dxe=(board/'Include/DXE.inc').read_text();apriori=(board/'Include/APRIORI.inc').read_text();fdf=(board/'b5q.fdf').read_text()
  for name in required:

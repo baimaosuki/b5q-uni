@@ -346,7 +346,8 @@ struct Owner {
  }
  bool startDisplay(){
   io.trace("scanout");
-  const auto &m=session.selected;const unsigned stride=B5qDp::Modes::scanoutStride(m);
+  const B5qDp::Mode selectedMode=session.selected;
+  const auto &m=selectedMode;const unsigned stride=B5qDp::Modes::scanoutStride(m);
   const uint64_t slot=B5qDp::Modes::scanoutSlot(m);
   const uint32_t intfFrameBefore=io.read(Block::Dpu,0x350ac);
   auto failure=[&](const char *step){
@@ -441,12 +442,12 @@ struct Owner {
    IOLog("B5qDP: edid0-15=%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
     session.edid[0],session.edid[1],session.edid[2],session.edid[3],session.edid[4],session.edid[5],session.edid[6],session.edid[7],
     session.edid[8],session.edid[9],session.edid[10],session.edid[11],session.edid[12],session.edid[13],session.edid[14],session.edid[15]);
-   for(unsigned i=0;i<4&&i<session.modes.count;i++)
+   for(unsigned i=0;i<session.modes.count;i++)
     IOLog("B5qDP: mode[%u] %ux%u@%u pclk=%u\n",i,session.modes.values[i].width,session.modes.values[i].height,
      session.modes.values[i].refreshMilliHz(),session.modes.values[i].pixelKHz);
    const unsigned advertised=session.modes.count;session.modes.fitPool(dma.PoolBytes);
    IOLog("B5qDP: EDID pool-filter advertised=%u fitting=%u bytes=%llu\n",advertised,session.modes.count,dma.PoolBytes);
-   for(unsigned i=0;i<4&&i<session.modes.count;i++)
+   for(unsigned i=0;i<session.modes.count;i++)
     IOLog("B5qDP: fit-mode[%u] %ux%u@%u pclk=%u\n",i,session.modes.values[i].width,session.modes.values[i].height,
      session.modes.values[i].refreshMilliHz(),session.modes.values[i].pixelKHz);
   }
@@ -461,6 +462,7 @@ struct Owner {
         session.lastRate,session.lastLanes,session.clockLast,io.mxOwned,session.trainStatus[0],session.trainStatus[1],
         session.trainStatus[2],session.trainStatus[3],session.trainStatus[4],session.trainStatus[5]);
   if(!trained){stop();retryAt=nowUs()+1000000;return;}
+  IOLog("B5qDP: selected %ux%u pixelKHz=%u refresh_mHz=%u\n",session.selected.width,session.selected.height,session.selected.pixelKHz,session.selected.refreshMilliHz());
   if(!startDisplay()){IOLog("B5qDP: stage=scanout failed retained=%u\n",presentation.dpu.active);stop();retryAt=nowUs()+1000000;return;}
   generation=p.generation;accepted=true;retryAt=0;
   IOLog("B5qDP: EDID %ux%u pclk=%u refresh_mHz=%u pin=%02x reverse=%d scanout=online\n",

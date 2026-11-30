@@ -25,13 +25,16 @@ struct Presentation {
   // check. A reservation or a CPU physical pointer is not that check.
   for(const auto &b:memory)if(b.bytes<bytes||!io.dmaAllowed(b.address,b.bytes))return false;
   for(const auto &b:memory)if(!io.fill(b,bytes)||!io.clean(b,bytes))return false;
-  if(!dpu.make(r,m,memory[0].address,memory[0].bytes,pitch)||!dpu.apply(io))return false;
+  if(!dpu.make(r,m,memory[0].address,memory[0].bytes,pitch))return false;
+  // Pixel clock/stream setup can reject an EDID clock. Do that before
+  // CTL_FLUSH or any DPU routing write can acquire resource ownership.
+  if(!io.video()||!dpu.apply(io))return false;
   buffers[0]=memory[0];buffers[1]=memory[1];mode=m;stride=pitch;current=next=0;closing=false;
   // A partially started stream retains its mappings until stop succeeds.
   // Set ownership before arm: a synchronous IRQ must see a valid owner.
   irqOwned=true;
   if(!io.arm(this)){irqOwned=false;return false;}
-  if(!io.video()||!dpu.start(io))return false;
+  if(!dpu.start(io))return false;
   lastFrame=io.read(0x350ac);ready=true;return true;
  }
  // Source copying validates IOSurface dimensions/format and producer

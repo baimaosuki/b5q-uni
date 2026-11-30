@@ -14,7 +14,7 @@ template<unsigned Capacity> struct Pool {
     uint64_t iova=0;
     bool init(void *address,uint64_t bus,uint32_t length) {
         if(base||!address||!length||(length&4095)||(bus&4095)||
-           length>0x8000000||bus>0x100000000ULL-length)return false;
+           length>0x20000000||bus>0x100000000ULL-length)return false;
         base=static_cast<uint8_t*>(address);iova=bus;bytes=length;
         extents[0]={0,length,false};count=1;return true;
     }

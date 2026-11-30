@@ -8,8 +8,25 @@ struct Ratio {
  uint32_t m=0,n=0;
  bool make(uint32_t output,uint32_t input){
   m=n=0;if(!output||!input||output>input)return false;
-  uint32_t a=output,b=input;while(b){const uint32_t r=a%b;a=b;b=r;}
-  m=output/a;n=input/a;if(m>65535||n>65535){m=n=0;return false;}return true;
+  // Samsung Linux lib/math/rational.c: convergents plus the nearest
+  // bounded semi-convergent. Keep exact ratios whenever they fit.
+  uint64_t a=output,b=input,p0=0,q0=1,p1=1,q1=0;
+  while(b){
+   const uint64_t previous=b,term=a/b;b=a%b;a=previous;
+   const uint64_t p2=p0+term*p1,q2=q0+term*q1;
+   if(p2>65535||q2>65535){
+    uint64_t t=UINT64_MAX;
+    if(q1)t=(65535-q0)/q1;
+    if(p1){const uint64_t bound=(65535-p0)/p1;if(bound<t)t=bound;}
+    if(!q1||2*t>term||(2*t==term&&q0*previous>q1*b)){
+     p1=p0+t*p1;q1=q0+t*q1;
+    }
+    break;
+   }
+   p0=p1;p1=p2;q0=q1;q1=q2;
+  }
+  if(!p1||!q1||p1>q1)return false;
+  m=uint32_t(p1);n=uint32_t(q1);return true;
  }
 };
 template<class Io>struct Clock {

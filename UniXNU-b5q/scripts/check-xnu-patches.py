@@ -33,7 +33,7 @@ try:
   run(['git','clone','--quiet','--shared','--no-checkout',source,work])
   run(['git','-C',work,'checkout','--quiet','--detach',revision])
   for patch in plan:
-   item={'name':patch.name,'sha256':hashlib.sha256(patch.read_bytes()).hexdigest(),'result':'FAIL'}
+   item={'name':patch.name,'result':'FAIL'}
    report['patches'].append(item)
    run(['git','-C',work,'apply','--check',patch])
    run(['git','-C',work,'apply',patch]);item['result']='PASS'

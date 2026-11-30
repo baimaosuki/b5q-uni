@@ -31,7 +31,7 @@ int main() {
     for(Kind kind:{Kind::Audio,Kind::Video}) {
         const bool audio=kind==Kind::Audio;
         State s{};s.version=1;s.kind=uint32_t(kind);s.sid[0]=audio?0x00801001:0x1940;s.sid[1]=audio?0x1061:0x1947;
-        s.poolBase=0xb0000000;s.poolBytes=audio?0x200000:0x8000000;s.iova=audio?0xa0000000:0x40000000;
+        s.poolBase=audio?0xc0000000ULL:0x960000000ULL;s.poolBytes=audio?0x200000:0x20000000;s.iova=audio?0xa0000000:0x40000000;
         s.tableBase=0xffe00000;s.tableBytes=0x20000;
         assert(ready(1,s,kind)&&!ready(0,s,kind)&&!ready(2,s,kind));
         assert(!ready(1,s,audio?Kind::Video:Kind::Audio));
@@ -45,7 +45,7 @@ int main() {
         bad=s;bad.poolBase=~0ULL;assert(!ready(1,bad,kind));
         bad=s;bad.tableBase=~0ULL-4095;assert(!ready(1,bad,kind));
         memset(pages,0,sizeof(pages));USB_DMA_TABLES t{pages,s.tableBase,0,32};
-        assert(B5qPcieMapPool(&t,s.iova,s.poolBase,s.poolBytes));
+        assert(B5qMediaMapPool(&t,s.iova,s.poolBase,s.poolBytes));assert(t.Used==3);
         for(uint64_t at=0;at<s.poolBytes;at+=4096) {
             unsigned shift=0;const uint64_t e=walk(t,s.iova+at,shift);
             assert(shift==21&&(e&0x708)==0x708&&(e&(3ULL<<53))==(3ULL<<53));
@@ -53,7 +53,14 @@ int main() {
         }
         unsigned shift=0;assert(!walk(t,s.iova-4096,shift)&&!walk(t,s.iova+s.poolBytes,shift));
         assert(!walk(t,0x15000000,shift)&&!walk(t,0xae00000,shift));
-        assert(!B5qPcieMapPool(&t,s.iova,s.poolBase,s.poolBytes));
+        assert(!B5qMediaMapPool(&t,s.iova,s.poolBase,s.poolBytes));
+        memset(pages,0,sizeof(pages));t.Used=0;
+        assert(!B5qMediaMapPool(&t,s.iova,0x1000000000ULL,s.poolBytes));
+        assert(!B5qMediaMapPool(&t,s.iova,s.poolBase+4096,s.poolBytes));
+        if(!audio)assert(!B5qPcieMapPool(&t,s.iova,s.poolBase,s.poolBytes));
+        State high=s;high.poolBase=0x1000000000ULL-high.poolBytes;
+        assert(ready(1,high,kind)==!audio);
+        high.poolBase+=0x200000;assert(!ready(1,high,kind));
     }
     puts("PASS media handoff identities/status/overflow/overlap; actual shared WBIS tables all33280pages, bounded audio/video pools and unmapped Display/apps_smmu");
 }

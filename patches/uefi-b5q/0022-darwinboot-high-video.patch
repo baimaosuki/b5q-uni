@@ -1,0 +1,18 @@
+diff --git a/DarwinBootPkg/Driver/B5qMediaDmaLoader.h b/DarwinBootPkg/Driver/B5qMediaDmaLoader.h
+--- a/DarwinBootPkg/Driver/B5qMediaDmaLoader.h
++++ b/DarwinBootPkg/Driver/B5qMediaDmaLoader.h
+@@ -92,12 +92,12 @@
+ {
+  B5Q_MEDIA_DMA_RESULT S=*Result;UINT32 Ready=0;
+  CONST BOOLEAN Audio=Kind==B5Q_MEDIA_AUDIO;
+- UINT64 Bytes=Audio?0x200000ULL:0x8000000ULL,Iova=Audio?0xa0000000ULL:0x40000000ULL;
++ UINT64 Bytes=Audio?0x200000ULL:0x20000000ULL,Iova=Audio?0xa0000000ULL:0x40000000ULL;
+  if(S.Version==1&&S.Kind==Kind&&!S.Reserved&&!S.Locate&&!S.Create&&!S.Configure&&
+     !S.Attach[0]&&!S.Attach[1]&&!S.Map&&!S.PrepareStatus&&
+     S.Sid[0]==(Audio?0x00801001U:0x1940U)&&S.Sid[1]==(Audio?0x1061U:0x1947U)&&
+     S.PoolBytes==Bytes&&S.Iova==Iova&&!(S.PoolBase&0x1fffff)&&
+-    S.PoolBase>=0x80000000ULL&&S.PoolBase<=0x100000000ULL-Bytes&&
++    S.PoolBase>=0x80000000ULL&&S.PoolBase<=(Audio?0x100000000ULL:0x1000000000ULL)-Bytes&&
+     S.TableBytes==0x20000&&S.TableBase&&!(S.TableBase&4095)&&S.TableBase<=0x100000000ULL-S.TableBytes&&
+     (S.TableBase+S.TableBytes<=S.PoolBase||S.TableBase>=S.PoolBase+S.PoolBytes)) {
+   BOOLEAN Retained=UsbDmaPagesRetained(Map,Size,Stride,S.PoolBase,S.PoolBytes)&&

@@ -61,8 +61,9 @@ enum {INTF_0=1,INTF_1,INTF_2,INTF_3,WB_0=1,DNSC_BLUR_0=1,MERGE_3D_0=1,CWB_0=1,CD
 bool test_bit(unsigned n,const unsigned long *v){return (*v>>n)&1;}
 struct Io {
  std::map<unsigned,u32> regs;std::vector<std::pair<unsigned,u32>> writes;
- bool dma=true,autoLatch=false,stuckTiming=false,runFrame=false;unsigned barriers=0,elapsed=0;
+ bool dma=true,autoLatch=false,stuckTiming=false,runFrame=false,resetStuck=false;unsigned barriers=0,elapsed=0;
  u32 read(unsigned off){assert(!(off&3)&&off<0x84000);
+  if(off>=0x16000&&off<0x1c000&&(off&0xfff)==0x30&&!resetStuck){regs[off]=0;regs[off-0x18]=0;}
   if(off==0x3526c&&stuckTiming)return 1;
   if(off==0x3526c&&runFrame)return regs[0x35000]&1;
   if(off==0x350ac&&runFrame&&(regs[0x35000]&1))return ++regs[off];
@@ -96,7 +97,7 @@ int main(){using namespace B5qDp;unsigned cases=0,rejected=0;std::mt19937 rng(0x
   Io before;before.regs[0x160f4]=2;before.regs[0x16014]=0xf0000000;
   before.regs[0x16000]=1;before.regs[0x45004]=0xa500438;
   before.regs[0x5000]=0xa500438;before.regs[0x36000]=1;before.regs[0x3625c]=0;
-  for(unsigned c=1;c<6;c++)if(c!=ctl)before.regs[DpuResources::ctlBase[c]+0x64]=1;
+  for(unsigned c=1;c<6;c++)if(c!=ctl)before.regs[DpuResources::ctlBase[c]+0x14]=1u<<17;
   for(unsigned m=2;m<6;m++)if(m/2!=pair)before.regs[DpuResources::lmBase[m]+4]=1;
   DpuResources r;r.inspect([&](unsigned off){return before.read(off);});assert(r.choose(width));
   Mode mode{148500,uint16_t(width),1080,280,45,88,44,4,5,true,true};
@@ -130,7 +131,7 @@ int main(){using namespace B5qDp;unsigned cases=0,rejected=0;std::mt19937 rng(0x
   assert(actual.read(r.ctlBase[r.ctl]+0x18)==plan.flush);
   // DMA, a lost CTL/LM/PP/SSPP/MERGE, or an already active INTF must
   // reject the entire transaction before even the first register write.
-  std::vector<unsigned> conflicts={0x35000,r.ctlBase[r.ctl]+0x64};
+  std::vector<unsigned> conflicts={0x35000,r.ctlBase[r.ctl]+0x18};
   for(unsigned i=0;i<r.count;i++){conflicts.push_back(r.lmBase[r.lm[i]]+4);conflicts.push_back(r.pipeBase[r.pipe[i]]);}
   if(r.count==2)conflicts.push_back(r.mergeBase[r.lm[0]/2]+4);
   for(unsigned address:conflicts){Io stolen=before;stolen.regs[address]=1;Dpu candidate=prepared;assert(!candidate.apply(stolen)&&stolen.writes.empty());rejected++;}
@@ -140,6 +141,14 @@ int main(){using namespace B5qDp;unsigned cases=0,rejected=0;std::mt19937 rng(0x
   Dpu candidate=prepared;assert(!candidate.apply(stolenPp)&&stolenPp.writes.empty());rejected++;
   // A timed-out stop retains all ownership and saved state; a second
   // attempt can finish, restore original registers, and release resources.
+  // An unstarted controller resets without requiring a VSYNC/FLUSH.
+  const unsigned unstartedTime=actual.elapsed;actual.autoLatch=false;
+  assert(plan.quiesce(actual)&&!plan.active&&!plan.prepared&&actual.elapsed==unstartedTime);
+  assert(plan.make(r,mode,0xc0000000,uint64_t(width)*4*1080,width*4)&&plan.apply(actual));
+  actual.resetStuck=true;assert(!plan.quiesce(actual)&&plan.active);actual.resetStuck=false;
+  assert(plan.quiesce(actual)&&!plan.active);
+  assert(plan.make(r,mode,0xc0000000,uint64_t(width)*4*1080,width*4)&&plan.apply(actual));
+  actual.runFrame=true;assert(plan.start(actual));actual.runFrame=false;actual.elapsed=0;
   actual.stuckTiming=true;const unsigned saved=plan.savedCount;
   assert(!plan.quiesce(actual)&&plan.active&&plan.savedCount==saved&&actual.elapsed==80000);
   actual.stuckTiming=false;assert(!plan.quiesce(actual)&&plan.active&&plan.savedCount==saved&&actual.elapsed==160000);

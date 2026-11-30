@@ -95,6 +95,7 @@ def main():
     for option in ("fd", "esp", "baseline", "out"):
         p.add_argument("--" + option, type=Path, required=True)
     p.add_argument("--basetools", type=Path)
+    p.add_argument("--standalone-loader",type=Path,help="Verified current DarwinBoot loaded explicitly from ESP")
     p.add_argument("--physical-esp", action="store_true", help="retain v8's plain FAT16 bootstrap and load the payload from the physical ESP")
     a = p.parse_args()
     if not a.physical_esp and not a.basetools:
@@ -114,11 +115,19 @@ def main():
         assert len(bootstrap) == 16 << 20 and bootstrap[54:62] == b"FAT16   "
         assert bootstrap[510:512] == b"\x55\xaa"
         esp_loader = subprocess.check_output(["mtype", "-i", str(a.esp), "::/" + DARWIN_BOOT_EFI])
-        assert esp_loader == pe
+        expected_loader=a.standalone_loader.read_bytes() if a.standalone_loader else pe
+        assert esp_loader == expected_loader
+        if a.standalone_loader:
+            offset=struct.unpack_from('<I',expected_loader,0x3c)[0]
+            assert expected_loader[:2]==b'MZ' and expected_loader[offset:offset+4]==b'PE\0\0'
+            assert struct.unpack_from('<H',expected_loader,offset+4)[0]==0xaa64
+            for marker in [b'b5q-video-dma-state',b'darwinboot-memory-outside',b'b5q-usb-dma-ready']:
+                assert marker in expected_loader
+
         image = repack(original, shim, fd, dtb, bootstrap)
         publish(a, image, {"boot_source": "physical 4Kn UFS ESP",
                            "bootstrap_fat16_bytes": len(bootstrap), "bootstrap_fat16_sha256": sha(bootstrap),
-                           "darwinboot_sha256": sha(pe), "samsung_dtb_sha256": sha(dtb), "bootshim_sha256": sha(shim)})
+                           "darwinboot_sha256": sha(expected_loader), "embedded_darwinboot_sha256":sha(pe), "samsung_dtb_sha256": sha(dtb), "bootshim_sha256": sha(shim)})
         return
 
     with tempfile.TemporaryDirectory(prefix="b5q-boot-ram-") as tmp:

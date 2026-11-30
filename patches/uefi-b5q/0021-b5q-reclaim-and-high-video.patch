@@ -1,0 +1,94 @@
+diff --git a/Platforms/Samsung/b5qPkg/Library/MemoryMapLib/MemoryMapLib.c b/Platforms/Samsung/b5qPkg/Library/MemoryMapLib/MemoryMapLib.c
+--- a/Platforms/Samsung/b5qPkg/Library/MemoryMapLib/MemoryMapLib.c
++++ b/Platforms/Samsung/b5qPkg/Library/MemoryMapLib/MemoryMapLib.c
+@@ -28,7 +28,9 @@
+   {"SEC Heap",           0xA764D000, 0x0008C000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK_XN},
+   {"Sched Heap",         0xA76D9000, 0x00400000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK_XN},
+   {"FV Region",          0xA7AD9000, 0x00400000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK_XN},
+-  {"Kernel",             0xA8000000, 0x10000000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
++  {"Kernel Free Low",    0xA8000000, 0x08000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
++  {"b5q UH Reserved",    0xB0000000, 0x04000000, HobOnlyNoCacheSetting, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
++  {"Kernel Free High",   0xB4000000, 0x04000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+   {"Display Reserved",   0xB8000000, 0x02B00000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH_XN},
+   {"DXE Heap",           0xBAB00000, 0x0D1C0000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
+   {"CPUCP FW",           0xD8140000, 0x001C0000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, UNCACHED_UNBUFFERED_XN},
+diff --git a/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/MediaDma.c b/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/MediaDma.c
+--- a/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/MediaDma.c
++++ b/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/MediaDma.c
+@@ -31,12 +31,16 @@
+  if(!Protocol||Protocol->Revision!=0x10002||!Protocol->Init)return EFI_INCOMPATIBLE_VERSION;
+  Protocol->Init(&Hal);
+  if(!Hal||!Hal->Create||!Hal->Delete||!Hal->Attach||!Hal->Configure||!Hal->FlushDomain)return EFI_COMPROMISED_DATA;
+- EFI_PHYSICAL_ADDRESS Base=0xffffffffULL;
++ const BOOLEAN Audio=R->Kind==B5Q_MEDIA_AUDIO;
++ // Runtime FDT high bank: [0x8c0000000,0xa00000000). Keep audio low.
++ EFI_PHYSICAL_ADDRESS Base=Audio?0xffffffffULL:0x9ffffffffULL;
+  UINTN Pages=(UINTN)((R->PoolBytes+0x200000)/EFI_PAGE_SIZE);
+  Status=gBS->AllocatePages(AllocateMaxAddress,EfiReservedMemoryType,Pages,&Base);
+  if(EFI_ERROR(Status))return Status;
+  UINT64 Aligned=ALIGN_VALUE(Base,0x200000);
+- if(!B5qDmaRangeAllowed(Base,Pages*EFI_PAGE_SIZE)||Base<0x80000000ULL||Aligned>0x100000000ULL-R->PoolBytes){gBS->FreePages(Base,Pages);return EFI_UNSUPPORTED;}
++ const UINT64 Minimum=Audio?0x80000000ULL:0x8c0000000ULL;
++ const UINT64 Limit=Audio?0x100000000ULL:0xa00000000ULL;
++ if(!B5qDmaRangeAllowed(Base,Pages*EFI_PAGE_SIZE)||Base<Minimum||Aligned>Limit-R->PoolBytes){gBS->FreePages(Base,Pages);return EFI_UNSUPPORTED;}
+  UINTN Head=(UINTN)((Aligned-Base)/EFI_PAGE_SIZE),Tail=Pages-Head-(UINTN)(R->PoolBytes/EFI_PAGE_SIZE);
+  if(Head)gBS->FreePages(Base,Head);
+  if(Tail)gBS->FreePages(Aligned+R->PoolBytes,Tail);
+@@ -49,7 +53,7 @@
+  ZeroMem((VOID*)(UINTN)Table,(UINTN)R->TableBytes);
+  ZeroMem((VOID*)(UINTN)R->PoolBase,(UINTN)R->PoolBytes);
+  USB_DMA_TABLES Tables={(VOID*)(UINTN)Table,Table,0,32};
+- R->Map=B5qPcieMapPool(&Tables,R->Iova,R->PoolBase,R->PoolBytes)?0:1;
++ R->Map=(Audio?B5qPcieMapPool(&Tables,R->Iova,R->PoolBase,R->PoolBytes):B5qMediaMapPool(&Tables,R->Iova,R->PoolBase,R->PoolBytes))?0:1;
+  if(R->Map){Status=EFI_COMPROMISED_DATA;goto Fail;}
+  WriteBackDataCacheRange((VOID*)(UINTN)Table,Tables.Used*EFI_PAGE_SIZE);
+  WriteBackDataCacheRange((VOID*)(UINTN)R->PoolBase,(UINTN)R->PoolBytes);
+@@ -61,7 +65,6 @@
+  if(R->Configure){Status=EFI_DEVICE_ERROR;goto Fail;}
+  // These original IORT tuples select only non-secure audio/video streams.
+  // No Display client, protected register scan or secure video stream is used.
+- CONST BOOLEAN Audio=R->Kind==B5Q_MEDIA_AUDIO;
+  CONST CHAR8 *Client=Audio?"LPASS":"VIDEO";
+  R->Attach[0]=Hal->Attach(Domain,Client,Audio?0x03000001:0x03000000,0);
+  if(R->Attach[0]){Status=EFI_DEVICE_ERROR;goto Fail;}
+@@ -89,7 +92,7 @@
+   mAttempted[Index]=TRUE;R->Version=1;R->Kind=Kind;
+   const BOOLEAN Audio=Kind==B5Q_MEDIA_AUDIO;
+   R->Sid[0]=Audio?0x00801001:0x1940;R->Sid[1]=Audio?0x1061:0x1947;
+-  R->Iova=Audio?0xa0000000ULL:0x40000000ULL;R->PoolBytes=Audio?0x200000ULL:0x8000000ULL;
++  R->Iova=Audio?0xa0000000ULL:0x40000000ULL;R->PoolBytes=Audio?0x200000ULL:0x20000000ULL;
+   R->Locate=EFI_NOT_STARTED;R->RetentionStatus=EFI_NOT_STARTED;
+   R->Create=R->Configure=R->Attach[0]=R->Attach[1]=R->Map=B5Q_MEDIA_NOT_RUN;
+   R->PrepareStatus=PrepareDomain(R);
+diff --git a/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/PcieDmaTables.h b/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/PcieDmaTables.h
+--- a/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/PcieDmaTables.h
++++ b/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/PcieDmaTables.h
+@@ -29,6 +29,28 @@
+   }
+   return TRUE;
+ }
++// Media uses the same HAL descriptor encoding/TCR2 36-bit output aperture,
++// with an independent 32-bit IOVA. Do not relax the PCIe mapper above.
++STATIC inline BOOLEAN
++B5qMediaMapPool(USB_DMA_TABLES *Tables,UINT64 Iova,UINT64 Physical,UINT64 Bytes)
++{
++  if(!Bytes || Bytes>0x20000000ULL || (Iova|Physical|Bytes)&0x1fffff ||
++     Physical<0x80000000ULL || Physical>0x1000000000ULL-Bytes ||
++     Iova>0x100000000ULL-Bytes || Tables->Used!=0 || Tables->Capacity<3)return FALSE;
++  UINT64 *Root=UsbDmaNewTable(Tables);
++  if(Root==NULL)return FALSE;
++  while(Bytes){
++    UINT64 *L1=UsbDmaChild(Tables,&Root[(Iova>>39)&511]);
++    if(L1==NULL)return FALSE;
++    UINT64 *L2=UsbDmaChild(Tables,&L1[(Iova>>30)&511]);
++    if(L2==NULL)return FALSE;
++    UINT64 *Entry=&L2[(Iova>>21)&511];
++    if(*Entry)return FALSE;
++    *Entry=Physical|USB_DMA_LEAF_ATTR|USB_DMA_BLOCK_TYPE;
++    Iova+=1ULL<<21;Physical+=1ULL<<21;Bytes-=1ULL<<21;
++  }
++  return TRUE;
++}
+ // b5q also describes the QGIC MSI controller at 17110040, SPI768..799.
+ // The native SPI consumer uses that doorbell, not sheng's nonexistent MSI141.
+ // Like Samsung pci-msm-msi.c, map the register page through the PCIe domain.

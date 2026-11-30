@@ -2,6 +2,7 @@
 """Rebuild kernel/ADT/menu in a verified native payload without rebuilding System/Data."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -17,8 +18,14 @@ def sha(path):
     with Path(path).open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 
 
-def fixups(data,rules):
-    """Replace only the existing chosen/text-fixups property, preserving every other byte."""
+def fixups(data,rules,options=None):
+    """Update selected board handoff properties; preserve native volume identities."""
+    replacements={'text-fixups':b''.join(r.encode()+b'\0' for r in rules)}
+    if options is not None:
+        replacements['darwinboot-memory-outside']=bytes(16*options['owned_memory_outside_ranges'])
+        replacements['darwinboot-memory-outside-kept']=b''.join(
+            struct.pack('<QQ',*[int(v,0) for v in row.split(':')])
+            for row in options['owned_memory_outside_reserved'])
     edits=[]
     def walk(at,parent=None):
         count,children=struct.unpack_from('<II',data,at);at+=8;props={};items=[]
@@ -29,12 +36,14 @@ def fixups(data,rules):
         name=props['name'].rstrip(b'\0').decode();here='/' if parent is None else parent.rstrip('/')+'/'+name
         if here=='/chosen':
             for name,begin,value,n in items:
-                if name=='text-fixups':edits.append((begin,value+((n+3)&~3)))
+                if name in replacements:edits.append((begin,value+((n+3)&~3),name))
         for _ in range(children):at=walk(at,here)
         return at
-    assert walk(0)==len(data) and len(edits)==1
-    body=b''.join(r.encode()+b'\0' for r in rules);begin,end=edits[0]
-    return data[:begin]+struct.pack('<32sI',b'text-fixups',len(body))+body+bytes((-len(body))%4)+data[end:]
+    assert walk(0)==len(data) and {n for _,_,n in edits}==set(replacements)
+    for begin,end,name in sorted(edits,reverse=True):
+        body=replacements[name]
+        data=data[:begin]+struct.pack('<32sI',name.encode(),len(body))+body+bytes((-len(body))%4)+data[end:]
+    return data
 
 
 def menu_args(text,line):
@@ -90,7 +99,7 @@ def main():
         env=dict(os.environ,**kernel.version_env({},ctx),UNIXNU_UEFI=str(a.font_source.resolve()))
         run(sys.executable,ctx.tree/'scripts/patch-xnu-entry-probe.py',assets/'kernel.macho','--no-reset','--panic-screen',env=env)
         run(sys.executable,ctx.tree/'scripts/seal-source-crypto-kernel.py',assets/'kernel.macho','--kernel-args',line,env=env)
-        adt=assets/'kernel.macho.adt';adt.write_bytes(fixups(adt.read_bytes(),ctx.board['payload']['text_fixups']))
+        adt=assets/'kernel.macho.adt';adt.write_bytes(fixups(adt.read_bytes(),ctx.board['payload']['text_fixups'],ctx.board['payload']['adt']))
         menu=boot/'unixnu.toml';menu.write_text(menu_args(menu.read_text(),line))
         shutil.copyfile(image,target)
         for n in ('kernel.macho','kernel.macho.crypto-hmac.json','kernel.macho.adt'):
@@ -111,4 +120,138 @@ def main():
     print('Built current native payload; unchanged real System/Data/addon/trust/UUID reused')
 
 
-if __name__=='__main__':main()
+def package_return(ci,work,fd):
+    import concurrent.futures,re
+    R=Path(__file__).resolve().parents[2];W=Path(work).resolve()
+    OLD=R/'artifacts/b5q-mainline-release';BASE=R/'artifacts/b5q-mainline-ci-46309736254'
+    sys.path[:0]=[str(R/'UniXNU/scripts'),str(R/'UniXNU-b5q/scripts')]
+    from unixnu import ramdisk
+    from b5q_display import runtime_reusable
+    from b5q_gpu_adt import verify as verify_gpu_firmware
+    def load(name,path):
+        spec=importlib.util.spec_from_file_location(name,path);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
+    def sha(path):
+        with Path(path).open('rb')as f:return hashlib.file_digest(f,'sha256').hexdigest()
+    def rec(path):return dict(bytes=Path(path).stat().st_size,sha256=sha(path))
+    def run(*args,**kw):return subprocess.run(list(map(str,args)),check=True,**kw)
+    fd=Path(fd).resolve()
+    ci=Path(ci).resolve();transfer=json.loads((ci/'transfer-index.json').read_text())
+    expected=json.loads((W/'ci-run.json').read_text())
+    assert transfer['commit']==expected['head_sha'] and str(transfer['run'])==str(expected['id'])
+    assert transfer['artifact']['github_digest_verified']
+    for n,row in transfer['files'].items():assert rec(ci/n)==row,n
+    manifest=json.loads((ci/'package.manifest.json').read_text())
+    assert manifest['storage']==json.loads((BASE/'package.manifest.json').read_text())['storage']
+    assert manifest['runtime_build']['kernel_recompiled'] and not manifest['runtime_build']['runtime_rebuilt'] and not manifest['runtime_build']['system_rebuilt']
+    assert manifest['runtime_build']['reuse']['source_run']==46309736254
+    for n,rel in [('kernel.macho','kernel/kernel.macho'),('payload.img','payload/payload.img')]:assert rec(ci/rel)==manifest['outputs'][n]
+    km=json.loads((ci/'kernel/kernel.json').read_text())
+    assert km['mapping_complete'] and km['missing']=={} and not km['allow_missing'] and km['stub_symbol']is None
+    raw=(ci/'kernel/kernel.macho').read_bytes()
+    assert sha(ci/'kernel/kernel.macho')!=sha(BASE/'kernel/kernel.macho')
+    source=(R/'UniXNU-b5q/package/B5qBootPolicy.c').read_text()
+    builtin=''.join(re.findall(r'"([^"\n]*)"',source.split('char PE_builtin_boot_args[] =',1)[1])).encode()
+    assert builtin+b'\0'in raw,'linked boot policy is stale'
+    assert b'B5qVM: stage=Data-mounted VM-path-ready=%u status=%d\\n'in raw or b'B5qVM: stage=Data-mounted VM-path-ready=%u status=%d\n'in raw
+    for value in (b'timebase-user=0',b'cpufreq-cap=1950'):assert value in builtin
+    assert b'timebase-user=1'not in builtin
+    assert b'B5qBacklight: stage=busy status=%08x pattern=%08x retry=%u/8\n'in raw
+    assert b'B5qBacklight: stage=request level=%u count=%u\n'in raw
+    for n in ['NativeSandboxGrantProcess','backboardd,WindowServer,corebrightnessd','force-brightness-control']:
+        assert n.encode()+b'\0'in raw,n
+    for marker in [b'path=framebuffer',b'B5qVM: state phase=',b'B5qVM: enable-swap flags=',b'B5qWifi: regulatory-wait',b'B5qWifi: regulatory-wake',b'B5qWifi: power-begin',b'hub-history-before-cc27',b'host-cc27-dequeue',b'B5qVideo: surface-lookup',b'B5qVideo: request-details',b'B5qVideo: tile-format']:
+        assert marker in raw,('missing current linked diagnostic',marker)
+    media=json.loads(next(ci.rglob('media-build.json')).read_text())
+    backlight_sources={n:h for n,h in media['sources'].items()if n.endswith('B5qBacklight.cpp')}
+    assert len(backlight_sources)==1 and next(iter(backlight_sources.values()))==sha(R/'UniXNU-b5q/package/B5qBacklight.cpp')
+    for marker in [b'B5qAudio: prepare stage=ADSP-wait',b'B5qAudio: prepare stage=container-open',b'B5qAudio: prepare stage=service-register',b'qcom-dwc3: host-ir-bridge',b'ir1Delivered=',b'B5qBattery: charger-ro',b'B5qVideo: pool op=',b'allocation-error=',b'B5qDP: train-cr',b'B5qDP: train-phy',b'B5qDP: train-clock',b'B5qBattery: charge-policy',b'B5qVM: stage=swap-mount',b'B5qVM: swap phase=',b'B5qDP: dpu-busy',b'host-input-context',b'host-descriptor8',b'B5qVideo: unknown-message',b'B5qVideo: requirement-total']:
+        assert marker in raw,('missing new linked diagnostic',marker)
+    for name in ['B5qAudioBoard.cpp','B5qVideoMemory.cpp','B5qDaily.cpp']:
+        recorded=[h for n,h in media['sources'].items()if Path(n).name==name]
+        assert recorded==[sha(R/'UniXNU-b5q/package'/name)],name
+    generated=R/'artifacts/b5q-p4-work/target'
+    for group,name in [('generated-audio-service','AudioProbe.cpp'),('generated-video','VtHost.cpp'),('generated-video','IrisMedia.cpp')]:
+        recorded=[h for n,h in media['sources'].items()if Path(n).name==name]
+        assert recorded==[sha(generated/group/name)],name
+    # Metadata is reused for provenance only; no System/Data image is recreated.
+    native=ci/'native-system';layout=json.loads((native/'disk.json').read_text())
+    roles={n:layout[n]['uuid'].lower()for n in ('system','data','preboot','vm','update','hardware','xart')}
+    for p in native.glob('*.json'):assert sha(p)==sha(BASE/'native-system'/p.name),p.name
+    board=tomllib.loads((R/'UniXNU-b5q/board.toml').read_text());line=' '.join(board['payload']['kernel_args']);assert len(line.encode())<1023
+    assert 'vsync=48'in line.split() and len(board['payload']['text_fixups'])==2
+    generated=json.loads((ci/'runtime/generated.json').read_text())
+    addon=ci/'runtime'/Path(generated['gpu_addon']).name
+    assert sha(addon)==sha(BASE/'runtime'/addon.name)==json.loads((native/'build-inputs.json').read_text())['addon_sha256']
+    assert runtime_reusable(R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree',addon)
+    assert sha(ci/'runtime/DarwinBoot.efi')!=sha(BASE/'runtime/DarwinBoot.efi'),'new media loader was not rebuilt'
+    # Validate the returned archive/source relationship, even though its inputs are unchanged.
+    load('returned_gpu_proof',OLD/'full-gpu-proof.py').verify(ci,W)
+    fs=load('native_esp_files',R/'scripts/b5q-install/package-usb-dma-esp.py')
+    report=json.loads((ci/'payload/payload.json').read_text());assert report['panic_screen'] and report['kernel_args']==line
+    with tempfile.TemporaryDirectory(prefix='esp-only-',dir=W)as td:
+        t=Path(td);fat=ci/'payload/payload.img'
+        if ramdisk.packed(fat):raw_fat=t/'payload.fat';ramdisk.decode(fat,raw_fat);fat=raw_fat
+        run('fsck.fat','-n',fat)
+        stage=t/'files';fs.members(fat,stage);boot=stage/'EFI/UniXNU';assets=boot/'Payloads'
+        for n,key in [('kernel.macho','payload_kernel_sha256'),('kernel.macho.adt','adt_sha256'),('kernel.macho.trustcache','trust_cache_sha256'),('scratch-data.img','data_ramdisk_sha256')]:assert sha(assets/n)==report[key],n
+        assert (assets/'scratch-data.img').read_bytes()==struct.pack('<8sIIQQ',b'DBRDISK1',1,4096,layout['bytes'],0)
+        chosen=fs.adt_nodes((assets/'kernel.macho.adt').read_bytes())['/chosen'][2]
+        for n in ('boot-uuid','apfs-preboot-uuid'):assert chosen[n].rstrip(b'\0').decode().lower()==roles['system']
+        assert roles['system']in chosen['root-matching'].decode().lower()
+        assert chosen['text-fixups'].rstrip(b'\0').decode().split('\0')==board['payload']['text_fixups']
+        verify_gpu_firmware(chosen)
+        assert len(chosen['darwinboot-memory-outside'])==16*board['payload']['adt']['owned_memory_outside_ranges']
+        expected_kept=b''.join(struct.pack('<QQ',*[int(v,0)for v in row.split(':')]) for row in board['payload']['adt']['owned_memory_outside_reserved'])
+        assert chosen['darwinboot-memory-outside-kept']==expected_kept
+        sealed=t/'seal-verify' ;shutil.copyfile(assets/'kernel.macho',sealed)
+        run(sys.executable,R/'UniXNU/scripts/seal-source-crypto-kernel.py',sealed,'--kernel-args',line,env=dict(os.environ,UNIXNU_XNU_ARCH='arm64e',UNIXNU_IOS_VERSION='27.0',UNIXNU_XNU_TARGET='macosx'))
+        assert sha(sealed)==sha(assets/'kernel.macho')
+        commands=[
+          ('linked-PAC','check-stage-linked-PAC.py',['--kernel',assets/'kernel.macho','--out',W/'linked-PAC.json']),
+          ('actual-map-cache','check-returned-cache.py',['--ci',ci,'--out',W/'actual-map-cache.json']),
+          ('actual-board-callbacks','check-stage-returned-objects.py',['--ci',ci,'--out',W/'actual-board-callbacks']),
+          ('media-DP-PAC','check-media-callback-pac.py',['--ci',ci,'--dp','--hid',next(ci.rglob('NativeHidInput.o')),'--out',W/'media-DP-PAC.json']),
+          ('wireless-closure','check-wireless-target-closure.py',['--ci',ci,'--esp',fat,'--out',W/'wireless-closure.json']),
+          ('media-closure','check-media-target-closure.py',['--ci',ci,'--esp',fat,'--out',W/'media-closure.json']),
+          ('DP-native-ABI','check-dp-returned.py',['--ci',ci,'--esp',fat,'--fd',fd,'--source-root',R/'UniXNU-b5q/package','--out',W/'DP-native-ABI'])]
+        def gate(row):
+            name,script,args=row
+            with (W/(name+'.log')).open('w')as log:run(sys.executable,R/'scripts/b5q-install'/script,*args,stdout=log,stderr=subprocess.STDOUT)
+            print('PASS '+name,flush=True)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3)as pool:list(pool.map(gate,commands))
+        loader=ci/'runtime/DarwinBoot.efi';pe=loader.read_bytes();off=struct.unpack_from('<I',pe,0x3c)[0]
+        assert pe[:2]==b'MZ' and pe[off:off+4]==b'PE\0\0' and struct.unpack_from('<H',pe,off+4)[0]==0xaa64
+        for marker in (b'b5q-usb-dma-ready',b'b5q-dp-dma-ready',b'payload-disk-outside=0'):assert marker in pe
+        from unixnu.boot_template import loader_pe
+        booter=loader_pe(fd.read_bytes(),'9b665204-a133-47a2-9396-9e2b370a4e25')
+        (boot/'Drivers').mkdir(exist_ok=True);shutil.copyfile(loader,boot/'Drivers/DarwinBoot.efi')
+        (stage/'EFI/BOOT').mkdir(exist_ok=True);(stage/'EFI/BOOT/BOOTAA64.EFI').write_bytes(booter)
+        menu=boot/'unixnu.toml';text=menu.read_text();assert not tomllib.loads(text).get('driver')
+        menu.write_text(text+'\n[[driver]]\npath = "Drivers/DarwinBoot.efi"\n')
+        (stage/'startup.nsh').write_bytes(b'\\EFI\\BOOT\\BOOTAA64.EFI\r\n')
+        token=next(x.split('=',1)[1]for x in board['payload']['kernel_args']if x.startswith('b5q-log-token='))
+        run(sys.executable,R/'scripts/b5q-install/make-xnu2log.py','--out',stage/'XNU2LOG.BIN','--token',token)
+        assert (stage/'XNU2LOG.BIN').stat().st_size==33566720
+        esp=W/'esp.img'
+        with esp.open('xb')as f:f.truncate(800<<20)
+        run('mformat','-i',esp,'-T','204800','-S','5','-c','1','-F','-v','B5QMACOS','::')
+        for name in ('EFI','startup.nsh','XNU2LOG.BIN'):run('mcopy','-s','-i',esp,stage/name,'::/')
+        run('fsck.fat','-n',esp);fs.image_format(esp);members={}
+        for p in sorted(stage.rglob('*')):
+            if not p.is_file():continue
+            rel=p.relative_to(stage).as_posix();readback=t/'readback';readback.unlink(missing_ok=True)
+            run('mcopy','-i',esp,'::/'+rel,readback);assert rec(readback)==rec(p),rel;members[rel]=rec(p)
+        run(sys.executable,R/'scripts/b5q-install/verify-esp-log.py','--esp',esp,'--out',W/'log-allocation.json')
+        proof=subprocess.check_output([str(OLD/'verify-native-log'),str(esp),str(OLD/'native-log-gpt.bin')],text=True)
+        (W/'native-log-proof.txt').write_text(proof)
+    result=dict(passed=True,status='HOST_VERIFIED_PENDING_HARDWARE',ci_run=expected['id'],commit=expected['head_sha'],esp=rec(esp),members=members,
+        fixups=board['payload']['text_fixups'],kernel_args_bytes=len(line.encode()),linked_boot_policy_verified=True,backlight_source_identity_verified=True,
+        firmware_rebuilt=True,firmware=rec(fd),runtime_rebuilt=False,system_Data_rebuilt=False,system_partition_written=False,GPT_written=False,
+        native_UUID_preserved=True,hardware_verified=False)
+    (W/'package.json').write_text(json.dumps(result,indent=2)+'\n');print('PASS ESP-only package',esp,flush=True)
+
+
+if __name__=='__main__':
+    if len(sys.argv)>1 and sys.argv[1]=='package-return':
+        package_return(sys.argv[2],sys.argv[3],sys.argv[4])
+    else:main()

@@ -107,6 +107,18 @@ struct Dpu {
  template<class Io>bool quiesce(Io &io){
   if(!active)return true;
   const auto &r=resources;const uint32_t ctl=r.ctlBase[r.ctl];
+  if(!started){
+   // Samsung sde_hw_ctl_reset_control: an unstarted INTF has no VSYNC
+   // to consume FLUSH. Reset only our exclusively claimed CTL, and wait
+   // for the hardware reset completion before restoring prior state.
+   io.write(ctl+0x30,1);io.barrier();bool reset=false;
+   for(unsigned us=0;us<2000;us+=20){
+    if(!(io.read(ctl+0x30)&1)){reset=true;break;}io.delay(20);
+   }
+   if(!reset)return false;
+   while(savedCount){const auto v=saved[--savedCount];io.write(v.offset,v.value);}
+   io.barrier();active=prepared=started=pending=false;return true;
+  }
   bool idle=false;
   io.write(ctl+0xfc,0);io.write(ctl+0xf4,0);io.write(ctl+0xe4,0);
   if(r.count==2)io.write(ctl+0x100,1u<<(r.lm[0]/2));

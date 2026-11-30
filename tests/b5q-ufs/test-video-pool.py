@@ -40,9 +40,9 @@ void b5q_video_pool_log(const char*,uint32_t,uint32_t,uint32_t,uint64_t,uint32_t
 template<class... T>void IOLog(const char*,T...){}
 FUNCTIONS
 int main(){
- void *base=nullptr;assert(!posix_memalign(&base,0x200000,0x8000000));
- Pool p;pool=&p;assert(p.init(base,0x40000000,0x8000000));assert(!p.init(base,0x40000000,0x8000000));
- {Pool bad;assert(!bad.init(base,0xfffff000,0x2000));assert(!bad.init(base,0,0x8001000));assert(!bad.init(base,1,4096));}
+ void *base=nullptr;assert(!posix_memalign(&base,0x200000,0x20000000));
+ Pool p;pool=&p;assert(p.init(base,0x40000000,0x20000000));assert(!p.init(base,0x40000000,0x20000000));
+ {Pool bad;assert(!bad.init(base,0xfffff000,0x2000));assert(!bad.init(base,0,0x20001000));assert(!bad.init(base,1,4096));}
  uint32_t bus=0;assert(!p.allocate(UINT64_MAX,4096,&bus));assert(!p.allocate(4096,4097,&bus));assert(!p.allocate(4096,4096,nullptr));
  void *small=p.allocate(4096,4096,&bus);assert(small&&bus==0x40000000);
  void *aligned=p.allocate(4096,0x100000,&bus);assert(aligned&&bus==0x40100000);
@@ -60,7 +60,7 @@ int main(){
   }
  }
  for(auto a:live)assert(p.release(a.p));assert(p.count==1&&p.used==0);
- void *all=p.allocate(0x8000000,4096,&bus);assert(all&&!p.allocate(1,4096,&bus));assert(p.release(all));
+ void *all=p.allocate(0x20000000,4096,&bus);assert(all&&!p.allocate(1,4096,&bus));assert(p.release(all));
  IOMemoryDescriptor memory(16384);for(size_t i=0;i<memory.data.size();++i)memory.data[i]=uint8_t(i);
  QcomIrisBuffer b{};assert(!b5q_video_map(&memory,123,6000,&b));assert(memory.refs==2&&memory.prepares==1);
  assert(b.clientBytes==6000&&b.offset==123&&b.bytes==8192);
@@ -79,14 +79,23 @@ int main(){
  assert(!b5q_video_input(nullptr,1)&&!b5q_video_output(nullptr,0,1));
  // Repeated partial 4K sessions: pool pressure must unwind to one full extent.
  for(unsigned session=0;session<16;session++){
-  QcomIrisBuffer frames[16]{};unsigned count=0;
-  for(;count<16;count++)if(b5q_video_allocate(3840ull*2160*3,4096,&frames[count]))break;
-  assert(count>0&&count<6&&p.freeLargest()<3840ull*2160*3);
+  QcomIrisBuffer frames[32]{};unsigned count=0;
+  for(;count<32;count++)if(b5q_video_allocate(3840ull*2160*3,4096,&frames[count]))break;
+  assert(count>16&&count<32&&p.freeLargest()<3840ull*2160*3);
   for(unsigned i=0;i<count;i++)b5q_video_release(&frames[i]);
-  assert(p.used==0&&p.count==1&&p.freeLargest()==0x8000000);
+  assert(p.used==0&&p.count==1&&p.freeLargest()==0x20000000);
  }
+ // Captured worst-case full queues exceed 512MiB by about1.53MiB;
+ // reject cleanly. A live 1080p single-pair demand fits beside wallpaper.
+ QcomIrisBuffer concurrent[2]{};
+ assert(!b5q_video_allocate(430768128,4096,&concurrent[0]));
+ assert(b5q_video_allocate(107704320,4096,&concurrent[1])==-ENOMEM);
+ assert(!b5q_video_allocate(70803456,4096,&concurrent[1]));
+ assert(b5q_video_allocate(64<<20,4096,&b)==-ENOMEM);
+ b5q_video_release(&concurrent[1]);b5q_video_release(&concurrent[0]);
+ assert(!p.used&&p.count==1&&p.freeLargest()==0x20000000);
  free(base);
- puts("PASS production128MiBpool:12000fragmentation/overlap/alignment/exhaustion operations; Iris repeated input/output-offset/bounds/wiring/fault lifetime ASanUBSan");
+ puts("PASS production512MiBpool:12000fragmentation/overlap/alignment/exhaustion operations; Iris repeated input/output-offset/bounds/wiring/fault lifetime ASanUBSan");
 }
 '''
 code=code.replace('FUNCTIONS','\n'.join(function(n)for n in [

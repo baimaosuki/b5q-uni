@@ -163,5 +163,19 @@ int main(void)
   result.State.OwnedBytes = 0x300000000;
   WriteUsbDmaResult(tree, &adt, &result, &map, sizeof(map), sizeof(map), 0x8c0004000, 0x300000000, FALSE, NULL,0,NULL,0);
   assert(tree[0] == 0);
+  // The enlarged outside table may adopt low conventional fragments.
+  // Every entry must have a real identity mapping; UH remains unmapped.
+  assert(UsbDmaMapRange(&high,0xa8000000,0xb0000000));
+  assert(UsbDmaMapRange(&high,0xb4000000,0xb8000000));
+  assert(UsbDmaMapRange(&high,0xbab00000,0xc7cc0000));
+  result.Diagnostics.UsedPages=high.Used;
+  UINT64 outside[64*2];
+  for(unsigned i=0;i<64;i++){
+    outside[2*i]=(i<32?0xa8000000ULL:i<48?0xb4000000ULL:0xbab00000ULL)+i*8192;
+    outside[2*i+1]=4096;
+  }
+  assert(UsbDmaCoverage(&result.Diagnostics,first,last-first,NULL,0,(UINT8*)outside,64));
+  outside[126]=0xb0200000;
+  assert(!UsbDmaCoverage(&result.Diagnostics,first,last-first,NULL,0,(UINT8*)outside,64));
   puts("PASS USB actual0x88ba04000+6GiB every4KiB WB-IS, 1GiB/2MiB/4KiB mappings, unmapped holes, held table pool, optional ADT and final-map retry");
 }

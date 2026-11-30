@@ -31,5 +31,5 @@ def main():
  result=out/'build/DarwinBoot/DEBUG_CLANGPDB/AARCH64/DarwinBoot.efi'
  if not result.is_file():raise ValueError('standalone DarwinBoot build output missing')
  target=ctx.work/'runtime/DarwinBoot.efi';target.parent.mkdir(exist_ok=True);shutil.copyfile(result,target)
- target.with_suffix('.json').write_text(json.dumps(dict(upstream='98f528dd3c367c22de8635254494b52a0d67e343',board_patch_sha256=hashlib.sha256(patch.read_bytes()).hexdigest(),sha256=hashlib.sha256(target.read_bytes()).hexdigest(),firmware_rebuilt=False,hardware_verified=False),indent=2)+'\n')
+ target.with_suffix('.json').write_text(json.dumps(dict(upstream='98f528dd3c367c22de8635254494b52a0d67e343',sha256=hashlib.sha256(target.read_bytes()).hexdigest(),hardware_verified=False),indent=2)+'\n')
 if __name__=='__main__':main()

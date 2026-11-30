@@ -150,7 +150,7 @@ template<class Io>struct Session {
   }return fail(LinkError::Training);
  }
  // Only the scanout owner calls this after its retained-DMA/resource gate
- // and DPU setup passed. A trained link alone never sends video.
+ // and before DPU setup. A trained link alone never sends video.
  bool video(){
   videoStage=0;
   if(!trained||!io.connected())return fail(LinkError::Detached);

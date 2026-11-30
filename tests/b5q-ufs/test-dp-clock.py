@@ -18,14 +18,26 @@ struct Io {
  void delay(unsigned us){elapsed+=us;}
 };
 int main(){unsigned cases=0;
- for(unsigned rate:{6u,10u,20u,30u})for(unsigned pixel:{25175u,27000u,74250u,148500u,241500u,297000u,533250u,594000u}){
+ for(unsigned rate:{6u,10u,20u,30u})for(unsigned pixel:{148510u,241510u,533260u,25175u,27000u,74250u,148500u,241500u,297000u,533250u,594000u}){
   Io io;Clock<Io>c(io);assert(c.aux()&&c.link()&&c.pixel(pixel,rate));assert((io.regs[0x81c0]&0x71f)==1&&(io.regs[0x8174]&0x71f)==0x101&&(io.regs[0x8190]&0x71f)==0x201);
-  const unsigned parent=rate==6?810000:1350000;const unsigned m=io.regs[0x8194],n=((~io.regs[0x8198])&65535)+m;assert(uint64_t(parent)*m==uint64_t(pixel)*n);assert(m&&m<=65535&&n<=65535);cases++;
+  const unsigned parent=rate==6?810000:1350000;const unsigned m=io.regs[0x8194],n=((~io.regs[0x8198])&65535)+m;const uint64_t lhs=uint64_t(parent)*m,rhs=uint64_t(pixel)*n;assert((lhs>rhs?lhs-rhs:rhs-lhs)*1000000<=rhs*10);assert(m&&m<=65535&&n<=65535);cases++;
  }
  {Io io;io.updateStuck=true;Clock<Io>c(io);assert(!c.aux()&&io.elapsed==1000&&c.failed==0x81bc);}
  {Io io;io.branchStuck=true;Clock<Io>c(io);assert(!c.link()&&io.elapsed==1000&&c.failed==0x8040);}
  {Io io;Clock<Io>c(io);assert(!c.pixel(0,20)&&!c.pixel(148500,9)&&io.writes.empty());}
  for(unsigned out=1;out<65536;out++){Ratio r;assert(r.make(out,65535)&&uint64_t(out)*r.n==uint64_t(65535)*r.m);cases++;}
+
+ for(unsigned parent:{810000u,1350000u})for(unsigned pixel:{148510u,241510u,533260u,594010u,65537u,148500u}){
+  Ratio best;assert(best.make(pixel,parent));
+  const uint64_t diff=uint64_t(parent)*best.m>uint64_t(pixel)*best.n?uint64_t(parent)*best.m-uint64_t(pixel)*best.n:uint64_t(pixel)*best.n-uint64_t(parent)*best.m;
+  for(uint64_t q=1;q<=65535;q++){
+   const uint64_t floor=uint64_t(pixel)*q/parent;
+   for(uint64_t p:{floor,floor+1})if(p&&p<=65535){
+    const uint64_t a=uint64_t(parent)*p,b=uint64_t(pixel)*q,error=a>b?a-b:b-a;
+    assert(diff*q<=error*best.n);
+   }
+  }
+ }
  printf("PASS SamsungDPclock %ucases:exactMND/DP0VCOparent/RCGpreservation/4linkrates/32displayclocks/1msbounds ASanUBSan\n",cases);
 }
 '''

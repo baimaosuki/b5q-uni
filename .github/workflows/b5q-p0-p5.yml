@@ -103,6 +103,7 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v2-${{ hashFiles('UniXNU/scripts/data/adreno-compiler-inputs.json', 'UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/components.toml', 'UniXNU-b5q/patches/tools/**', 'UniXNU-b5q/scripts/b5q_m2v.py', 'UniXNU-b5q/scripts/b5q_display.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v2-${{ hashFiles('UniXNU/scripts/data/adreno-compiler-inputs.json', 'UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/components.toml', 'UniXNU-b5q/patches/tools/**', 'UniXNU-b5q/scripts/b5q_m2v.py', 'UniXNU-b5q/scripts/b5q_display.py') }}-
+            ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v2-
       - name: Restore Homebrew downloads
         id: brew-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
@@ -263,6 +264,9 @@ jobs:
             python3 UniXNU-b5q/scripts/build-b5q-native-system.py --unixnu UniXNU --device UniXNU-b5q --out "$GITHUB_WORKSPACE/UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/native-system"
           fi
           python3 UniXNU-b5q/scripts/build-b5q-loader.py --unixnu UniXNU --device UniXNU-b5q
+      - name: Build updated native standalone loader
+        if: ${{ success() && inputs.native_payload_only && !inputs.reuse_firmware }}
+        run: python3 UniXNU-b5q/scripts/build-b5q-loader.py --unixnu UniXNU --device UniXNU-b5q
       - name: Check out pinned panic-screen font source only
         if: success()
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -524,6 +528,8 @@ jobs:
           git -C UniXNU/drivers/DarwinBoot apply "$GITHUB_WORKSPACE/patches/uefi-b5q/0018-darwinboot-usb-coverage.patch"
           git -C uefi-b5q apply "$GITHUB_WORKSPACE/patches/uefi-b5q/0019-b5q-pcie-64m.patch"
           git -C UniXNU/drivers/DarwinBoot apply "$GITHUB_WORKSPACE/patches/uefi-b5q/0020-darwinboot-pcie-64m.patch"
+          git -C uefi-b5q apply "$GITHUB_WORKSPACE/patches/uefi-b5q/0021-b5q-reclaim-and-high-video.patch"
+          git -C UniXNU/drivers/DarwinBoot apply "$GITHUB_WORKSPACE/patches/uefi-b5q/0022-darwinboot-high-video.patch"
           git -C UniXNU apply "$GITHUB_WORKSPACE/patches/uefi-b5q/0006-unixnu-ramdisk-direct-decompress.patch"
           git -C uefi-b5q submodule update --init --depth 1 Binaries
           UNIXNU_UEFI="$GITHUB_WORKSPACE/uefi-b5q" python3 UniXNU-b5q/scripts/check-b5q-uefi.py

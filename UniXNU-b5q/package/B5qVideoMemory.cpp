@@ -65,7 +65,7 @@ int b5q_video_allocate(uint64_t bytes,uint32_t alignment,QcomIrisBuffer *b) {
 int b5q_video_map(IOMemoryDescriptor *memory,uint64_t offset,uint64_t bytes,QcomIrisBuffer *b) {
     if(!b){b5q_video_pool_log("null-buffer",0,0,0,bytes,4096,-EINVAL,true);return -EINVAL;}*b={};
     if(!memory||!bytes||offset>memory->getLength()||bytes>memory->getLength()-offset){b5q_video_pool_log("invalid-map",0,0,0,bytes,4096,-EINVAL,true);return -EINVAL;}
-    if(bytes>0x8000000-(offset&4095)){b5q_video_pool_log("map-range-failed",0,0,0,bytes,4096,-ENOMEM,true);return -ENOMEM;}
+    if(!pool||bytes>pool->bytes-(offset&4095)){b5q_video_pool_log("map-range-failed",0,0,0,bytes,4096,-ENOMEM,true);return -ENOMEM;}
     const int error=b5q_video_allocate(bytes+(offset&4095),4096,b);if(error)return error;
     if(memory->prepare(kIODirectionInOut)!=kIOReturnSuccess){b5q_video_release(b);b5q_video_pool_log("map-prepare-failed",0,0,0,bytes,4096,-ENOMEM,true);return -ENOMEM;}
     memory->retain();b->memory=memory;b->offset=offset;b->clientBytes=bytes;return 0;

@@ -63,3 +63,37 @@ with tempfile.TemporaryDirectory(prefix='native-transport-', dir=W) as td:
     native_macos_build_performed=False, checks=checks), indent=2) + '\n')
 for name in checks:
     print('PASS', name)
+
+# Reuse the deployed ADT without changing System/Data identities or GPU input.
+import struct, subprocess, tomllib
+payload_tool = load('native_payload_rebuild', R / 'UniXNU-b5q/scripts/rebuild-b5q-native-payload.py')
+esp_tool = load('native_adt_reader', R / 'scripts/b5q-install/package-usb-dma-esp.py')
+board = tomllib.loads((R / 'UniXNU-b5q/board.toml').read_text())
+with tempfile.TemporaryDirectory(prefix='native-handoff-', dir=W) as td:
+    adt = Path(td) / 'kernel.adt'
+    subprocess.run(['mcopy', '-i', str(R / 'artifacts/b5q-review25-3-5-release/esp.img'),
+                    '::/EFI/UniXNU/Payloads/kernel.macho.adt', str(adt)], check=True)
+    before = adt.read_bytes()
+    updated = payload_tool.fixups(before, board['payload']['text_fixups'], board['payload']['adt'])
+    old = esp_tool.adt_nodes(before); new = esp_tool.adt_nodes(updated)
+    assert old.keys() == new.keys()
+    for path in old:
+        a, b = old[path][2], new[path][2]
+        assert a.keys() == b.keys()
+        for name in a:
+            if path == '/chosen' and name in ('darwinboot-memory-outside', 'darwinboot-memory-outside-kept'):
+                continue
+            assert a[name] == b[name], (path, name)
+    chosen = new['/chosen'][2]; config = board['payload']['adt']
+    assert len(chosen['darwinboot-memory-outside']) == 16 * config['owned_memory_outside_ranges']
+    expected = b''.join(struct.pack('<QQ', *[int(v, 0) for v in row.split(':')])
+                        for row in config['owned_memory_outside_reserved'])
+    assert chosen['darwinboot-memory-outside-kept'] == expected
+    assert payload_tool.fixups(updated, board['payload']['text_fixups'], config) == updated
+    try:
+        payload_tool.fixups(before, board['payload']['text_fixups'], board['payload'])
+    except KeyError:
+        pass
+    else:
+        raise AssertionError('wrong board nesting accepted')
+print('PASS deployed native ADT: current outside ranges, UUID/GPU preservation and idempotence')
