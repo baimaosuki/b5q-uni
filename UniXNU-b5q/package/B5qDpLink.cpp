@@ -87,6 +87,24 @@ struct Hardware {
   fault=true;return nullptr;
  }
  uint32_t read(Block b,unsigned off){auto *p=address(b,off);return p?*p:0;}
+ // All offsets below are read-only snapshots from Samsung dp_catalog_v420/
+ // dp_pll_4nm and dispcc-kalama. Ownership gates prevent powered-off reads.
+ unsigned trainGroups=0,crLogs=0;
+ void trainDiagnostic(const char *phase,unsigned rate,unsigned lanes,unsigned voltage,unsigned pre,const uint8_t *status,unsigned error,unsigned owned){
+  if(!strcmp(phase,"start"))++trainGroups;
+  if(!strcmp(phase,"cr")){
+   if(++crLogs>128&&crLogs%256)return;
+   IOLog("B5qDP: train-cr rate=%u lanes=%u voltage=%u pre=%u dpcd202=%02x %02x %02x %02x %02x %02x round=%u\n",rate,lanes,voltage,pre,status[0],status[1],status[2],status[3],status[4],status[5],crLogs);return;
+  }
+  if(trainGroups>32&&trainGroups%128)return;
+  IOLog("B5qDP: train-%s rate=%u lanes=%u voltage=%u pre=%u error=%u owned=%x attempt=%u\n",phase,rate,lanes,voltage,pre,error,owned,trainGroups);
+  if((owned&1)&&phy.va){
+   IOLog("B5qDP: train-phy pll1f8=%08x pll1d0=%08x phy10=%08x phy18=%08x phy1c=%08x phy70=%08x phyc8=%08x phye4=%08x\n",read(Block::Pll,0x1f8),read(Block::Pll,0x1d0),read(Block::Phy,0x10),read(Block::Phy,0x18),read(Block::Phy,0x1c),read(Block::Phy,0x70),read(Block::Phy,0xc8),read(Block::Phy,0xe4));
+   for(unsigned index=0;index<2;index++){const Block tx=index?Block::Tx1:Block::Tx0;IOLog("B5qDP: train-tx%u 0c=%08x 14=%08x 20=%08x 3c=%08x 40=%08x\n",tx==Block::Tx0?0u:1u,read(tx,0x0c),read(tx,0x14),read(tx,0x20),read(tx,0x3c),read(tx,0x40));}
+  }
+  if((owned&4)&&disp.va)IOLog("B5qDP: train-clock cbcr8040=%08x 8048=%08x 8050=%08x 8058=%08x rcg8170=%08x cfg8174=%08x rcg818c=%08x cfg8190=%08x rcg81bc=%08x\n",read(Block::DispCc,0x8040),read(Block::DispCc,0x8048),read(Block::DispCc,0x8050),read(Block::DispCc,0x8058),read(Block::DispCc,0x8170),read(Block::DispCc,0x8174),read(Block::DispCc,0x818c),read(Block::DispCc,0x8190),read(Block::DispCc,0x81bc));
+  if((owned&2)&&dp.va)IOLog("B5qDP: train-controller main=%08x state=%08x cfg=%08x pattern=%08x\n",read(Block::Link,0),read(Block::Link,4),read(Block::Link,8),read(Block::Link,0x40));
+ }
  void write(Block b,unsigned off,uint32_t value){auto *p=address(b,off);if(p){*p=value;barrier();}}
  volatile uint32_t *gpio(unsigned pin,unsigned off){
   Window *w=pin==pins.select?&sel:pin==pins.enable?&en:nullptr;

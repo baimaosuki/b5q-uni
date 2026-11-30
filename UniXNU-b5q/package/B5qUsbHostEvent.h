@@ -76,7 +76,7 @@ bool pending(uint64_t table,unsigned tableEntries,uint64_t erdp,unsigned limit,R
 }
 template<class Read32>
 bool interrupter(unsigned runtime,unsigned index,unsigned windowBytes,Read32 read,Interrupter &out){
-    if(index>1u||(runtime&31u)||windowBytes<0x40u+index*0x20u||
+    if(index>2u||(runtime&31u)||windowBytes<0x40u+index*0x20u||
        runtime>windowBytes-(0x40u+index*0x20u))return false;
     const unsigned base=runtime+0x20u+index*0x20u;
     out={read(base),read(base+8)&65535u,

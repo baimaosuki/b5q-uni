@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix='b5q-audio-lifecycle-')as td:
 #include "B5qAudioQueue.h"
 constexpr unsigned kPeriodFrames=SHENG_AUDIO_PERIOD_FRAMES,kChannels=2,kRingFrames=SHENG_AUDIO_RING_FRAMES,kInFlight=4,kKeepMs=5000,kPeriodBytes=kPeriodFrames*kChannels*2;
 struct Audio {bool running=false,tone=false,outputError=false,statusRead=false;unsigned up=1,serving=1,want=ShengAudioOutputRunning,inFlight=0,handle=9;uint64_t next=0,done=0,first=0,stopAsked=0,dspAddr=0x1a0000000;ShengAudioControl *ctl;int16_t *out;B5qAudio::Queue periods;} gAudio;
-static ShengAudioControl control;static int16_t samples[kRingFrames*2];static int32_t native_audio_stats[16];
+static ShengAudioControl control;static int16_t samples[kRingFrames*2];static int32_t native_audio_stats[16],native_audio_service[8];
 static unsigned events[100],count,fault,submits,syncs,failSubmit;static uint64_t now;static int failed;
 static void event(unsigned n){assert(count<100);events[count++]=n;}
 static bool graphs(uint32_t op){event(op==AR_OP_GRAPH_PREPARE?1:op==AR_OP_GRAPH_START?2:3);return fault!=(op==AR_OP_GRAPH_PREPARE?1u:op==AR_OP_GRAPH_START?2u:3u);}

@@ -117,12 +117,56 @@ void QcomIrisDeviceRelease(QcomIrisBuffer *b) {
         'if (slot.mapped && (slot.memory != memory || slot.length != need)) unmapSlot(slot);','remap resized planes')
     media=replace(media,'else if ((cacheSync(memory, b->plane.bytesused), false)) r = Einval;',
         'else if (!b5q_video_input(&slot.map,b->plane.bytesused)) r = Eio;','copy every queued bitstream')
+    media=replace(media,'                    if (QcomIrisDeviceMap(memory, 0, need, &slot.map)) r = Enomem;',
+        '                    b5q_video_pool_log(input?"OUTPUT-before":"CAPTURE-before",m->id,m->width,m->height,need,4096,0);\n                    const int allocation=QcomIrisDeviceMap(memory,0,need,&slot.map);\n                    b5q_video_pool_log(input?"OUTPUT-after":"CAPTURE-after",m->id,m->width,m->height,need,4096,allocation,allocation!=0);\n                    if(allocation)r=Enomem;', 'session pool pressure before/after')
+    media=replace(media,'        m->used = false;',
+        '        b5q_video_pool_log("session-closed",m->id,m->width,m->height,0,4096,0,true);\n        m->used = false;', 'pool watermark after all session mappings return')
     (out/'IrisMedia.cpp').write_text(media)
     host=(iris/'kernel/VtHost.cpp').read_text()
     host=replace(host,'#include <IOKit/IOUserClient.h>',
         '#include "B5qIrisUserClient.h"','exact 2022 declaration for the module SDK')
     host=replace(host,'client->callExternalMethod(selector, &arguments)',
         'b5q_iris_call_external(client,selector,&arguments)','native nonvirtual member binding')
+    failure=r'''// Allocation failed: notify every accepted frame, including already acknowledged async input.
+// Never wait for a Demt reply on this terminal path; dfrm/dfin carry the same error.
+void failOutstanding(Session *s,int32_t error){
+    for(;;){
+        IOLockLock(s->lock);
+        if(!s->outstandingCount){IOLockUnlock(s->lock);break;}
+        const int64_t frame=s->outstanding[--s->outstandingCount];
+        IOLockUnlock(s->lock);
+        uint8_t message[160];Writer e(message,sizeof message);
+        e.header(cc("Demt"),FlagHostRequest,s->uuid,__atomic_fetch_add(&s->nextHostRequest,1,__ATOMIC_RELAXED));
+        e.s64(cc(",frm"),frame);e.s32(cc(",err"),error);e.u32(cc(",inf"),(syncFrame(s,frame)?0u:1u)|2u);
+        sendToGuest(s->client,e,message);
+    }
+    answerAllFrames(s,error);
+}
+'''
+    host=replace(host,'void dropOutstanding(Session *s) {',failure+'\nvoid dropOutstanding(Session *s) {','nonblocking terminal frame completion')
+    host=replace(host,'    bool evict = false, resync = false;',
+        '    bool evict = false, resync = false;\n    int allocationError=0;', 'terminal allocation error state')
+    host=replace(host,'if (r) { failed(52, r); return false; }',
+        'if (r) { failed(52,r);s->allocationError=-12904;return false; }', 'CAPTURE queue failure is terminal and answered')
+    host=replace(host,'        failed(8, r);',
+        '        failed(8,r);s->allocationError=-12904;', 'OUTPUT queue failure is terminal and answered')
+    worker_start=host.index('void workerMain(');worker_end=host.index('// --- The encoder',worker_start)
+    before,worker,after=host[:worker_start],host[worker_start:worker_end],host[worker_end:]
+    guard='            if (s->stopping || evictNow(s) || s->eventHead != s->eventTail) break;'
+    assert worker.count(guard)==2
+    worker=worker.replace(guard,guard.replace('s->stopping','s->allocationError || s->stopping'))
+    worker=replace(worker,'            answerFinish(s);','            if(s->allocationError)break;\n            answerFinish(s);','fail before successful finish acknowledgment')
+    host=before+worker+after
+    host=replace(host,'        if (idle || (s->evict && !s->stopping && evictNow(s))) {',
+        '        if (s->allocationError || idle || (s->evict && !s->stopping && evictNow(s))) {', 'allocation cleanup uses existing close lifecycle')
+    host=replace(host,'            const bool evicted = !idle;',
+        '            const int allocationError=s->allocationError;s->allocationError=0;\n            const bool evicted = !idle;', 'retain exact error through cleanup')
+    host=replace(host,'                dropOutstanding(s);',
+        '                if(allocationError)failOutstanding(s,allocationError);else dropOutstanding(s);', 'answer synchronous and asynchronous pending dfrm without waiting for Demt')
+    host=replace(host,'            if (finish) replyStatus(s->client, h, 0);',
+        '            if(allocationError){answerAllFrames(s,allocationError);IOLog("B5qVideo: session=%u wxh=%ux%u allocation-error=%d pending-replies-cleared=1\\n",s->v4l2,s->width,s->height,allocationError);}\n            if (finish) replyStatus(s->client,h,allocationError);', 'dfin and residual frames get explicit allocation error')
+    host=replace(host,'            if (!s->captureStreaming) setUpCapture(s);',
+        '            if(!s->captureStreaming&&!setUpCapture(s))s->allocationError=-12904;', 'capture setup map/query/stream errors cannot hang guest')
     (out/'VtHost.cpp').write_text(host)
     header=(iris/'include/QcomIrisDevice.h').read_text()
     header=replace(header,'    IOMemoryMap *map;','    IOMemoryMap *map;\n    uint64_t clientBytes; /* bounded client plane length, distinct from rounded pool extent */','logical bounds')

@@ -3,6 +3,26 @@
 #include <stdint.h>
 namespace B5qMax77705 {
 constexpr uint8_t pmic=0x66,charger=0x69,muic=0x25;
+// Samsung max77705-private.h DETAILS_01 (B4), not DETAILS_00 (B3).
+enum class ChargeState {Unknown,Charging,Full,NotCharging,Discharging};
+inline ChargeState chargeState(uint8_t detail) {
+ switch(detail&15u){
+ case 0:case 1:case 2:return ChargeState::Charging;
+ case 3:case 4:return ChargeState::Full;
+ case 5:case 6:case 7:return ChargeState::NotCharging;
+ case 8:case 10:case 11:return ChargeState::Discharging;
+ default:return ChargeState::Unknown;
+ }
+}
+struct ChargeDiagnostic {
+ uint8_t values[7]={255,255,255,255,255,255,255},pd0=255;
+ uint8_t valid=0;
+ template<class Io> void read(Io &io){
+  static constexpr uint8_t registers[]={0xb3,0xb4,0xb5,0xb7,0xb9,0xc0,0xc3};
+  for(unsigned i=0;i<7;i++)if(io.read(charger,registers[i],values[i]))valid|=1u<<i;
+  if(io.read(muic,0x0c,pd0))valid|=128u;
+ }
+};
 // Samsung max77705_chg_set_mode_state: preserve charger/buck state;
 // UNO->OTG passes through buck for at least1ms.
 // Native PDIC evidence: CC_STATUS0 0x0a bits7:6 are CCPinStat,

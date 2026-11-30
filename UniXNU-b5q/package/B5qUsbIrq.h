@@ -42,9 +42,11 @@ struct Bridge {
  void account(Delivery result){
   // secKicks is a successful-delivery count, not an active-sample count.
   if(result==Delivery::Delivered)++kicks;
-  else if(result==Delivery::FilterRejected)++noFilter;
+  // noFilter counts a missing registered handler; IOInterruptAction is
+  // void, so a delivered callback is not claimed as an accepted filter.
+  else if(result==Delivery::FilterRejected||result==Delivery::NotRegistered)++noFilter;
   else if(result==Delivery::BusyInFlight)++busy;
-  else if(result==Delivery::NotEnabled||result==Delivery::NotRegistered||result==Delivery::BadSource)++disabled;
+  else if(result==Delivery::NotEnabled||result==Delivery::BadSource)++disabled;
  }
  bool progress(bool active1,uint64_t erdp1,bool active2,uint64_t erdp2){
   if(!active1&&!active2){idle();return false;}

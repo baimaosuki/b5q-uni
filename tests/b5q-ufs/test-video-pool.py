@@ -36,6 +36,8 @@ struct IOMemoryDescriptor {
 struct QcomIrisBuffer {IOMemoryDescriptor *memory;uint32_t iova;uint64_t offset,bytes;void *cpu,*map;uint64_t clientBytes;};
 void barrier(){}
 void b5q_video_release(QcomIrisBuffer *);
+void b5q_video_pool_log(const char*,uint32_t,uint32_t,uint32_t,uint64_t,uint32_t,int,bool=false);
+template<class... T>void IOLog(const char*,T...){}
 FUNCTIONS
 int main(){
  void *base=nullptr;assert(!posix_memalign(&base,0x200000,0x8000000));
@@ -75,12 +77,20 @@ int main(){
  assert(b5q_video_map(&memory,16385,1,&b)==-EINVAL);assert(b5q_video_map(&memory,1,UINT64_MAX,&b)==-EINVAL);
  assert(!b5q_video_allocate(8193,4096,&b)&&b.bytes==12288&&b.clientBytes==8193);b5q_video_release(&b);
  assert(!b5q_video_input(nullptr,1)&&!b5q_video_output(nullptr,0,1));
+ // Repeated partial 4K sessions: pool pressure must unwind to one full extent.
+ for(unsigned session=0;session<16;session++){
+  QcomIrisBuffer frames[16]{};unsigned count=0;
+  for(;count<16;count++)if(b5q_video_allocate(3840ull*2160*3,4096,&frames[count]))break;
+  assert(count>0&&count<6&&p.freeLargest()<3840ull*2160*3);
+  for(unsigned i=0;i<count;i++)b5q_video_release(&frames[i]);
+  assert(p.used==0&&p.count==1&&p.freeLargest()==0x8000000);
+ }
  free(base);
  puts("PASS production128MiBpool:12000fragmentation/overlap/alignment/exhaustion operations; Iris repeated input/output-offset/bounds/wiring/fault lifetime ASanUBSan");
 }
 '''
 code=code.replace('FUNCTIONS','\n'.join(function(n)for n in [
-    'bool copyBounds(', 'int b5q_video_allocate(', 'int b5q_video_map(',
+    'void b5q_video_pool_log(', 'bool copyBounds(', 'int b5q_video_allocate(', 'int b5q_video_map(',
     'void b5q_video_release(', 'bool b5q_video_input(', 'bool b5q_video_output(']))
 with tempfile.TemporaryDirectory(prefix='b5q-video-pool-')as td:
     td=Path(td);(td/'test.cpp').write_text(code)

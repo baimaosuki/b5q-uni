@@ -287,7 +287,13 @@ extern "C" bool b5q_battery_snapshot(B5qFuelGauge::Raw *raw,
  IOLockLock(maxim->lock);
  const bool ok=B5qFuelGauge::read([](uint8_t address,uint8_t reg,uint16_t &value){
     return maxim->readWord(address,reg,value);
-   },pending)&&B5qMax77705::readCable(*maxim,next)&&maxim->read(0x69,0xb3,chargerDetail);
+   },pending)&&B5qMax77705::readCable(*maxim,next)&&maxim->read(0x69,0xb4,chargerDetail);
+ static unsigned diagnosticSamples;
+ if(ok&&++diagnosticSamples%6==1){
+  B5qMax77705::ChargeDiagnostic diag;diag.read(*maxim);
+  IOLog("B5qBattery: charger-ro valid=%02x b3=%02x b4=%02x b5=%02x b7=%02x b9=%02x c0=%02x c3=%02x CC0=%02x CC1=%02x PD0=%02x PD1=%02x BC=%02x\n",
+   diag.valid,diag.values[0],diag.values[1],diag.values[2],diag.values[3],diag.values[4],diag.values[5],diag.values[6],next.cc0,next.cc1,diag.pd0,next.pd,next.bc);
+ }
  IOLockUnlock(maxim->lock);
  if(ok){*raw=pending;*cable=next;*detail=chargerDetail;}
  return ok;

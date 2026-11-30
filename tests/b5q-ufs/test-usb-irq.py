@@ -66,6 +66,11 @@ void acceptedAndReenabled(OSObject *owner,void *ctx,IOService *nub,int source){a
 test=r"""
 std::atomic<bool> entered{false},allowExit{false},drained{false};
 void blocked(OSObject*,void*,IOService*,int){entered=true;while(!allowExit)std::this_thread::yield();callbackDone=true;}
+void secondary(OSObject*,void*,IOService *service,int source){
+ assert(source==1||source==2);auto *nub=static_cast<QcomDwc3Nub*>(service);
+ assert(nub->deliverSource(source)==B5qUsbIrq::Delivery::BusyInFlight);
+ assert(!nub->disableInterrupt(source));assert(!nub->enableInterrupt(source));
+}
 int main(){
  OSObject owner;expectedOwner=&owner;int cookie=7;expectedContext=&cookie;QcomDwc3Nub nub;
  assert(!nub.registerInterrupt(0,&owner,rejected,&cookie));assert(lineMasked&&gLineAttached&&attachCount==1&&owner.refs==2);
@@ -96,6 +101,32 @@ int main(){
  std::thread retire([&]{heapNub->unregisterInterrupt(0);QcomDwc3Nub::route(nullptr);drained=true;});
  allowExit=true;while(!irqDrained)std::this_thread::yield();retire.join();
  assert(drained&&destroyed==beforeDestroy+2);returnIRQ=true;heapIRQ.join();pauseDrain=false;
+ // Software sources retain/drain independently and never attach another GIC.
+ QcomDwc3Nub multi;multi.maxSources=3;QcomDwc3Nub::route(&multi);
+ const int attachedBefore=attachCount;
+ for(int src=1;src<=2;src++){
+  int type=0;assert(!multi.getInterruptType(src,&type)&&type==kIOInterruptTypeLevel);
+  assert(multi.deliverSource(src)==B5qUsbIrq::Delivery::NotRegistered);
+  assert(!multi.registerInterrupt(src,&owner,secondary,&cookie));
+  assert(multi.sourceState(src)==1&&multi.deliverSource(src)==B5qUsbIrq::Delivery::NotEnabled);
+  assert(!multi.enableInterrupt(src)&&multi.sourceState(src)==3);
+  assert(multi.deliverSource(src)==B5qUsbIrq::Delivery::Delivered&&multi.sourceState(src)==3);
+  assert(!multi.unregisterInterrupt(src)&&owner.refs==1);
+ }
+ assert(attachCount==attachedBefore&&multi.deliverSource(0)==B5qUsbIrq::Delivery::BadSource);
+ assert(!multi.registerInterrupt(2,&owner,blocked,&cookie));multi.enableInterrupt(2);
+ entered=false;allowExit=false;drained=false;
+ std::thread software([&]{multi.deliverSource(2);});while(!entered)std::this_thread::yield();
+ std::thread softwareDetach([&]{multi.unregisterInterrupt(2);drained=true;});
+ std::this_thread::sleep_for(std::chrono::milliseconds(5));assert(!drained&&owner.refs==2);
+ allowExit=true;software.join();softwareDetach.join();assert(owner.refs==1);
+ QcomDwc3Nub::route(nullptr);
+ B5qUsbIrq::Bridge absent;absent.noteSources(true,0,B5qUsbIrq::Delivery::NotRegistered,false,0,B5qUsbIrq::Delivery::NotEnabled);assert(absent.noFilter==1&&!absent.disabled);
+ B5qUsbIrq::Bridge bridge;
+ for(unsigned n=0;n<=B5qUsbIrq::Bridge::backoffAfter;n++)bridge.noteSources(true,64,B5qUsbIrq::Delivery::Delivered,true,128,B5qUsbIrq::Delivery::Delivered);
+ assert(bridge.throttled&&bridge.intervalMs()==50&&bridge.ir1Delivered&&bridge.ir2Delivered);
+ auto delivered=bridge.ir1Delivered;bridge.idle();assert(!bridge.throttled&&bridge.ir1Delivered==delivered);
+ bridge.noteSources(true,80,B5qUsbIrq::Delivery::Delivered,false,128,B5qUsbIrq::Delivery::NotEnabled);assert(bridge.intervalMs()==1);
  puts("PASS production USB IRQ:attach-race mask,65536/s fuse+role reset,19s@8193/s safe,targetref cleanup,blocked IRQ route/unregister drains withoutUAF; nohardIRQretain/release/free; finalthreadrefs destroyedbeforeIRQreturn");
 }
 """

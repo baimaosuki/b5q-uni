@@ -116,24 +116,37 @@ struct SpeakerGuard {
     ~SpeakerGuard(){if(held)IOLockUnlock(held);}
 };
 }
+#include "B5qAudioReady.h"
 extern "C" bool b5q_audio_amps_prepare(){
     SpeakerGuard guard;if(!guard.held)return false;
     auto *current=__atomic_load_n(&speakers,__ATOMIC_ACQUIRE);
     if(current)return current->bottom.prepared()&&current->top.prepared();
     void *file=nullptr;uint64_t bytes=0;
     const char *path="/private/var/ngpu/firmware/qcom/sm8550/b5q/tfa98xx.cnt";
-    int error=sheng_fw_open(path,&file,&bytes);
+    unsigned waitedMs=0;
+    IOLog("B5qAudio: prepare stage=container-open begin=1\n");
+    int error=B5qAudioReady::open([&](){file=nullptr;bytes=0;return sheng_fw_open(path,&file,&bytes);},
+        [](unsigned ms){IOSleep(ms);},ENOENT,waitedMs);
+    IOLog("B5qAudio: prepare stage=container-open error=%d waited_ms=%u bytes=%llu\n",error,waitedMs,bytes);
     if(error){IOLog("B5qAudio: container open=%d\n",error);return false;}
     uint8_t *raw=bytes&&bytes<=256*1024?static_cast<uint8_t*>(IOMallocData(bytes)):nullptr;
     error=raw?sheng_fw_read(file,0,raw,bytes):ENOMEM;sheng_fw_close(file);
     B5qTfa::Container container;B5qTfa::Program bottom{},top{};
     const bool valid=!error&&container.init(raw,bytes)&&container.program(0x34,"default",bottom)&&container.program(0x35,"default",top);
+    IOLog("B5qAudio: prepare stage=container-parse error=%d valid=%u profiles=%u/%u\n",error,valid,bottom.count,top.count);
     if(raw)IOFreeData(raw,bytes);
     if(!valid){IOLog("B5qAudio: container invalid error=%d\n",error);return false;}
     auto *made=new Speakers;
-    if(!made||!made->io.open()){delete made;return false;}
+    if(!made){IOLog("B5qAudio: prepare stage=allocate error=%d\n",ENOMEM);return false;}
+    const bool busReady=made->io.open();
+    IOLog("B5qAudio: prepare stage=I2C18-init ok=%u\n",busReady);
+    if(!busReady){delete made;return false;}
     IOLockLock(made->io.lock);
-    const bool ok=made->bottom.prepare(bottom)&&made->top.prepare(top);
+    const bool bottomOk=made->bottom.prepare(bottom);
+    IOLog("B5qAudio: prepare stage=TFA-config addr=34 ok=%u revision=%04x error=%u\n",bottomOk,made->bottom.revision(),unsigned(made->bottom.error));
+    const bool topOk=bottomOk&&made->top.prepare(top);
+    IOLog("B5qAudio: prepare stage=TFA-config addr=35 attempted=%u ok=%u revision=%04x error=%u\n",bottomOk,topOk,made->top.revision(),unsigned(made->top.error));
+    const bool ok=bottomOk&&topOk;
     if(!ok)made->stop();
     IOLog("B5qAudio: amps prepare=%u bottom=%04x/%u top=%04x/%u profiles=%u/%u\n",ok,made->bottom.revision(),unsigned(made->bottom.error),made->top.revision(),unsigned(made->top.error),bottom.count,top.count);
     IOLockUnlock(made->io.lock);

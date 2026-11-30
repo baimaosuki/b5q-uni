@@ -36,13 +36,14 @@ public:
         setBatteryInstalled(s.present);
         setExternalConnected(external);setExternalChargeCapable(external);
         flag("AppleRawExternalConnected",external);
-        setIsCharging(s.present&&external&&state<=2);
+        const auto charging=B5qMax77705::chargeState(uint8_t(state));
+        setIsCharging(s.present&&external&&charging==B5qMax77705::ChargeState::Charging);
         setCurrentCapacity(s.permille/10);setMaxCapacity(100);
         setVoltage(s.millivolts);setAmperage(s.milliamps);
         setCycleCount(s.cycles);setTimeRemaining(0xffff);
         setAtWarnLevel(s.present&&s.permille<=100);
         setAtCriticalLevel(s.present&&s.permille<=50);
-        flag("FullyCharged",s.present&&external&&(state==3||state==4));
+        flag("FullyCharged",s.present&&external&&charging==B5qMax77705::ChargeState::Full);
         const int32_t centiKelvin=int32_t(s.temperatureDeciC)*10+27315;
         if(centiKelvin>=0)number("Temperature",uint32_t(centiKelvin));
         number("AppleRawCurrentCapacity",s.remainingMah);
@@ -70,7 +71,7 @@ void batteryWorker(void *,wait_result_t) {
             }
             if(++samples%6==1)IOLog("B5qBattery: samples=%u present=%u soc=%u mv=%u ma=%d temp_dC=%d external=%u charging=%u detail=%02x published=%u\n",
                 samples,s.present,s.permille,s.millivolts,s.milliamps,s.temperatureDeciC,
-                cable.power()==1,s.present&&cable.power()==1&&(detail&15)<=2,detail,published);
+                cable.power()==1,s.present&&cable.power()==1&&B5qMax77705::chargeState(detail)==B5qMax77705::ChargeState::Charging,detail,published);
         }else if(++failures%6==1)IOLog("B5qBattery: sample-failed=%u; retained last valid reading\n",failures);
         IOSleep(5000);
     }

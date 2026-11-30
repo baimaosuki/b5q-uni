@@ -183,6 +183,15 @@ void cacheClean(const void *p,size_t bytes){
         'graphs(AR_OP_GRAPH_STOP);powerDownAmps();__atomic_and_fetch(&gAudio.want,~ShengAudioOutputRunning,__ATOMIC_ACQ_REL);fail(59);return;', 'failed amplifier clears pending start')
     text=replace(text,'graphs(AR_OP_GRAPH_STOP);powerDownAmps();fail(62);return;',
         'graphs(AR_OP_GRAPH_STOP);powerDownAmps();__atomic_and_fetch(&gAudio.want,~ShengAudioOutputRunning,__ATOMIC_ACQ_REL);fail(62);return;', 'bad period map clears pending start')
+    # Firmware lives on native Data. Never touch the amplifiers before the
+    # ADSP channel is up; Data visibility then has its own bounded ENOENT wait.
+    text=replace(text,'    stage(40);\n    if(!b5q_audio_amps_prepare()){fail(40);return;}\n','', 'defer amplifier firmware until channel readiness')
+    text=replace(text,'    if (!waitUp(60000)) {fail(51); return;}\n',
+        '    IOLog("B5qAudio: prepare stage=ADSP-wait begin=1\\n");\n    if (!waitUp(60000)) {IOLog("B5qAudio: prepare stage=ADSP-wait ok=0\\n");fail(51); return;}\n    IOLog("B5qAudio: prepare stage=ADSP-wait ok=1\\n");\n    stage(40);\n    if(!b5q_audio_amps_prepare()){fail(40);return;}\n', 'channel first, bounded Data/firmware next')
+    text=replace(text,'    if (!openGraphs()) return;',
+        '    const bool graphsReady=openGraphs();\n    IOLog("B5qAudio: prepare stage=AudioReach-graphs ok=%u step=%d status=%d\\n",graphsReady,native_audio_stats[0],native_audio_stats[1]);\n    if(!graphsReady)return;', 'graph first failure context')
+    text=replace(text,'    return sheng_audio_service_start();',
+        '    const bool registered=sheng_audio_service_start();\n    IOLog("B5qAudio: prepare stage=service-register ok=%u service=%d\\n",registered,native_audio_service[0]);\n    return registered;', 'service registration result')
     probe=out/'AudioProbe.cpp';probe.write_text(text)
     for term in ['0x15000000','Cs35','SmmuBypass','kResetPin','kI2sPins','micBringUp','kLowBuffer']:
         if term in text:raise ValueError('Unadapted audio hardware input: '+term)

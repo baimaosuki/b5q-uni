@@ -47,18 +47,27 @@ bool b5q_video_memory_init() {
     return true;
 }
 uint32_t b5q_video_memory_used(){return pool?pool->used:0;}
+// The Iris device lock serializes this helper and every pool mutation.
+void b5q_video_pool_log(const char *operation,uint32_t session,uint32_t width,uint32_t height,uint64_t requested,uint32_t alignment,int result,bool force){
+    static uint32_t count;
+    const uint32_t n=++count;
+    if(!force&&n>32&&n%256)return;
+    IOLog("B5qVideo: pool op=%s session=%u session_wxh=%ux%u requested=%llu align=%u used=%u peak=%u free_largest=%u extents_count=%u result=%d count=%u\n",
+        operation,session,width,height,requested,alignment,pool?pool->used:0,pool?pool->peak:0,
+        pool?pool->freeLargest():0,pool?pool->count:0,result,n);
+}
 int b5q_video_allocate(uint64_t bytes,uint32_t alignment,QcomIrisBuffer *b) {
-    if(!b)return -EINVAL;*b={};
+    if(!b){b5q_video_pool_log("null-buffer",0,0,0,bytes,4096,-EINVAL,true);return -EINVAL;}*b={};
     uint32_t iova=0;void *cpu=pool?pool->allocate(bytes,alignment,&iova):nullptr;
-    if(!cpu)return -ENOMEM;
+    if(!cpu){b5q_video_pool_log("allocate-failed",0,0,0,bytes,alignment,-ENOMEM,true);return -ENOMEM;}
     *b={nullptr,iova,0,(bytes+4095)&~uint64_t(4095),cpu,nullptr,bytes};barrier();return 0;
 }
 int b5q_video_map(IOMemoryDescriptor *memory,uint64_t offset,uint64_t bytes,QcomIrisBuffer *b) {
-    if(!b)return -EINVAL;*b={};
-    if(!memory||!bytes||offset>memory->getLength()||bytes>memory->getLength()-offset)return -EINVAL;
-    if(bytes>0x8000000-(offset&4095))return -ENOMEM;
+    if(!b){b5q_video_pool_log("null-buffer",0,0,0,bytes,4096,-EINVAL,true);return -EINVAL;}*b={};
+    if(!memory||!bytes||offset>memory->getLength()||bytes>memory->getLength()-offset){b5q_video_pool_log("invalid-map",0,0,0,bytes,4096,-EINVAL,true);return -EINVAL;}
+    if(bytes>0x8000000-(offset&4095)){b5q_video_pool_log("map-range-failed",0,0,0,bytes,4096,-ENOMEM,true);return -ENOMEM;}
     const int error=b5q_video_allocate(bytes+(offset&4095),4096,b);if(error)return error;
-    if(memory->prepare(kIODirectionInOut)!=kIOReturnSuccess){b5q_video_release(b);return -ENOMEM;}
+    if(memory->prepare(kIODirectionInOut)!=kIOReturnSuccess){b5q_video_release(b);b5q_video_pool_log("map-prepare-failed",0,0,0,bytes,4096,-ENOMEM,true);return -ENOMEM;}
     memory->retain();b->memory=memory;b->offset=offset;b->clientBytes=bytes;return 0;
 }
 void b5q_video_release(QcomIrisBuffer *b) {

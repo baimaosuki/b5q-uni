@@ -38,6 +38,11 @@ template<class Io>struct Session {
  }
  struct TrainIo {
   Session &s;
+  template<class T>static auto diagnostic(T &owner,const char *phase,unsigned r,unsigned l,unsigned v,unsigned p,const uint8_t *status,unsigned e,unsigned mask,int)->decltype(owner.trainDiagnostic(phase,r,l,v,p,status,e,mask),void()){owner.trainDiagnostic(phase,r,l,v,p,status,e,mask);}
+  template<class T>static void diagnostic(T &,const char *,unsigned,unsigned,unsigned,unsigned,const uint8_t *,unsigned,unsigned,long){}
+  void trainDiagnostic(const char *phase,unsigned r,unsigned l,unsigned v,unsigned p,const uint8_t *status,unsigned e){
+   diagnostic(s.io,phase,r,l,v,p,status,e,(s.phyLinkOwned?1u:0u)|(s.linkRegistersOwned?2u:0u)|(s.auxClocksOwned?4u:0u),0);
+  }
   bool connected(){return s.inTime()&&s.io.connected();}
   void delay(unsigned us){s.io.delay(us);}
   bool dpcd(bool read,uint32_t address,uint8_t *p,unsigned n){return connected()&&s.aux.dpcd(read,address,p,n);}

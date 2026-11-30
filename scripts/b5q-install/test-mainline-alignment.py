@@ -45,7 +45,7 @@ int main(){
 '''
 code=code.replace('#include <cstring>','#include <cstring>\n#include <initializer_list>')
 host('actual-USB-restoration-all-registers-version-guard-ASan-UBSan',code)
-check('single-hardware-interrupt-no-software-bridge','maxSources=1' in s and 'return source==0;' in s and 'hostIrqBridge' not in s and 'deliverSource(' not in s)
+check('single-GIC-plus-registered-secondary-bridge','unsigned maxSources=1' in s and 'nub->maxSources=3;' in s and 'hostIrqBridge' in s and 'deliverSource(' in s and 'gHostIrqBridge.noteSources' in s)
 provenance=json.loads((R/'UniXNU-b5q/package/B5qUfs/upstream/source.json').read_text())
 adapted={x['file']:x for x in provenance.get('adaptations',[])}
 for name,digest in provenance['files'].items():

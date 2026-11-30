@@ -1,0 +1,149 @@
+{
+  "status": "HOST_VERIFIED_PENDING_HARDWARE",
+  "hardware_verified": false,
+  "at": "2026-11-30T10:50:43.287169+00:00",
+  "base_commit": "68e23a113bf3a9200393ede369696eb8a7df1251",
+  "scope": [
+    "UniXNU-b5q/package/B5qAudioReady.h",
+    "UniXNU-b5q/package/B5qAudioBoard.cpp",
+    "UniXNU-b5q/package/B5qDaily.cpp",
+    "UniXNU-b5q/package/B5qDpLink.cpp",
+    "UniXNU-b5q/package/B5qDpSession.h",
+    "UniXNU-b5q/package/B5qDpTraining.h",
+    "UniXNU-b5q/package/B5qMax77705.h",
+    "UniXNU-b5q/package/B5qMediaPool.h",
+    "UniXNU-b5q/package/B5qUsbBoard.cpp",
+    "UniXNU-b5q/package/B5qUsbHostEvent.h",
+    "UniXNU-b5q/package/B5qVideoMemory.cpp",
+    "UniXNU-b5q/package/B5qVideoMemory.h",
+    "UniXNU-b5q/package/QcomDwc3.cpp",
+    "UniXNU-b5q/package/B5qUsbIrq.h",
+    "UniXNU-b5q/scripts/b5q_audio.py",
+    "UniXNU-b5q/scripts/b5q_video.py",
+    "scripts/b5q-install/test-mainline-alignment.py",
+    "scripts/b5q-install/test-review25-3-3.py",
+    "scripts/b5q-install/pre-ci-mainline.py",
+    "tests/b5q-ufs/test-audio-lifecycle.py",
+    "tests/b5q-ufs/test-dp-training.py",
+    "tests/b5q-ufs/test-usb-irq.py",
+    "tests/b5q-ufs/test-video-pool.py",
+    "UniXNU-b5q/porting.toml",
+    "UniXNU-b5q/reports/review25-3-3-source-audit.json"
+  ],
+  "source_sha256": {
+    "UniXNU-b5q/package/B5qAudioReady.h": "32710ad77b5d5fefb3304b1debbcccd94a92fadb477cc25aa62bb86c67e21800",
+    "UniXNU-b5q/package/B5qAudioBoard.cpp": "e93a0b788f668874f0b41c1d36376cf6d1caa0af6d03731a3852fc0ea8c6c388",
+    "UniXNU-b5q/package/B5qDaily.cpp": "879da7757628a42b5a19ad3b7ebc82961dc212c4c80918c3228a52173705c95b",
+    "UniXNU-b5q/package/B5qDpLink.cpp": "4c74fe5af68e5c8ffbd5f0283d61cbe8e85a9149fb1ba866a45cf461dfe3b0e3",
+    "UniXNU-b5q/package/B5qDpSession.h": "90fef4f76cf1656b44dac93af3a93c8e45fc5f3cc0045ec1b57344382b520cb6",
+    "UniXNU-b5q/package/B5qDpTraining.h": "9bd509523c0d515f59f3e8a3d02156fa503016681a1d6803bd77f60dadc919d7",
+    "UniXNU-b5q/package/B5qMax77705.h": "c61f7dac54e949c93f5ee90d593c9ed1e634c33ea9ec2882435b339b18b4f742",
+    "UniXNU-b5q/package/B5qMediaPool.h": "fe955ca3729fe36b0e045518146d50baf4fde02115232e935b9777ae85e3ad9a",
+    "UniXNU-b5q/package/B5qUsbBoard.cpp": "6debc8a9e134ae039254d8f0ef53ee0c46f69c913f8c297fd1d2b6716bfb242c",
+    "UniXNU-b5q/package/B5qUsbHostEvent.h": "73ee363aa2d5aa5e6f66b46bef160ce06d3f38b34b2cc308b10a3eb99da4dead",
+    "UniXNU-b5q/package/B5qVideoMemory.cpp": "30ea9d280645c3d6728ae2bfed7b08afc7e9dec56fb772779d83db80ed8689c2",
+    "UniXNU-b5q/package/B5qVideoMemory.h": "5bf80f1169f9c7fcbb3aa4fabba38cab46619f3ee9e9b437e7f4a53cc84d5ae2",
+    "UniXNU-b5q/package/QcomDwc3.cpp": "7a4a22c23059e69653c779dc61b8b769256452e0cacb81445385b48d114569ab",
+    "UniXNU-b5q/package/B5qUsbIrq.h": "85d3a2806d330906eedcca163e6729c30cb5530be422420a611f64abdfc9ab71",
+    "UniXNU-b5q/scripts/b5q_audio.py": "1f7671482646d3c271de988763f78eb789881ec044a36ece77dfce8d8d0ad01f",
+    "UniXNU-b5q/scripts/b5q_video.py": "4b7a3c844f69d3571f8be6a986fc46009f4dde88f82aff778185bc817ddefe52",
+    "scripts/b5q-install/test-mainline-alignment.py": "5ad3f3b558d770a0afc51c29ad8921fc1710c00041b46c3c89bc1c6a20237259",
+    "scripts/b5q-install/test-review25-3-3.py": "34a0d2a69df66fd5a5dc3f7b394ea9ad35bce7a91be3a5c8053fe26f18b22447",
+    "scripts/b5q-install/pre-ci-mainline.py": "404afb401c25e5eb02ef1f0178761061c1662253be8eea51bf19ee5a6db38c23",
+    "tests/b5q-ufs/test-audio-lifecycle.py": "556f7ce077a43b4bf006668125376c3720ce1cde319cd3c16f15dfc23f8a8317",
+    "tests/b5q-ufs/test-dp-training.py": "3a76e1aa3ccfe5fa0bfc38d0f20470ef8dbf08895cca01717b768b34878bfb37",
+    "tests/b5q-ufs/test-usb-irq.py": "b59ea240e3f04debb157bf826fe663153903932469fd8ee15c594cf0afe23046",
+    "tests/b5q-ufs/test-video-pool.py": "3fcd21bb46a7ce9580052c2a9cb422dbb1ad0a9ca3bea06260c164677248ad55",
+    "UniXNU-b5q/porting.toml": "4352a39399af746fb922226c2a33c8771e83d3e0ce9a658f11bb995ab371e5af"
+  },
+  "evidence_sha256": {
+    "logs/b5q-xnu2log-review25-3-3/XNU2LOG.txt": "94ca41a360c8d1fa5e81af90ceb3439864d797ed96a0fb335ea1f31b7d031adf",
+    "logs/b5q-ssh-review25-3-2/REPORT.zh-CN.md": "eaf1e2f1184da2e98d047ec260e27d5f527ad53544d31e5fd1234964b0136617",
+    "sources/UniXNU-sheng/drivers/QcomIris/kernel/VtHost.cpp": "396238c55bab339be9d30f0b96e72c13094626ab2c6151bc96bb8d2035000686",
+    "sources/UniXNU-sheng/drivers/QcomIris/kernel/IrisMedia.cpp": "5e5d039163862ea0c31402bad42d47d2c1202da6250158b5ac11ab9b894fcd6a",
+    "sources/UniXNU/out/feeds/xnu-3199e8bc/iokit/Kernel/IOInterruptEventSource.cpp": "eeb34721f888cc03a24c006b87aa67032473562a4473f118cb94c83650c9d88e",
+    "artifacts/b5q-p4-work/samsung-source/full/qcom/opensource/display-drivers/msm/dp/dp_ctrl.c": "551e34f7e269409d750432fd84f02ee19584b316fcb7f81725ab8ddcc173429e",
+    "artifacts/b5q-p4-work/samsung-source/full/qcom/opensource/display-drivers/msm/dp/dp_link.c": "6cd1fc221f8d0bc563f9bc335b15dfc9939759b2dbe1336e8d1f4b296f9f4134",
+    "artifacts/b5q-p4-work/samsung-source/full/qcom/opensource/display-drivers/msm/dp/dp_catalog_v420.c": "07d1f6f4d98f9c2c5fd35cd7a4ca9ace66565b4cf3ff8f57f9f8f42aafe0e1dc",
+    "artifacts/b5q-p4-work/samsung-source/full/qcom/opensource/display-drivers/msm/dp/dp_pll_4nm.c": "3f18dd10fe1532c39374f2843deb828df46f0cae6322e22aa8d3ee98578d2f28"
+  },
+  "checks": {
+    "mainline-local-gates.json": {
+      "path": "artifacts/b5q-review25-3-3-local/mainline-local-gates.json",
+      "sha256": "9535944bab300e13c5d06caeeec9d71a6bef6277aa52bf9804acfb0be023bed9"
+    },
+    "media-target.json": {
+      "path": "artifacts/b5q-review25-3-3-local/media-target.json",
+      "sha256": "b0bc0f40e4c719961a115d3579ea78e3926504e455efd681b8b46d8720bd21c6"
+    },
+    "dp-target.json": {
+      "path": "artifacts/b5q-review25-3-3-local/dp-target.json",
+      "sha256": "835a82a1473ce26480795e8d1374a06b50caa00674cbf2ca2cc2e58339d39ef3"
+    },
+    "media-target.log": {
+      "path": "artifacts/b5q-review25-3-3-local/media-target.log",
+      "sha256": "9a17002cddfa3dbd02e2ecb1f4bfa806af503d74af328d9d4029edc1687820ae"
+    },
+    "dp-target.log": {
+      "path": "artifacts/b5q-review25-3-3-local/dp-target.log",
+      "sha256": "27d4a680ce5ce44cec0ad15951e5970dcd0436dd13760ea2b1e5226bcac2a90d"
+    },
+    "media-closure.json": {
+      "path": "artifacts/b5q-review25-3-3-local/media-closure.json",
+      "sha256": "dfb7f822368fd3c98b32793c9696ac9d522a04d5ab482338aef1e948965b013b"
+    },
+    "media-DP-PAC.json": {
+      "path": "artifacts/b5q-review25-3-3-local/media-DP-PAC.json",
+      "sha256": "603fc4dfd5f5e829dee97315f30dd546e9cc0add6c3558babe6c5f349353f773"
+    },
+    "protected-inputs.json": {
+      "path": "artifacts/b5q-review25-3-3-local/protected-inputs.json",
+      "sha256": "6127bc5707d4621b603d3963064f0e36f5f6e50bd5d49d46afd58186a2c2495b"
+    },
+    "xnu-patches.json": {
+      "path": "artifacts/b5q-review25-3-3-local/xnu-patches.json",
+      "sha256": "ce3b5691bdc063d0575137947421db75b8008156603084a4a8b708b1a6574d03"
+    },
+    "review25-3-3-tests.json": {
+      "path": "artifacts/b5q-review25-3-3-local/review25-3-3-tests.json",
+      "sha256": "91ab06f252e17471ab18e0ccbc5d0765db369d8df19ca0febd17fb24b2026efa"
+    }
+  },
+  "host_checks": "62/62",
+  "warnings": 0,
+  "XNU_patches": "137/137 unchanged ordered plan/hash; prior clean apply receipt reused",
+  "kernel_argument_bytes": 324,
+  "board_and_bootpolicy_unchanged": true,
+  "normal_system_services_preserved": true,
+  "changes": {
+    "audio": "ADSP first;Data firmware ENOENT250ms/30s bounded retry;container/I2C/revision/config/graph/service first results",
+    "usb": "one real GIC plus registered1/2 callbacks,retention/drain,ERDP backoff and atomic counters;noFilter=missing callback;delivered=callback invocation,not proof of ring drain",
+    "charging": "B4 low4-bit state;only status/config reads added,no charge-policy writes",
+    "video": "allocation failure-12904 immediately completes sync+async pending frames;existing closeDevice unmaps CAPTURE/OUTPUT;pool pressure and session-close stats;128MiB and6frames unchanged",
+    "dp": "read-only owned PLL/PHY/TX/clocks/controller start/failure snapshots+bounded CR rounds;no training register programming change"
+  },
+  "source_audit": {
+    "dp": "Samsung dp_ctrl.c352-428 and dp_link.c1755-1758;revision threshold can nominally allowlevel3,but all selected voltage3 DAC table rows areff/unsupported. Do not invent a value or raise voltage limit. Source already sets mainlink bit0. New diagnostics collect actual clock/PHY/TX state before changing tuning.",
+    "usb_registration": "XNU IOInterruptEventSource.cpp132-155 directly invokes virtual provider getInterruptType/registerInterrupt. Overrides expose0..2;no fabricated additional GIC interrupt specifiers. Hardware register/enable and ERDP progress remain pending.",
+    "video_cleanup": "VtHost closeDevice unmaps output/capture,then iris_media_close closes Iris and unmapQueue(true/false). Partial-allocation and descriptor prepare failures release extents. No proven leak found in audited existing close path;live session-close baseline can expose remaining internal allocation retention."
+  },
+  "next_hardware": [
+    "Audio service registration/MP3",
+    "Hub IR1/IR2 ERDP progress and mouse input",
+    "Charge real DETAILS01 plus input-limit and PD status/net current",
+    "4K exact CAPTURE/OUTPUT/internal memory deficit and session-close baseline",
+    "DP PHY/PLL/TX/clock/CR failure snapshot"
+  ],
+  "minimal_CI_rebuild": [
+    "kernel board/audio/USB/battery/video/DP objects and kernel link",
+    "payload/ADT repack",
+    "ESP only"
+  ],
+  "reuse": [
+    "XNU core inputs unchanged;native build decides cache reuse",
+    "GPU addon",
+    "firmware",
+    "Entry36 System/Data APFS container"
+  ],
+  "device_write_scope": "/dev/block/sda29 only;800MiB full readback;no reboot"
+}

@@ -19,6 +19,9 @@ struct LinkCaps {
 template<class Io>struct Training {
  Io &io;TrainError error=TrainError::None;unsigned rate=0,lanes=0,voltage=0,pre=0,attempts=0;uint8_t last[6]={};bool ready=false;
  explicit Training(Io &owner):io(owner){}
+ template<class T>static auto diagnostic(T &owner,const char *phase,unsigned r,unsigned l,unsigned v,unsigned p,const uint8_t *status,unsigned e,int)->decltype(owner.trainDiagnostic(phase,r,l,v,p,status,e),void()){owner.trainDiagnostic(phase,r,l,v,p,status,e);}
+ template<class T>static void diagnostic(T &,const char *,unsigned,unsigned,unsigned,unsigned,const uint8_t *,unsigned,long){}
+ void log(const char *phase){diagnostic(io,phase,rate,lanes,voltage,pre,last,unsigned(error),0);}
  bool write(uint32_t address,const uint8_t *data,unsigned bytes){return io.dpcd(false,address,const_cast<uint8_t*>(data),bytes);}
  bool byte(uint32_t address,uint8_t value){return write(address,&value,1);}
  bool clockRecovered()const{for(unsigned i=0;i<lanes;i++)if(!((last[i/2]>>(4*(i&1)))&1))return false;return true;}
@@ -40,11 +43,12 @@ template<class Io>struct Training {
  bool pattern(unsigned p){return io.pattern(p)&&byte(0x102,uint8_t(p|(p&&p!=7?32:0)));}
  bool one(const LinkCaps &caps){
   voltage=pre=0;const uint8_t config[]={uint8_t(rate),uint8_t(lanes|(caps.enhanced?128:0))};
-  if(!io.phy(rate,lanes)||!write(0x100,config,2)||!byte(0x107,0)||!byte(0x108,1)){error=TrainError::Phy;return false;}
+  if(!io.phy(rate,lanes)){error=TrainError::Phy;return false;}log("start");
+  if(!write(0x100,config,2)||!byte(0x107,0)||!byte(0x108,1)){error=TrainError::Phy;return false;}
   if(!pattern(1)){error=TrainError::Io;return false;}unsigned same=0,previous=0;bool cr=false;
   for(unsigned n=0;n<20;n++){
    if(!levels()){error=TrainError::Phy;return false;}if(!status(caps,false))return false;
-   if(clockRecovered()){cr=true;break;}if(voltage==2)break;
+   log("cr");if(clockRecovered()){cr=true;break;}if(voltage==2)break;
    if(previous==voltage){if(++same>=5)break;}else{same=0;previous=voltage;}adjust();
   }
   if(!cr){error=TrainError::ClockRecovery;return false;}
@@ -61,7 +65,7 @@ template<class Io>struct Training {
   const unsigned rates[]={30,20,10,6};
   for(unsigned r:rates){if(r>caps.rate||!mode.fits(lanes,r))continue;rate=r;++attempts;
    if(!io.connected()){error=TrainError::Detached;return false;}
-   const bool ok=one(caps);const bool cleared=pattern(0);if(!cleared)error=TrainError::Io;
+   const bool ok=one(caps);if(!ok)log("failed");const bool cleared=pattern(0);if(!cleared)error=TrainError::Io;
    if(ok&&cleared){ready=true;return true;}
    if(error==TrainError::Detached||error==TrainError::Io)return false;
   }if(!attempts)error=TrainError::Bandwidth;return false;

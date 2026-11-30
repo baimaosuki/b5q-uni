@@ -48,6 +48,11 @@ template<unsigned Capacity> struct Pool {
         }
         return false;
     }
+    uint32_t freeLargest()const {
+        uint32_t largest=0;
+        for(unsigned i=0;i<count;++i)if(!extents[i].live&&extents[i].bytes>largest)largest=extents[i].bytes;
+        return largest;
+    }
     bool release(void *address) {
         const uintptr_t value=reinterpret_cast<uintptr_t>(address),first=reinterpret_cast<uintptr_t>(base);
         if(!base||value<first||value-first>=bytes)return false;
