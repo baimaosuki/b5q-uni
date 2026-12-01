@@ -116,6 +116,8 @@ int kitBarrier(void *){barrier();return 0;}
         '            if(ok)ok=send(mm1.address,1u<<30|1u<<29|1u);','propagate MM1 failure')
     text=replace(text,'#include <IOKit/IOLib.h>','#include <IOKit/IOLib.h>\n#include "B5qFeatures.h"','independent boot/menu video switch')
     text=replace(text,'    PE_parse_boot_argn("sheng-video", &enabled, sizeof enabled);','    enabled=B5qFeatures::option("sheng-video",B5qFeatures::Video);','video menu selection')
+    text=replace(text,'if (qcom_iris_mmu_unmap(&v.mmu, b->iova, (b->bytes + 4095) & ~UINT64_C(4095))) {*b = {}; return;}',
+        'if (qcom_iris_mmu_unmap(&v.mmu, b->iova, (b->bytes + 4095) & ~UINT64_C(4095))) return;', 'failed unmap retains reachable mapping owner')
     destination=out/'VideoProbe.cpp';destination.write_text(text)
     media=(iris/'kernel/IrisMedia.cpp').read_text()
     media=replace(media,'#include "QcomIrisDevice.h"','#include "QcomIrisDevice.h"\n#include "B5qVideoMemory.h"','dynamic allocation telemetry')
@@ -254,6 +256,15 @@ public:
     host=replace(host,'struct SurfaceView {','struct SurfaceView {\n    B5qLookupLease lookupLease;','lookup lifetime')
     media=replace(media,'#include "IrisMedia.h"','#include "IrisMedia.h"\n#include "B5qVideoLookupLease.h"','shared media lease')
     media=replace(media,'struct Slot {','struct Slot {\n    B5qLookupLease lookupLease;','lease follows actual VPU mapping')
+    media=replace(media,'    if (slot.mapped) QcomIrisDeviceRelease(&slot.map);',
+        '    if(slot.mapped){QcomIrisDeviceRelease(&slot.map);if(slot.map.memory)return;}', 'never drop lease while failed MMU translation survives')
+    media=replace(media,'    unmapQueue(m, input);\n    uint32_t count',
+        '    unmapQueue(m, input);\n    if(input){for(const Slot &slot:m->in)if(slot.mapped)return Eio;}else{for(const Slot &slot:m->out)if(slot.mapped)return Eio;}\n    uint32_t count','failed queue unmap cannot reset descriptors')
+    media=replace(media,'if (slot.mapped && (slot.memory != memory || slot.length != need)) unmapSlot(slot);',
+        'if(slot.mapped&&(slot.memory!=memory||slot.length!=need)){unmapSlot(slot);if(slot.mapped){IOLockUnlock(lock());return Eio;}}','failed remap cannot submit stale translation')
+    media=replace(media,'        m->used = false;',
+        '        bool retained=false;for(const Slot &slot:m->in)retained|=slot.mapped;for(const Slot &slot:m->out)retained|=slot.mapped;\n        m->failed=retained;m->used=retained;','quarantine failed mapping with its prepared descriptor and lease')
+
     media=replace(media,'        memset(m, 0, sizeof *m);','        *m = Media{};','reset nontrivial lease owners through normal destruction')
     signature='int iris_media_qbuf(unsigned device, uint32_t session, void *v4l2_buffer, IOMemoryDescriptor *memory)'
     media=replace(media,signature,signature.replace('iris_media_qbuf','b5q_iris_media_qbuf').replace('IOMemoryDescriptor *memory)','IOMemoryDescriptor *memory,const B5qLookupLease &lease)'),'pass ownership to actual map')

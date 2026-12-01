@@ -152,25 +152,39 @@ int main(){
 }
 '''.replace('LEASE',lease).replace('CACHE',cache))
 
-# Exercise the real media unmap ordering: the IOSurface client remains open
-# through QcomIrisDeviceRelease, including when host/cache refs already left.
+
+# Run actual release + slot cleanup: an MMU error must preserve the prepared
+# descriptor and its lease; a later successful retry closes exactly once.
 unmap_slot=function(media_source,'void unmapSlot(')
+with tempfile.TemporaryDirectory(prefix='b5q-release-source-')as td:
+ t=Path(td);(t/'linux').symlink_to(R/'artifacts/b5q-p4-work/target/generated-video/linux',target_is_directory=True)
+ prepare(R/'sources/UniXNU-sheng',R/'sources/UniXNU-sm8550-common/kits/Sm8550Platform',t,fetch=False)
+ release=function((t/'VideoProbe.cpp').read_text(),'void QcomIrisDeviceRelease(')
 run_code(r'''
 #include <cstdint>
 #include <cassert>
 #include <cstdio>
-static unsigned closed,released;
+static unsigned closed,released,completed,unmapCalls;static int error;
 struct IOUserClient {void clientClose(){closed++;}void release(){delete this;}};
 #define OSSafeReleaseNULL(p) do{if(p){(p)->release();p=nullptr;}}while(0)
 LEASE
-struct Slot {B5qLookupLease lookupLease;int map=1;bool mapped=false;};
-void QcomIrisDeviceRelease(int*){assert(closed==0);released++;}
+struct Memory {void complete(int){completed++;}void release(){released++;}};
+struct QcomIrisBuffer {Memory *memory=nullptr;uint32_t iova=4096;uint64_t bytes=4096;};
+struct Slot {B5qLookupLease lookupLease;QcomIrisBuffer map;bool mapped=false;};
+struct {int mmu;}v;static uint32_t native_video_stats[18];constexpr int kIODirectionInOut=0;
+int qcom_iris_mmu_unmap(int*,uint32_t,uint64_t){unmapCalls++;return error;}
+RELEASE
 UNMAP
 int main(){
- Slot slot;B5qLookupLease cache;assert(cache.adopt(new IOUserClient));
- slot.lookupLease=cache;slot.mapped=true;cache.reset();assert(closed==0);
- unmapSlot(slot);assert(released==1&&closed==1&&!slot.lookupLease);
- unmapSlot(slot);assert(released==1&&closed==1);
- puts("PASS real media mapping retains lease through DeviceRelease and closes exactly once");
+ for(int failure:{0,-12,-5}){
+  const unsigned before=closed,wasReleased=released,wasCompleted=completed;
+  Memory memory;Slot slot;B5qLookupLease cache;assert(cache.adopt(new IOUserClient));
+  slot.lookupLease=cache;slot.mapped=true;slot.map.memory=&memory;cache.reset();
+  error=failure;unmapSlot(slot);
+  if(failure){assert(closed==before&&released==wasReleased&&completed==wasCompleted&&slot.lookupLease&&slot.map.memory);error=0;unmapSlot(slot);}
+  assert(closed==before+1&&released==wasReleased+1&&completed==wasCompleted+1&&!slot.lookupLease);
+  unsigned calls=unmapCalls;unmapSlot(slot);assert(unmapCalls==calls&&closed==before+1);
+ }
+ puts("PASS real media mapping retains lease through DeviceRelease; ENOMEM/EIO keep wired owner and retry closes exactly once");
 }
-'''.replace('LEASE',lease).replace('UNMAP',unmap_slot))
+'''.replace('RELEASE',release).replace('LEASE',lease).replace('UNMAP',unmap_slot).replace('#include <cstdio>','#include <cstdio>\n#include <initializer_list>'))
