@@ -1,0 +1,305 @@
+diff --git a/NativeBridgeMetalFrontend.mm b/NativeBridgeMetalFrontend.mm
+index e3e6ef8..fa815ca 100644
+--- a/NativeBridgeMetalFrontend.mm
++++ b/NativeBridgeMetalFrontend.mm
+@@ -1257,6 +1257,7 @@ static void waitForResource(id resource);
+ @property(nonatomic) IOSurfaceRef importedSurface;
+ @end
+ @interface NBTexture : NBObject
++@property(nonatomic) BOOL ycbcrProbe;
+ @property(nonatomic) NmbTexture *handle;
+ @property(nonatomic) uint32_t pvrtc;   // the PVRTC format the texture was asked for, decoded into its RGBA8 (0: none)
+ - (void)replacePvrtcRegion:(MTLRegion)r mipmapLevel:(NSUInteger)level slice:(NSUInteger)slice withBytes:(const void *)bytes length:(size_t)length;
+@@ -1347,6 +1348,11 @@ static std::mutex gSurfaceImportLock;
+ struct HeldImport {NBBuffer *buffer;IOSurfaceRef surface;};
+ // Under gSurfaceImportLock. Never destroyed: a completion thread may still trim it while the process exits.
+ static auto &gHeldImports=*new std::map<std::tuple<uint64_t,uint64_t,uint64_t>,HeldImport>;
++// Blind-spot observations, emitted by the existing diag telemetry only.
++static std::atomic<uint64_t> gYCTexturesCreated,gYCTexturesDealloc,gSurfaceVolatileRequests,gSurfaceEmptyRequests,gUseStillNonzero;
++static std::mutex gResidualUseLock;
++static auto &gResidualUseIds=*new std::set<uint32_t>;
++static std::atomic<uint64_t> gResidualUseIdSamples;
+ static NSUInteger gSurfaceImportsPruned=64;     // the table size at which dead associations are next pruned
+ // Drops (into `gone`, released by the caller outside the lock) every held import whose surface only the import still retains, or every
+ // one when `all`.
+@@ -1634,6 +1640,7 @@ static bool textureDescriptor(MTLTextureDescriptor *d,NmbTextureDescriptor *out)
+ - (BOOL)keepForCommand:(NmbCommandBuffer *)command {return nmb_command_buffer_keep(command,_handle,1);}
+ - (void)dealloc {
+  DetailSpan timing(5,(uintptr_t)_handle);
++ if(_ycbcrProbe)gYCTexturesDealloc.fetch_add(1,std::memory_order_relaxed);
+  if(_purgeCounted)countPurgeable(_purgeCounted,0,nmb_texture_allocated_size(_handle));
+  nmb_texture_release(_handle);if(_surface){if(_counted)IOSurfaceDecrementUseCount(_surface);CFRelease(_surface);}
+  // What it was made of (a viewed texture, a buffer, a heap) may be discarded now: the age timer runs again if that waits for it.
+@@ -1663,6 +1670,8 @@ static bool textureDescriptor(MTLTextureDescriptor *d,NmbTextureDescriptor *out)
+ - (id<MTLTexture>)parentTexture {return _parent;}
+ - (NSUInteger)rotation {return _descriptor.rotation;}
+ - (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state {
++ if(_surface && state==MTLPurgeableStateVolatile)gSurfaceVolatileRequests.fetch_add(1,std::memory_order_relaxed);
++ if(_surface && state==MTLPurgeableStateEmpty)gSurfaceEmptyRequests.fetch_add(1,std::memory_order_relaxed);
+  return notePurgeable(1,nmb_texture_set_purgeable_state(_handle,state),state,[self allocatedSize],_purgeCounted,"texture");
+ }
+ NB_RESOURCE_SPI
+@@ -1670,6 +1679,7 @@ NB_RESOURCE_SPI
+  if(!handle){NBLOG(@"native-metal: texture view refused: %@",lastError());return nil;}
+  NBTexture *view=[NBTexture new];view.handle=handle;NmbTextureDescriptor descriptor;nmb_texture_describe(handle,&descriptor);view.descriptor=descriptor;
+  view.parent=(id<MTLTexture>)self;view.buffer=_buffer;view.offset=_offset;view.rowBytes=_rowBytes;
++ view.ycbcrProbe=_ycbcrProbe;if(view.ycbcrProbe)gYCTexturesCreated.fetch_add(1,std::memory_order_relaxed);
+  if(_surface){view.surface=(IOSurfaceRef)CFRetain(_surface);view.surfacePlane=_surfacePlane;view.hasSurfaceSeed=_hasSurfaceSeed;view.lastSurfaceSeed=_lastSurfaceSeed;[view countUse];}
+  return (id<MTLTexture>)view;
+ }
+@@ -1827,6 +1837,8 @@ static NBTexture *textureOnSurface(NBBuffer *buffer,MTLTextureDescriptor *d,IOSu
+   seedContext ? surfaceSeed : nullptr, seedContext);
+  if(!handle){NBLOG(@"native-metal: texture over surface refused: %@",lastError());return nil;}
+  NBTexture *texture=[NBTexture new];texture.handle=handle;nmb_texture_describe(handle,&descriptor);texture.descriptor=descriptor;
++ texture.ycbcrProbe=IOSurfaceGetPlaneCount(surface)==2;
++ if(texture.ycbcrProbe)gYCTexturesCreated.fetch_add(1,std::memory_order_relaxed);
+  texture.buffer=buffer;texture.offset=offset;texture.rowBytes=row;return texture;
+ }
+ // Textures over host pages whose rows or offset are not whole 64-byte steps, which no linear image of this GPU lays out (fd6_layout: a
+@@ -4644,7 +4656,20 @@ static char kUserDictionaryKey;
+  [_resourceOwners removeAllObjects];
+  std::vector<IOSurfaceRef> releaseSurfaces;
+  @synchronized(self){releaseSurfaces.swap(_countedSurfaces);}
+- for(IOSurfaceRef s : releaseSurfaces){IOSurfaceDecrementUseCount(s);CFRelease(s);}
++ for(IOSurfaceRef s : releaseSurfaces){
++  IOSurfaceDecrementUseCount(s);
++  if(IOSurfaceIsInUse(s)){
++   const uint64_t n=gUseStillNonzero.fetch_add(1,std::memory_order_relaxed)+1;
++   // Bound both sample work and storage. This is sampled distinct IDs,
++   // never an assertion that all remaining IOSurface users are erroneous.
++   if(n<=16 || !(n%64)){
++    std::lock_guard<std::mutex> lock(gResidualUseLock);
++    if(gResidualUseIds.size()<128)gResidualUseIds.insert(IOSurfaceGetID(s));
++    gResidualUseIdSamples.fetch_add(1,std::memory_order_relaxed);
++   }
++  }
++  CFRelease(s);
++ }
+ }
+ - (void)watchTexture:(NBTexture *)texture {
+  const uint8_t *bytes=texture.surface?(const uint8_t *)IOSurfaceGetBaseAddress(texture.surface):(const uint8_t *)texture.buffer.wrapped;
+@@ -7655,6 +7680,19 @@ extern "C" size_t native_bridge_metal_telemetry(char *out,size_t size) {
+    if(nmb_ycbcr_surface_counts(gDevice,yc) && (yc[0] || yc[1]))
+     row("YC planes %llu conv %llu later %llu whole %llu | img %llu %lluM | kept %llu/%llu/%llu/%llu/%llu/%llu/%llu",(ull)yc[0],(ull)yc[1],
+      (ull)yc[2],(ull)yc[3],(ull)yc[4],(ull)(yc[5]>>20),(ull)yc[7],(ull)yc[8],(ull)yc[9],(ull)yc[10],(ull)yc[11],(ull)yc[12],(ull)yc[13]);
++   if(yc[1]){
++    uint64_t timing[8]={};(void)nmb_ycbcr_probe_counts(gDevice,timing);
++    row("YCobj c=%llu d=%llu | surf volatile=%llu empty=%llu",(ull)gYCTexturesCreated.load(),(ull)gYCTexturesDealloc.load(),
++     (ull)gSurfaceVolatileRequests.load(),(ull)gSurfaceEmptyRequests.load());
++    uint64_t retain1=0,retain2=0,retain3=0,ids=0;
++    {std::lock_guard<std::mutex> lock(gSurfaceImportLock);
++     for(const auto &entry:gHeldImports){const CFIndex refs=CFGetRetainCount(entry.second.surface);if(refs==1)retain1++;else if(refs==2)retain2++;else if(refs>=3)retain3++;}}
++    {std::lock_guard<std::mutex> lock(gResidualUseLock);ids=gResidualUseIds.size();}
++    row("SIrefs r1=%llu r2=%llu r3+=%llu | used=%llu ids=%llu samples=%llu",(ull)retain1,(ull)retain2,(ull)retain3,
++     (ull)gUseStillNonzero.load(),(ull)ids,(ull)gResidualUseIdSamples.load());
++    row("YCtime alloc_us=%llu dispatch_us=%llu max_us=%llu",(ull)timing[0],(ull)timing[1],(ull)timing[2]);
++    row("YCsum alloc_us=%llu dispatch_us=%llu skip=%llu go=%llu n=%llu",(ull)timing[3],(ull)timing[4],(ull)timing[5],(ull)timing[6],(ull)timing[7]);
++   }
+   }
+   // How Turnip rendered the passes (tu_render_mode_stats): GMEM passes and their Mpx, SYSMEM passes the autotuner chose and theirs,
+   // SYSMEM passes for another reason and theirs, then GMEM passes with an attachment loaded or stored over its texels alone.
+diff --git a/bridge/NativeMetalObjects.h b/bridge/NativeMetalObjects.h
+index 9618273..88ae643 100644
+--- a/bridge/NativeMetalObjects.h
++++ b/bridge/NativeMetalObjects.h
+@@ -213,6 +213,9 @@ NmbTexture *nmb_texture_new_on_surface(NmbDevice *, NmbBuffer *, const struct Nm
+    binding, textures over their planes another call made whole, converted images alive and their bytes; then textures whose planes
+    are read in place and those that keep their image alone by reason (device, layout, swizzle, offset, elements, reach, view). */
+ bool nmb_ycbcr_surface_counts(const NmbDevice *, uint64_t out[14]);
++// Last allocation/dispatch us, max us, total allocation/dispatch us,
++// refresh skipped/dispatched, allocations. Observations only.
++bool nmb_ycbcr_probe_counts(const NmbDevice *, uint64_t out[8]);
+ NmbTexture *nmb_texture_new_linear(NmbBuffer *, const struct NmbTextureDescriptor *, uint64_t offset, uint64_t bytes_per_row, uint64_t bytes_per_image);
+ /* whole: a view of every level and slice as format; else levels and slices are {start, count} and kind the view's texture type. */
+ NmbTexture *nmb_texture_new_view(NmbTexture *, uint64_t format, uint64_t kind, const uint64_t levels[2], const uint64_t slices[2], bool whole);
+diff --git a/bridge/NativeMetalObjects.rs b/bridge/NativeMetalObjects.rs
+index 7a2ac80..1bfac72 100644
+--- a/bridge/NativeMetalObjects.rs
++++ b/bridge/NativeMetalObjects.rs
+@@ -232,6 +232,14 @@ fn write_runtime_policy(device: &Device) {
+     let text = format!("{}\nunified={}\nextensions={:#?}\nmemory_types={:#?}\nprofile={:#?}\n",
+         diagnostic_stamp(), device.has_unified_memory(), device.extensions(),
+         device.memory_types(), device.translator().profile());
++    // Record only effective switches needed by the existing GPU telemetry,
++    // never the full boot arguments or process environment.
++    let text=format!("{text}surface_use_cmdbuf={}\ntrim_reserves={}\ntu_bo_cache_trim={}\ngpu_purge={}\ndiag={}\n",
++        std::env::var("METAL2VULKAN_SURFACE_USE_CMDBUF").unwrap_or_else(|_|"1".into()),
++        std::env::var("METAL2VULKAN_TRIM_RESERVES").unwrap_or_else(|_|"0".into()),
++        std::env::var("TU_DARWIN_BO_CACHE_IDLE_TRIM").unwrap_or_else(|_|"0".into()),
++        std::env::var("NATIVE_METAL_PURGE").unwrap_or_else(|_|"1".into()),
++        std::env::var("SHENG_DIAG").unwrap_or_else(|_|"0".into()));
+     let text: String = text.chars().take(64 * 1024).collect();
+     let _ = std::fs::write(path, text);
+ }
+@@ -1354,6 +1362,18 @@ pub extern "C" fn nmb_ycbcr_surface_counts(device: *const NmbDevice, out: *mut u
+         let out = unsafe { std::slice::from_raw_parts_mut(out, 14) };
+         out.fill(0);
+         out[1] = device.4.converted_count();
++        (out[4], out[5]) = device.4.live_backings();
++        Ok(true)
++    })
++}
++
++/// Eight read-only blind-spot counters; existing YC slots retain their ABI.
++#[unsafe(no_mangle)]
++pub extern "C" fn nmb_ycbcr_probe_counts(device: *const NmbDevice, out: *mut u64) -> bool {
++    guard(false, || {
++        let device=get(device)?;
++        if out.is_null() { return Err("null YCbCr probe output".into()); }
++        device.4.probe_counts(unsafe { std::slice::from_raw_parts_mut(out,8) });
+         Ok(true)
+     })
+ }
+diff --git a/bridge/NativeMetalYCbCr.rs b/bridge/NativeMetalYCbCr.rs
+index 7f5d415..1d6db74 100644
+--- a/bridge/NativeMetalYCbCr.rs
++++ b/bridge/NativeMetalYCbCr.rs
+@@ -13,6 +13,37 @@ use std::collections::{HashMap, VecDeque};
+ use std::ffi::c_void;
+ use std::sync::atomic::{AtomicU64, Ordering};
+ use std::sync::{Arc, Mutex, Weak};
++use std::time::Instant;
++
++/// Read-only accounting attached to the existing command-retained ownership.
++/// It owns no resource and changes neither conversion nor reclaim policy.
++#[derive(Default)]
++struct ProbeCounts {
++    live: AtomicU64,
++    bytes: AtomicU64,
++    alloc_us: AtomicU64,
++    dispatch_us: AtomicU64,
++    max_us: AtomicU64,
++    alloc_total_us: AtomicU64,
++    dispatch_total_us: AtomicU64,
++    refresh_skipped: AtomicU64,
++    refresh_dispatched: AtomicU64,
++    allocations: AtomicU64,
++}
++struct LiveBacking { counts: Arc<ProbeCounts>, bytes: u64 }
++impl LiveBacking {
++    fn new(counts: &Arc<ProbeCounts>, bytes: u64) -> Self {
++        counts.live.fetch_add(1, Ordering::Relaxed);
++        counts.bytes.fetch_add(bytes, Ordering::Relaxed);
++        Self { counts: counts.clone(), bytes }
++    }
++}
++impl Drop for LiveBacking {
++    fn drop(&mut self) {
++        self.counts.live.fetch_sub(1, Ordering::Relaxed);
++        self.counts.bytes.fetch_sub(self.bytes, Ordering::Relaxed);
++    }
++}
+ 
+ /// Maximum YCbCr conversion command buffers allowed in flight concurrently so bursty
+ /// 4K video/wallpaper startup cannot stack dozens of full-frame backings in VRAM.
+@@ -136,6 +167,7 @@ pub struct YCbCrConverter {
+     cache: Mutex<HashMap<BackingCacheKey, Weak<YCbCrRefresh>>>,
+     in_flight: Mutex<VecDeque<rt::CommandBuffer>>,
+     converted: AtomicU64,
++    probes: Arc<ProbeCounts>,
+ }
+ 
+ impl YCbCrConverter {
+@@ -145,6 +177,7 @@ impl YCbCrConverter {
+             cache: Mutex::new(HashMap::new()),
+             in_flight: Mutex::new(VecDeque::new()),
+             converted: AtomicU64::new(0),
++            probes: Arc::new(ProbeCounts::default()),
+         }
+     }
+ 
+@@ -152,6 +185,19 @@ impl YCbCrConverter {
+         self.converted.load(Ordering::Relaxed)
+     }
+ 
++    pub fn live_backings(&self) -> (u64, u64) {
++        (self.probes.live.load(Ordering::Relaxed), self.probes.bytes.load(Ordering::Relaxed))
++    }
++
++    pub fn probe_counts(&self, out: &mut [u64]) {
++        let c=&self.probes;
++        for (dst,value) in out.iter_mut().zip([
++            c.alloc_us.load(Ordering::Relaxed),c.dispatch_us.load(Ordering::Relaxed),c.max_us.load(Ordering::Relaxed),
++            c.alloc_total_us.load(Ordering::Relaxed),c.dispatch_total_us.load(Ordering::Relaxed),
++            c.refresh_skipped.load(Ordering::Relaxed),c.refresh_dispatched.load(Ordering::Relaxed),c.allocations.load(Ordering::Relaxed),
++        ]) { *dst=value; }
++    }
++
+     fn drain_in_flight(&self) {
+         loop {
+             let oldest = {
+@@ -332,6 +378,7 @@ impl YCbCrRefresh {
+         let current_seed = self.source.seed.map(SurfaceSeed::read);
+         let (needs_refresh, next_state) = decide_refresh(&guard, current_seed, use_tag);
+         if needs_refresh {
++            self.source.converter.probes.refresh_dispatched.fetch_add(1, Ordering::Relaxed);
+             let converter_state = self.source.converter.state(self.source.buffer.device())?;
+             self.source.dispatch_into(
+                 &converter_state,
+@@ -339,7 +386,7 @@ impl YCbCrRefresh {
+                 &self.backing_ownership,
+                 self.params,
+             )?;
+-        }
++        } else { self.source.converter.probes.refresh_skipped.fetch_add(1, Ordering::Relaxed); }
+         *guard = next_state;
+         Ok(())
+     }
+@@ -376,6 +423,7 @@ impl YCbCrSource {
+         target_ownership: &Arc<crate::ownership::Ownership>,
+         params: YCbCrParams,
+     ) -> Result<(), String> {
++        let started=Instant::now();
+         let command_buffer = state
+             .queue
+             .command_buffer()
+@@ -417,6 +465,10 @@ impl YCbCrSource {
+             .map_err(|e| format!("ycbcr commit: {e:?}"))?;
+         self.converter.track_in_flight(command_buffer);
+         self.converter.converted.fetch_add(1, Ordering::Relaxed);
++        let us=started.elapsed().as_micros() as u64;
++        self.converter.probes.dispatch_us.store(us, Ordering::Relaxed);
++        self.converter.probes.dispatch_total_us.fetch_add(us, Ordering::Relaxed);
++        self.converter.probes.max_us.fetch_max(us, Ordering::Relaxed);
+         Ok(())
+     }
+ 
+@@ -437,7 +489,17 @@ impl YCbCrSource {
+         } else {
+             self.converter.drain_in_flight();
+             let state = self.converter.state(device)?;
+-            let (raw, ownership, backing_size) = Texture::allocate_ycbcr_target(device, descriptor)?;
++            let started=Instant::now();
++            let (raw, mut ownership, backing_size) = Texture::allocate_ycbcr_target(device, descriptor)?;
++            let us=started.elapsed().as_micros() as u64;
++            self.converter.probes.alloc_us.store(us, Ordering::Relaxed);
++            self.converter.probes.alloc_total_us.fetch_add(us, Ordering::Relaxed);
++            self.converter.probes.max_us.fetch_max(us, Ordering::Relaxed);
++            self.converter.probes.allocations.fetch_add(1, Ordering::Relaxed);
++            // Fresh allocation has exactly one ownership Arc. The counter
++            // follows its existing GPU completion holds, including views.
++            Arc::get_mut(&mut ownership).expect("new YCbCr ownership is unique").0
++                .push(Arc::new(LiveBacking::new(&self.converter.probes,backing_size)));
+             let initial_seed = self.seed.map(SurfaceSeed::read);
+             self.dispatch_into(&state, &raw, &ownership, params)?;
+ 
+@@ -712,6 +774,19 @@ pub fn is_ycbcr_pixel_format(format: PixelFormat) -> bool {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn live_backing_probe_follows_existing_completion_ownership() {
++        let counters=Arc::new(ProbeCounts::default());
++        let owner=crate::ownership::Ownership::new(vec![Arc::new(LiveBacking::new(&counters,10<<20))]);
++        let command=owner.clone();
++        drop(owner);
++        assert_eq!(counters.live.load(Ordering::Relaxed),1);
++        assert_eq!(counters.bytes.load(Ordering::Relaxed),10<<20);
++        drop(command);
++        assert_eq!(counters.live.load(Ordering::Relaxed),0);
++        assert_eq!(counters.bytes.load(Ordering::Relaxed),0);
++    }
++
+     #[test]
+     fn p010_x420_4k_surface_builds_valid_params() {
+         let mut desc = TextureDescriptor::texture_2d(PixelFormat::YCBCR104202P, 3840, 2160, false);

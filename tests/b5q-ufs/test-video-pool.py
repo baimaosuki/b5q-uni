@@ -29,6 +29,8 @@ def run_code(code,suffix='cpp'):
 with tempfile.TemporaryDirectory(prefix='b5q-vt2535-')as td:
  t=Path(td);(t/'linux').symlink_to(R/'artifacts/b5q-p4-work/target/generated-video/linux',target_is_directory=True)
  prepare(R/'sources/UniXNU-sheng',R/'sources/UniXNU-sm8550-common/kits/Sm8550Platform',t,fetch=False)
+ lease_header=(t/'B5qVideoLookupLease.h').read_text();lease=lease_header[lease_header.index('class B5qLookupLease {'):lease_header.index('int b5q_iris_media_qbuf(')]
+ media_source=(t/'IrisMedia.cpp').read_text()
  source=(t/'VtHost.cpp').read_text();unknown=function(source,'void b5qUnknownMessage(')
  assert 'replyStatus(c,h,s?-12782:-12903)'in source
  assert 'lookupSelector=SurfaceCreatePort'in source and 'lookupSelector=SurfaceLookupFromPort'in source
@@ -63,7 +65,7 @@ run_code(code)
 # Run the actual generated lookup with macOS's cache-hit marker and a
 # distinct client. The fixture changes only the IOUserClient boundary.
 lookup=function(source,'bool lookupSurface(')
-view=source[source.index('struct SurfaceView {'):source.index('constexpr uint32_t LockResultBytes')]
+view=lease+source[source.index('struct SurfaceView {'):source.index('constexpr uint32_t LockResultBytes')]
 code=r'''
 #include <cstdint>
 #include <cstring>
@@ -98,11 +100,77 @@ VIEW
 LOOKUP
 int main(){IOUserClient client{},holder{1,false};SurfaceView v;
  assert(lookupSurface(&client,7,v,&holder)&&v.planes==2&&v.base==0x40000000&&v.lookupLease&&creates==1&&drops==2);
- assert(v.plane[1].offset==8192&&v.plane[0].bytesPerRow==128&&!v.lookupLease->closed);
- v.lookupLease->clientClose();v.lookupLease->release();v={};
+ assert(v.plane[1].offset==8192&&v.plane[0].bytesPerRow==128&&v.lookupLease.borrowers()==1);
+ v.lookupLease.reset();v={};
  badFresh=true;assert(!lookupSurface(&client,7,v,&holder)&&!v.lookupLease&&creates==2&&drops==4);
  assert(!lookupSurface(&client,7,v));
  puts("PASS actual IOSurface lookup: selector22 cache-hit marker, full reply retry, exact plane offsets and retained mapping lease; invalid planes rejected");
 }
 '''.replace('VIEW',view).replace('LOOKUP',lookup)
 run_code(code)
+
+# Actual production cache/lease code: repeated surfaces beyond48, mapped
+# entries, borrowed replies, full-cache non-cached fallback and final close.
+cache=function(source,'void b5qRememberSurface(')
+
+run_code(r'''
+#include <cstdint>
+#include <cassert>
+#include <cstdio>
+static unsigned opened,closed;
+struct IOUserClient {bool done=false;IOUserClient(){opened++;}void clientClose(){assert(!done);done=true;closed++;}void release(){assert(done);delete this;}};
+#define OSSafeReleaseNULL(p) do{if(p){(p)->release();p=nullptr;}}while(0)
+LEASE
+struct SurfaceView {B5qLookupLease lookupLease;};
+struct Mapped {uint32_t mappedSurface=0;};
+struct Session {
+ struct Entry {uint32_t id=0;SurfaceView view;uint64_t lastUsed=0;}known[48];
+ unsigned knownCount=0;uint32_t v4l2=7;uint64_t knownSequence=0,knownReplaced=0,knownUncached=0;
+ Mapped capture[32],output[4];
+};
+template<class...T>void IOLog(const char*,T...){}
+CACHE
+static void insert(Session &s,unsigned id){SurfaceView v;assert(v.lookupLease.adopt(new IOUserClient));b5qRememberSurface(&s,id,v);}
+int main(){
+ {
+  Session s;
+  for(unsigned i=1;i<=400;i++){insert(s,i);assert(s.knownCount<=48);assert(opened-closed==s.knownCount);}
+  assert(s.knownReplaced==352&&s.knownUncached==0);
+  B5qLookupLease mediaMapping=s.known[0].view.lookupLease;
+  const unsigned pinned=s.known[0].id;insert(s,401);assert(s.known[0].id==pinned);
+  // Keep a real reply/encoder borrower of every slot: safe non-cached
+  // lookup, with its own scoped lease, must still succeed and close.
+  B5qLookupLease held[48];for(unsigned i=0;i<48;i++)held[i]=s.known[i].view.lookupLease;
+  const unsigned before=closed;insert(s,402);assert(s.knownUncached==1&&closed==before+1);
+  for(auto &h:held)h.reset();
+  for(auto &e:s.known)e.view.lookupLease.reset();
+  assert(opened==closed+1);mediaMapping.reset();
+  assert(opened==closed);
+ }
+ assert(opened==closed);
+ puts("PASS production known-cache:400 surfaces, bounded48entries, mapped/borrowed protection, non-cached fallback and exactly-once client close");
+}
+'''.replace('LEASE',lease).replace('CACHE',cache))
+
+# Exercise the real media unmap ordering: the IOSurface client remains open
+# through QcomIrisDeviceRelease, including when host/cache refs already left.
+unmap_slot=function(media_source,'void unmapSlot(')
+run_code(r'''
+#include <cstdint>
+#include <cassert>
+#include <cstdio>
+static unsigned closed,released;
+struct IOUserClient {void clientClose(){closed++;}void release(){delete this;}};
+#define OSSafeReleaseNULL(p) do{if(p){(p)->release();p=nullptr;}}while(0)
+LEASE
+struct Slot {B5qLookupLease lookupLease;int map=1;bool mapped=false;};
+void QcomIrisDeviceRelease(int*){assert(closed==0);released++;}
+UNMAP
+int main(){
+ Slot slot;B5qLookupLease cache;assert(cache.adopt(new IOUserClient));
+ slot.lookupLease=cache;slot.mapped=true;cache.reset();assert(closed==0);
+ unmapSlot(slot);assert(released==1&&closed==1&&!slot.lookupLease);
+ unmapSlot(slot);assert(released==1&&closed==1);
+ puts("PASS real media mapping retains lease through DeviceRelease and closes exactly once");
+}
+'''.replace('LEASE',lease).replace('UNMAP',unmap_slot))

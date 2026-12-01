@@ -227,7 +227,40 @@ void failOutstanding(Session *s,int32_t error){
     # 26C5035r IOSurfaceClientLookupFromMachPort returns the same0xc68
     # layout as selector4. base==-1 is a client-cache hit, not an empty
     # surface; Apple's client resolves it from its own cached object.
-    host=replace(host,'struct SurfaceView {','struct SurfaceView {\n    IOUserClient *lookupLease=nullptr;','lookup lifetime')
+    lease=r'''// Copies of a reply or mapped frame share its lookup client. Close exactly
+// once after the cache and every active borrower release it, including uncached replies.
+class B5qLookupLease {
+    struct State { IOUserClient *client; uint32_t refs; };
+    State *state=nullptr;
+public:
+    B5qLookupLease()=default;
+    B5qLookupLease(const B5qLookupLease &other):state(other.state){if(state)__atomic_add_fetch(&state->refs,1,__ATOMIC_RELAXED);}
+    B5qLookupLease &operator=(const B5qLookupLease &other){
+        if(this==&other)return *this;
+        State *next=other.state;if(next)__atomic_add_fetch(&next->refs,1,__ATOMIC_RELAXED);
+        reset();state=next;return *this;
+    }
+    ~B5qLookupLease(){reset();}
+    void reset(){State *old=state;state=nullptr;if(old&&__atomic_sub_fetch(&old->refs,1,__ATOMIC_ACQ_REL)==0){
+        old->client->clientClose();OSSafeReleaseNULL(old->client);delete old;
+    }}
+    bool adopt(IOUserClient *client){reset();if(!client)return false;state=new State{client,1};return state!=nullptr;}
+    explicit operator bool()const{return state!=nullptr;}
+    uint32_t borrowers()const{return state?__atomic_load_n(&state->refs,__ATOMIC_ACQUIRE):0;}
+};
+'''
+    (out/'B5qVideoLookupLease.h').write_text('#pragma once\n#include <IOKit/IOMemoryDescriptor.h>\n#include "B5qIrisUserClient.h"\n'+lease+'\nint b5q_iris_media_qbuf(unsigned,uint32_t,void *,IOMemoryDescriptor *,const B5qLookupLease &);\n')
+    host=replace(host,'#include "B5qIrisUserClient.h"','#include "B5qIrisUserClient.h"\n#include "B5qVideoLookupLease.h"','global shared lease API')
+    host=replace(host,'struct SurfaceView {','struct SurfaceView {\n    B5qLookupLease lookupLease;','lookup lifetime')
+    media=replace(media,'#include "IrisMedia.h"','#include "IrisMedia.h"\n#include "B5qVideoLookupLease.h"','shared media lease')
+    media=replace(media,'struct Slot {','struct Slot {\n    B5qLookupLease lookupLease;','lease follows actual VPU mapping')
+    media=replace(media,'        memset(m, 0, sizeof *m);','        *m = Media{};','reset nontrivial lease owners through normal destruction')
+    signature='int iris_media_qbuf(unsigned device, uint32_t session, void *v4l2_buffer, IOMemoryDescriptor *memory)'
+    media=replace(media,signature,signature.replace('iris_media_qbuf','b5q_iris_media_qbuf').replace('IOMemoryDescriptor *memory)','IOMemoryDescriptor *memory,const B5qLookupLease &lease)'),'pass ownership to actual map')
+    media=replace(media,'                        slot.mapped = true;','                        slot.lookupLease=lease;\n                        slot.mapped = true;','mapped slot retains lookup until DeviceRelease')
+    media+='\n'+signature+' { return b5q_iris_media_qbuf(device,session,v4l2_buffer,memory,B5qLookupLease{}); }\n'
+    (out/'IrisMedia.cpp').write_text(media)
+    host=replace(host,'return iris_media_qbuf(s->device, s->v4l2, &b, m.buffer ? static_cast<IOMemoryDescriptor *>(m.buffer) : m.memory);','return b5q_iris_media_qbuf(s->device,s->v4l2,&b,m.buffer ? static_cast<IOMemoryDescriptor *>(m.buffer) : m.memory,m.lookupLease);','media mapping owns lease through all success/error paths')
     host=replace(host,'    bool good = status == kIOReturnSuccess;',r"""    uint64_t replyBase=0;uint32_t replyPlanes=0;
     memcpy(&replyBase,result,8);memcpy(&replyPlanes,result+0x58,4);
     if(status==kIOReturnSuccess && (replyBase==UINT64_MAX||replyPlanes!=2) && holder){
@@ -243,19 +276,57 @@ void failOutstanding(Session *s,int32_t error){
                 mach_port_deallocate(get_task_ipcspace(current_task()),mach_port_name_t(port));
             }
             memcpy(&replyBase,result,8);memcpy(&replyPlanes,result+0x58,4);
-            if(retry==kIOReturnSuccess&&replyBase!=UINT64_MAX&&replyPlanes==2){view.lookupLease=fresh;fresh=nullptr;status=retry;}
+            if(retry==kIOReturnSuccess&&replyBase!=UINT64_MAX&&replyPlanes==2&&view.lookupLease.adopt(fresh)){fresh=nullptr;status=retry;}
             else status=retry==kIOReturnSuccess?kIOReturnBadArgument:retry;
             if(fresh){fresh->clientClose();fresh->release();}
         }else if(fresh)fresh->release();
     }
     bool good = status == kIOReturnSuccess;""",'resolve cache-hit replies without inventing planes')
     host=replace(host,'    IOFree(result, LockResultBytes);',
-        '    if(!good&&view.lookupLease){view.lookupLease->clientClose();OSSafeReleaseNULL(view.lookupLease); }\n    IOFree(result, LockResultBytes);','failed surface lookup closes temporary lease')
+        '    if(!good)view.lookupLease.reset();\n    IOFree(result, LockResultBytes);','failed surface lookup closes temporary lease')
+    host=replace(host,'struct Mapped {','struct Mapped {\n    B5qLookupLease lookupLease;','mapped surface lease ownership')
+    host=replace(host,'    m.memory = memory;','    m.memory = memory;\n    m.lookupLease=view.lookupLease;','retain direct surface until unmap')
+    host=replace(host,'        m.memory = nullptr;','        m.memory = nullptr;\n        m.lookupLease.reset();','failed scatter closes direct lease')
+    host=replace(host,'    m.bytes = nullptr;\n}',
+        '    m.lookupLease.reset();\n    m.bytes = nullptr;\n}','clear direct mapped ownership after unwiring')
+    host=replace(host,'    struct { uint32_t id; SurfaceView view; } known[48];','    struct { uint32_t id=0; SurfaceView view; uint64_t lastUsed=0; } known[48];\n    uint64_t knownSequence=0,knownReplaced=0,knownUncached=0;','known cache use order')
+    hit='if (s->known[i].id == surfaces[0]) { view = s->known[i].view; surface = true; }'
+    if host.count(hit)!=2:raise ValueError('surface cache lookup shape changed')
+    host=host.replace(hit,'if(s->known[i].id==surfaces[0]){s->known[i].lastUsed=++s->knownSequence;view=s->known[i].view;surface=true;}')
+    remember=r'''// Called under surfaceLock. No slot may lose its client while mapped;
+// temporary reply/encoder borrowers also protect it through their lease reference.
+void b5qRememberSurface(Session *s,uint32_t id,const SurfaceView &view){
+    unsigned at=s->knownCount;
+    if(at<48)++s->knownCount;
+    else{
+        uint64_t oldest=UINT64_MAX;at=48;
+        for(unsigned i=0;i<48;i++){
+            const auto &entry=s->known[i];bool active=entry.view.lookupLease.borrowers()>1;
+            if(!active&&entry.lastUsed<oldest){oldest=entry.lastUsed;at=i;}
+        }
+        if(at==48){
+            const uint64_t n=++s->knownUncached;
+            if(n==1||!(n%64))IOLog("B5qVideo: known-cache session=%u replaced=%llu uncached=%llu active-all=1\n",s->v4l2,s->knownReplaced,n);
+            return; // The caller's view owns this non-cached lease, never a hard failure.
+        }
+        s->known[at].view.lookupLease.reset();
+        const uint64_t n=++s->knownReplaced;
+        if(n==1||!(n%64))IOLog("B5qVideo: known-cache session=%u replaced=%llu uncached=%llu active-all=0\n",s->v4l2,n,s->knownUncached);
+    }
+    s->known[at]={id,view,++s->knownSequence};
+}
+
+'''
+    host=replace(host,'int queueEncodeFrame(Session *s,',remember+'int queueEncodeFrame(Session *s,','bounded surface cache')
     cache='if (surface && s->knownCount < 48) s->known[s->knownCount++] = {surfaces[0], view};'
     assert host.count(cache)==2
-    host=host.replace(cache,'if(surface){if(s->knownCount<48)s->known[s->knownCount++]={surfaces[0],view};else if(view.lookupLease){view.lookupLease->clientClose();OSSafeReleaseNULL(view.lookupLease);surface=false;}}')
+    host=host.replace(cache,'if(surface)b5qRememberSurface(s,surfaces[0],view);')
     host=replace(host,'        s->knownCount = 0;',
-        '        for(unsigned i=0;i<s->knownCount;i++){auto *lease=s->known[i].view.lookupLease;if(lease){lease->clientClose();lease->release();s->known[i].view.lookupLease=nullptr;}}\n        s->knownCount = 0;','lease release after session unmaps')
+        '        for(unsigned i=0;i<s->knownCount;i++)s->known[i].view.lookupLease.reset();\n        s->replySurface={};\n        for(auto &frame:s->frames)frame.view={};\n        s->knownCount = 0;','lease release after session unmaps')
+    host=replace(host,'    s->replyHasSurface = false;','    s->replyHasSurface = false;\n    s->replySurface={};','release consumed temporary reply')
+    host=replace(host,'    f->frame = INT64_MIN;','    f->frame = INT64_MIN;\n    f->view={};','retired encoder frame releases lease')
+    host=replace(host,'        Session::Frame f = s->frames[s->frameTail % 64];',
+        '        Session::Frame f = s->frames[s->frameTail % 64];\n        s->frames[s->frameTail % 64].view={};','drained encoder frame releases ring lease')
     details=r'''    static uint32_t typedCount[2];
     if(h.type==cc("dcap")||h.type==cc("dsts")){
         const unsigned which=h.type==cc("dsts"),t=__atomic_add_fetch(&typedCount[which],1,__ATOMIC_RELAXED);

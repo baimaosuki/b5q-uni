@@ -11,6 +11,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
@@ -106,14 +107,16 @@ class Release:
         self.command('staged-whitespace','git','diff','--cached','--check')
 
     def commit(self):
-        self.command('commit','git','commit','-m',self.args.message+' [skip ci]')
+        message=self.args.message
+        if self.args.reuse_firmware_run is not None and '[reuse-firmware]'not in message:message+=' [reuse-firmware]'
+        self.command('commit','git','commit','-m',message+' [skip ci]')
         commit=git('rev-parse','HEAD');self.state['commit']=commit
         self.command('push','git','push','origin','HEAD:refs/heads/main')
         return commit
 
     def dispatch(self,commit):
         inputs=dict(reuse_runtime_run='46309736254',reuse_runtime_commit='d8dca65ab071d20dc0de33c8a8962a278f373de2',
-            native_payload_only='true',reuse_firmware='false',build_metal_overlay='true')
+            native_payload_only='true',reuse_firmware='true'if self.args.reuse_firmware_run is not None else'false',build_metal_overlay='true')
         if self.args.reuse_kernel_run:inputs['reuse_kernel_run']=str(self.args.reuse_kernel_run)
         self.api('/actions/workflows/'+self.workflow+'/dispatches',dict(ref='main',inputs=inputs))
         save(self.work/'dispatch.json',dict(commit=commit,inputs=inputs))
@@ -131,7 +134,7 @@ class Release:
             if info['head_sha']!=commit:raise ValueError('CI source commit differs')
             jobs=self.api('/actions/runs/'+str(run)+'/jobs')['jobs']
             save(self.work/'ci-run.json',info);save(self.work/'ci-jobs.json',jobs)
-            state=[(j['name'],j['status'],j['conclusion'],[s['name']for s in j['steps']if s['status']=='in_progress'])for j in jobs]
+            state=[(j['name'],j['status'],j['conclusion'],[s['name']for s in j.get('steps',[])if s['status']=='in_progress'])for j in jobs]
             if state!=previous:print(json.dumps(state),flush=True);previous=state
             for job in jobs:
                 if job['conclusion']=='cancelled':
@@ -155,13 +158,39 @@ class Release:
                     # Return runner-capacity cancellation immediately. Never
                     # launch unlimited retries while the owner is absent.
                     raise RuntimeError('CI '+info['conclusion']+': '+('; '.join(x['message']for x in failures)or'Inspect CI steps'))
-                assert any(j['name']=='b5q UEFI source build'and j['conclusion']=='success'for j in jobs)
+                firmware_conclusion='skipped'if self.args.reuse_firmware_run is not None else'success'
+                assert any(j['name']=='b5q UEFI source build'and j['conclusion']==firmware_conclusion for j in jobs)
                 return info
             time.sleep(5)
         raise TimeoutError('Resume this CI run; do not start a new build')
 
+    def verify_firmware_reuse(self,base,current):
+        import tomllib
+        if git('diff','--name-only',base,current,'--','patches/uefi-b5q','UniXNU-b5q/scripts/check-b5q-uefi.py'):
+            raise ValueError('Firmware patches or preflight changed; rebuild firmware')
+        boards=[tomllib.loads(git('show',commit+':UniXNU-b5q/board.toml'))['firmware']for commit in (base,current)]
+        if boards[0]!=boards[1]:raise ValueError('Board firmware configuration changed; rebuild firmware')
+        edk2=[tomllib.loads(git('show',commit+':UniXNU-b5q/unixnu.lock'))['source']['edk2']for commit in (base,current)]
+        if edk2[0]!=edk2[1]:raise ValueError('Firmware edk2 pin changed; rebuild firmware')
+        # Only external checkout pins in the firmware job are firmware inputs.
+        # Kernel pins and workflow trigger/skip conditions may change independently.
+        def pins(commit):
+            job=git('show',commit+':.github/workflows/'+self.workflow).split('\n  firmware:\n',1)[1]
+            job=re.split(r'\n  \S',job,maxsplit=1)[0]
+            values={}
+            for step in re.split(r'\n      - ',job):
+                if 'uses: actions/checkout@'not in step:continue
+                fields=dict(re.findall(r'^\s+(repository|ref|path):\s*(\S+)\s*$',step,re.M))
+                if 'repository'in fields:values[fields['path']]=(fields['repository'],fields['ref'])
+            if not {'UniXNU','UniXNU/drivers/DarwinBoot','uefi-b5q'}<=values.keys():
+                raise ValueError('Cannot identify firmware checkout pins')
+            return values
+        if pins(base)!=pins(current):raise ValueError('Firmware checkout pins changed; rebuild firmware')
+
     def firmware(self,run):
-        info=self.api('/actions/runs/'+str(run));artifacts=self.api('/actions/runs/'+str(run)+'/artifacts?per_page=100')['artifacts']
+        info=self.api('/actions/runs/'+str(run))
+        if self.args.reuse_firmware_run is not None:self.verify_firmware_reuse(info['head_sha'],self.state['commit'])
+        artifacts=self.api('/actions/runs/'+str(run)+'/artifacts?per_page=100')['artifacts']
         matches=[a for a in artifacts if a['name']=='b5q-uefi-fd-'+info['head_sha']and not a['expired']]
         if len(matches)!=1:raise ValueError('Expected the current compiled firmware artifact')
         artifact=matches[0]
@@ -190,18 +219,19 @@ class Release:
             return target
 
     def finish(self,run):
-        fd=self.stage('download-firmware',lambda:self.firmware(run))
+        fd=self.stage('download-firmware',lambda:self.firmware(
+            self.args.reuse_firmware_run if self.args.reuse_firmware_run is not None else run))
         ci=self.work/'ci'
         if not ci.exists():self.stage('download-kernel',lambda:self.command('download-kernel',sys.executable,
             ROOT/'scripts/b5q-install/download-ci-artifact.py','--run',run,'--out',ci))
         if not(self.work/'esp.img').exists():self.stage('verify-and-package-ESP',lambda:self.command('package-ESP',sys.executable,
             ROOT/'UniXNU-b5q/scripts/rebuild-b5q-native-payload.py','package-return',ci,self.work,fd))
-        if not(self.work/'boot.img').exists():self.stage('package-boot',lambda:self.command('package-boot',sys.executable,
+        if self.args.reuse_firmware_run is None and not(self.work/'boot.img').exists():self.stage('package-boot',lambda:self.command('package-boot',sys.executable,
             ROOT/'scripts/b5q-install/package-usb-dma-boot.py','--fd',fd,'--esp',self.work/'esp.img',
             '--baseline',ROOT/'artifacts/b5q-boot-memory-v8/boot.img','--out',self.work,'--physical-esp',
             '--standalone-loader',ci/'runtime/DarwinBoot.efi'))
         self.state.update(status='HOST_VERIFIED_PENDING_HARDWARE',passed=True,
-            outputs={n:dict(path=str(self.work/n),bytes=(self.work/n).stat().st_size,sha256=sha(self.work/n))for n in ['boot.img','esp.img']})
+            outputs={n:dict(path=str(self.work/n),bytes=(self.work/n).stat().st_size,sha256=sha(self.work/n))for n in (['esp.img'] if self.args.reuse_firmware_run is not None else ['boot.img','esp.img'])})
         overlay=self.work/'NativeAdrenoMetal.bundle'
         if not overlay.is_dir():raise ValueError('Paired GPUBundle is missing')
         executable=overlay/'Contents/MacOS/NativeAdrenoMetal'
@@ -230,6 +260,7 @@ def main():
     p.add_argument('--message',default='b5q: fix DP teardown, dynamic VIDEO DMA and SDR Metal compatibility')
     p.add_argument('--run',type=int);p.add_argument('--timeout',type=int,default=21600)
     p.add_argument('--reuse-kernel-run',type=int,help='Reuse an already completed kernel for a frontend-only correction')
+    p.add_argument('--reuse-firmware-run',type=int,help='Reuse a digest-verified FD from a run with identical firmware inputs')
     args=p.parse_args();release=Release(args)
     try:release.execute()
     except Exception as e:

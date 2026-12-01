@@ -125,6 +125,11 @@ with tempfile.TemporaryDirectory(prefix='overlay-git-root-',dir=W)as td:
  assert (applied/'frontend.mm').read_text()=='after\n'
  assert (component/'frontend.mm').read_text()=='before\n' and identity!=runtime_source_id(tree)
  print('PASS frontend patch really applies inside a nested parent checkout without mutating baseline')
+ patch2=t/'bridge.patch';patch2.write_text('diff --git a/frontend.mm b/frontend.mm\n--- a/frontend.mm\n+++ b/frontend.mm\n@@ -1 +1 @@\n-after\n+observed\n')
+ chain,_=overlay_frontend(tree,t/'chained',[patch,patch2])
+ assert (chain/'frontend.mm').read_text()=='observed\n' and (component/'frontend.mm').read_text()=='before\n'
+ print('PASS ordered overlay patches compose without modifying the installed baseline')
+
 with tempfile.TemporaryDirectory(prefix='b5q-overlay2535-')as td:
  t=Path(td);tree=R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree'
  spec=importlib.util.spec_from_file_location('overlay_addon_codec',R/'UniXNU/scripts/addon-add-dir.py')

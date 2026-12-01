@@ -206,12 +206,21 @@ def load(path):
 
 def overlay_frontend(tree, temporary, patch):
     """Apply the frontend patch at an independent Git root, never a parent repo."""
-    tree, temporary, patch = map(Path, (tree, temporary, patch))
+    tree, temporary = map(Path, (tree, temporary))
+    patches=list(patch)if isinstance(patch,(list,tuple))else[patch]
     component = temporary/'drivers/AdrenoMetal'
-    shutil.copytree(tree/'drivers/AdrenoMetal', component, ignore=shutil.ignore_patterns('.git'))
-    subprocess.run(['git','init','--quiet',str(component)],check=True)
-    for flags in (['--check'], []):
-        subprocess.run(['git','-C',str(component),'apply',*flags,str(patch.resolve())],check=True)
+    source=tree/'drivers/AdrenoMetal'
+    root=subprocess.check_output(['git','-C',str(source),'rev-parse','--show-toplevel'],text=True).strip()
+    if Path(root).resolve()==source.resolve():
+        component.parent.mkdir(parents=True,exist_ok=True)
+        subprocess.run(['git','clone','--quiet','--shared','--no-checkout',str(source),str(component)],check=True)
+        shutil.copytree(source,component,dirs_exist_ok=True,ignore=shutil.ignore_patterns('.git'))
+    else:
+        shutil.copytree(source,component,ignore=shutil.ignore_patterns('.git'))
+        subprocess.run(['git','init','--quiet',str(component)],check=True)
+    for item in patches:
+        for flags in (['--check'], []):
+            subprocess.run(['git','-C',str(component),'apply',*flags,str(Path(item).resolve())],check=True)
     identity = runtime_source_id(temporary)
     if identity == runtime_source_id(tree):
         raise ValueError('Frontend patch did not change the isolated source')
@@ -252,19 +261,26 @@ def build_overlay():
     turnip_hash = sha(turnip)
     def run(*args, **kw):
         return subprocess.run(list(map(str, args)), check=True, **kw)
-    # Official builder validates the exact translator patch prefix, fixtures,
-    # toolchain and bridge identity before accepting an existing Rust archive.
-    run(sys.executable, tree/'scripts/build-adreno-metal-bridge.py', '--target', 'macos27', '--reuse-current')
-    bridge = tree/'build/adreno-metal-bridge/macos27/libadreno_metal_bridge.a'
-    identity = json.loads(bridge.with_suffix('.a.json').read_text())['identity']
-    if (identity['runtime'], identity['component']) != (old['runtime'], old['bridge_component']):
-        raise ValueError('Overlay Rust runtime differs from installed runtime')
     sdk = subprocess.check_output(['xcrun','--sdk','macosx','--show-sdk-path'], text=True).strip()
     patch = device/'patches/tools/b5q-sdr-metal-formats.patch'
     baseline = runtime_source_id(tree)
     with tempfile.TemporaryDirectory(prefix='b5q-metal-overlay-', dir=out) as td:
         temp = Path(td)
-        component, new_id = overlay_frontend(tree,temp,patch)
+        # Build the observed bridge through the official builder in an isolated
+        # tree. The translator, Cargo target cache and Turnip remain shared.
+        component,new_id=overlay_frontend(tree,temp,[patch,device/'patches/tools/b5q-ycbcr-observation.patch'])
+        shutil.copytree(tree/'scripts',temp/'scripts')
+        (temp/'.cache').symlink_to(tree/'.cache',target_is_directory=True)
+        (temp/'kits').symlink_to(tree/'kits',target_is_directory=True)
+        (temp/'build').mkdir()
+        (temp/'build/m2v-target').symlink_to(tree/'build/m2v-target',target_is_directory=True)
+        run(sys.executable,temp/'scripts/build-adreno-metal-bridge.py','--target','macos27','--reuse-current')
+        bridge=temp/'build/adreno-metal-bridge/macos27/libadreno_metal_bridge.a'
+        bridge_record=json.loads(bridge.with_suffix('.a.json').read_text());identity=bridge_record['identity']
+        if(identity['runtime'],identity['component'])!=(old['runtime'],old['bridge_component']):
+            raise ValueError('Observed bridge changed the installed translator/component baseline')
+        bridge_hash=sha(bridge)
+        shutil.copyfile(bridge.with_suffix('.a.json'),out/'bridge-build.json')
         base = ['xcrun','clang','-target','arm64e-apple-macos27.0','-isysroot',sdk,
                 '-O2','-g','-Wall','-Wextra','-Werror','-fstack-protector-strong',
                 '-DNATIVE_METAL_BUILD_ID="'+new_id+'"']
@@ -290,6 +306,8 @@ def build_overlay():
             '-F',sdk+'/System/Library/PrivateFrameworks','-framework','IOGPU','-framework','IOKit','-o',exe)
         if b'native-metal: SDR layer format' not in exe.read_bytes():
             raise ValueError('Linked frontend lacks the SDR format fallback')
+        if b'YCobj c='not in exe.read_bytes() or b'SIrefs r1='not in exe.read_bytes():
+            raise ValueError('Linked frontend lacks the observation counters')
         run(sys.executable,tree/'scripts/rust-pac-rewrite.py',exe,linkmap,renamed.name)
         run('strip','-x',exe)
         # Match the upstream builder: debug symbols are build evidence, not
@@ -313,7 +331,7 @@ def build_overlay():
         target='/Library/GPUBundles/NativeAdrenoMetal.bundle',files=files,
         cdhashes=sorted({d['cdhash'] for d in dirs}),CodeDirectories=dirs,
         baseline_metal_source_sha256=baseline,metal_source_sha256=new_id,
-        bridge_sha256=sha(bridge),runtime=identity['runtime'],
+        bridge_sha256=bridge_hash,runtime=identity['runtime'],
         Turnip_unchanged=True,turnip_sha256=turnip_hash),indent=2)+'\n')
     print('PASS signed frontend overlay; Rust runtime, Turnip and base source unchanged')
 
