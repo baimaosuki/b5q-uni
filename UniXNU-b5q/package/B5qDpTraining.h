@@ -59,11 +59,14 @@ template<class Io>struct Training {
    if(equalized()){error=TrainError::None;return true;}adjust();
   }error=TrainError::Equalization;return false;
  }
- bool run(const LinkCaps &caps,const Mode &mode){
+ bool run(const LinkCaps &caps,const Mode &mode,uint32_t unstableRates=0){
   ready=false;error=TrainError::None;rate=caps.rate;lanes=caps.lanes;attempts=0;
   if(!mode.valid()||(lanes!=1&&lanes!=2&&lanes!=4)){error=TrainError::Caps;return false;}
-  const unsigned rates[]={30,20,10,6};
-  for(unsigned r:rates){if(r>caps.rate||!mode.fits(lanes,r))continue;rate=r;++attempts;
+  // Use the least sufficient bandwidth. After an online loss, try other
+  // rates for the same mode before revisiting one that already lost lock.
+  const unsigned rates[]={6,10,20,30};
+  for(unsigned pass=0;pass<2;pass++)for(unsigned r:rates){
+   if(bool(unstableRates&(1u<<r))!=bool(pass)||r>caps.rate||!mode.fits(lanes,r))continue;rate=r;++attempts;
    if(!io.connected()){error=TrainError::Detached;return false;}
    const bool ok=one(caps);if(!ok)log("failed");const bool cleared=pattern(0);if(!cleared)error=TrainError::Io;
    if(ok&&cleared){ready=true;return true;}

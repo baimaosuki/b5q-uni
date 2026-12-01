@@ -42,6 +42,9 @@ template<class Io>struct Phy {
   // Sink training uses downspread=0; explicitly turn off stale SSC.
   w(Block::Pll,0xc0,0);w(Block::Phy,0x1c,reverse?0x4c:0x5c);w(Block::Phy,0x24,0x13);w(Block::Phy,0x28,0xa4);
   for(auto block:txBlocks){
+   // Samsung dp_catalog_ctrl_update_vx_px_v420 defaults; do not inherit
+   // the previous training attempt's voltage/pre-emphasis settings.
+   w(block,0x14,0x2a);w(block,0x0c,0x20);
    w(Block::Phy,block==Block::Tx0?0x78:0x9c,5);
    constexpr struct{uint16_t off;uint8_t value;} tx[]={{0xc8,0x40},{0x20,0x30},{0x2c,0x3b},{8,0x0f},{0x1c,3},{0xc0,0x0f},{0x60,0},{0xc4,0}};
    for(auto v:tx)w(block,v.off,v.value);w(block,0x3c,p.lane_offset_tx);w(block,0x40,p.lane_offset_rx);w(block,0x24,4);

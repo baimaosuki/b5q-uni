@@ -238,7 +238,7 @@ struct Hardware {
 struct Owner {
  Hardware io;B5qDp::Session<Hardware> session;uint32_t generation=0;
  uint64_t retryAt=0;bool accepted=false;
- uint32_t fallbackPixelKHz=0;unsigned stopFailures=0;
+ uint32_t unstableRates=0;unsigned retryFailures=0,stopFailures=0;
  B5qDpPortState observed{};bool haveObserved=false;
  B5Q_DP_DMA_STATE dma{};Window pool;
  IOLock *scanLock=nullptr;IOService *display=nullptr,*provider=nullptr;
@@ -423,10 +423,17 @@ struct Owner {
   if(!io.close())return stopFailed("hardware-close");
   stopFailures=0;return true;
  }
+ void retry(){
+  if(retryFailures<3)++retryFailures;
+  const unsigned seconds=retryFailures==1?1:retryFailures==2?2:5;
+  retryAt=nowUs()+uint64_t(seconds)*1000000;
+ }
  void update(const B5qDpPortState &p){
-  // Keep a loss-induced ceiling across HPD pulses and failed teardown.
-  // A new physical connection/polarity starts with the default policy.
-  if(!p.attached||(haveObserved&&(observed.generation!=p.generation||observed.reverse!=p.reverse)))fallbackPixelKHz=0;
+  // Remember online losses across HPD pulses, but reset for a new cable.
+  // Session::train exhausts rates for a mode before lowering resolution.
+  if(!p.attached||(haveObserved&&(observed.generation!=p.generation||observed.reverse!=p.reverse))){
+   unstableRates=0;retryFailures=0;retryAt=0;
+  }
   if(!haveObserved||observed.attached!=p.attached||observed.configured!=p.configured||observed.hpd!=p.hpd||
      observed.hpdIrq!=p.hpdIrq||observed.lanes!=p.lanes||observed.pin!=p.pin||observed.reverse!=p.reverse||
      observed.phase!=p.phase||observed.error!=p.error||observed.generation!=p.generation){
@@ -445,15 +452,15 @@ struct Owner {
    for(unsigned lane=0;lane<session.lanes;lane++)healthy=healthy&&((status[lane/2]>>(4*(lane&1)))&7)==7;
    if(healthy&&!stalled){if(!p.hpdIrq)return;}
    else{
-    if(session.selected.pixelKHz&&(!fallbackPixelKHz||session.selected.pixelKHz<fallbackPixelKHz))fallbackPixelKHz=session.selected.pixelKHz;
-    IOLog("B5qDP: link-status lost connected=%u stalled=%u aux=%u aux_ok=%u dpcd202=%02x %02x %02x %02x %02x %02x fallback_below=%u\n",
-     connected,stalled,unsigned(session.aux.error),auxOk,status[0],status[1],status[2],status[3],status[4],status[5],fallbackPixelKHz);
+    if(session.rate==6||session.rate==10||session.rate==20||session.rate==30)unstableRates|=1u<<session.rate;
+    IOLog("B5qDP: link-status lost connected=%u stalled=%u aux=%u aux_ok=%u dpcd202=%02x %02x %02x %02x %02x %02x retry_rates=%08x same_mode=%ux%u\n",
+     connected,stalled,unsigned(session.aux.error),auxOk,status[0],status[1],status[2],status[3],status[4],status[5],unstableRates,session.selected.width,session.selected.height);
    }
   }
   if(nowUs()<retryAt)return;
-  if(!stop()){retryAt=nowUs()+1000000;return;}
-  if(!poolReady()){io.close();retryAt=nowUs()+1000000;return;}
-  if(!io.open(p.reverse!=0)){io.close();retryAt=nowUs()+1000000;return;}
+  if(!stop()){retry();return;}
+  if(!poolReady()){io.close();retry();return;}
+  if(!io.open(p.reverse!=0)){io.close();retry();return;}
   const bool discovered=session.discover(p.lanes,p.reverse!=0);
   IOLog("B5qDP: discover ok=%u step=%u err=%u aux=%u aux_sts=%08x aux_tx=%u rev=%02x rate=%u lanes=%u enh=%u edid=%u dpcd=%02x %02x %02x %02x %02x %02x %02x %02x\n",
    discovered,session.discoverStep,unsigned(session.error),unsigned(session.aux.error),session.aux.lastStatus,session.aux.transactions,
@@ -482,7 +489,7 @@ struct Owner {
     IOLog("B5qDP: fit-mode[%u] %ux%u@%u pclk=%u\n",i,session.modes.values[i].width,session.modes.values[i].height,
      session.modes.values[i].refreshMilliHz(),session.modes.values[i].pixelKHz);
   }
-  const bool trained=discovered&&session.modes.count&&session.train(fallbackPixelKHz)&&!io.fault;
+  const bool trained=discovered&&session.modes.count&&session.train(0,unstableRates)&&!io.fault;
   if(io.connected()&&session.auxOn){
    uint8_t status[6]{};if(session.aux.dpcd(true,0x202,status,6))memcpy(session.trainStatus,status,6);
   }
@@ -492,10 +499,10 @@ struct Owner {
   IOLog("B5qDP: train-detail last_rate=%u last_lanes=%u clk_last=%08x mx_owned=%u dpcd202=%02x %02x %02x %02x %02x %02x\n",
         session.lastRate,session.lastLanes,session.clockLast,io.mxOwned,session.trainStatus[0],session.trainStatus[1],
         session.trainStatus[2],session.trainStatus[3],session.trainStatus[4],session.trainStatus[5]);
-  if(!trained){stop();retryAt=nowUs()+1000000;return;}
+  if(!trained){stop();retry();return;}
   IOLog("B5qDP: selected %ux%u pixelKHz=%u refresh_mHz=%u\n",session.selected.width,session.selected.height,session.selected.pixelKHz,session.selected.refreshMilliHz());
-  if(!startDisplay()){IOLog("B5qDP: stage=scanout failed retained=%u\n",presentation.dpu.active);stop();retryAt=nowUs()+1000000;return;}
-  generation=p.generation;accepted=true;retryAt=0;
+  if(!startDisplay()){IOLog("B5qDP: stage=scanout failed retained=%u\n",presentation.dpu.active);stop();retry();return;}
+  generation=p.generation;accepted=true;retryAt=0;retryFailures=0;
   IOLog("B5qDP: EDID %ux%u pclk=%u refresh_mHz=%u pin=%02x reverse=%d scanout=online\n",
         session.selected.width,session.selected.height,session.selected.pixelKHz,session.selected.refreshMilliHz(),p.pin,p.reverse);
  }

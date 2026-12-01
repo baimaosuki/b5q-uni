@@ -43,8 +43,8 @@ def prepare(reference,out,board=None):
         'void fail(int step, int error) {native_adsp_stats[1] = error; native_adsp_stats[0] = -step; IOLog("B5qAdsp: stage=-%d error=%d\\n",step,error);}',
         'bounded failure diagnostics')
     text=replace(text,'void stage(int value) {native_adsp_stats[0] = value;}',
-        'void stage(int value) {native_adsp_stats[0] = value; IOLog("B5qAdsp: stage=%d\\n",value);}',
-        'stage diagnostics')
+        'void stage(int value) {const int prev = native_adsp_stats[0]; native_adsp_stats[0] = value; if (prev != value) IOLog("B5qAdsp: stage=%d\\n",value);}',
+        'log stage transitions only; active GLINK repeatedly reports StChannel')
     # A timed-out RPMh vote is a failed transaction; never authenticate/start
     # a DSP merely because a request was submitted to the RSC.
     text=replace(text,'(done ? 0 : 1u << 15));\n    return 0;',

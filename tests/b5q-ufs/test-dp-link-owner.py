@@ -12,7 +12,7 @@ def method(signature):
 body="""struct Owner {
  Hardware io;B5qDp::Session<Hardware> session;uint32_t generation=0;
  uint64_t retryAt=0;bool accepted=false,startPass=true,poolPass=true,drainPass=true;
- uint32_t fallbackPixelKHz=0;unsigned stopFailures=0;
+ uint32_t unstableRates=0;unsigned retryFailures=0,stopFailures=0;
  B5qDpPortState observed{};bool haveObserved=false;
  struct {uint64_t PoolBytes=0x1f00000;}dma;
  struct {void close(){}}pool;
@@ -23,7 +23,7 @@ body="""struct Owner {
  bool poolReady(){return poolPass;}
  bool startDisplay(){return startPass;}
  static bool drain(Owner *p){return p->drainPass;}
-"""+method(' bool stopFailed(')+method(' bool stop(){')+method(' void update(')+'};'
+"""+method(' bool stopFailed(')+method(' bool stop(){')+method(' void retry(){')+method(' void update(')+'};'
 traceStart=s.index(' void trace(',s.index('struct Hardware {'));traceBrace=s.index('{',traceStart);depth=0
 for at in range(traceBrace,len(s)):
  depth+=(s[at]=='{')-(s[at]=='}')
@@ -88,7 +88,10 @@ template<class Io>struct Session {
  explicit Session(Io &i):io(i),aux{*this}{assert(modes.advertisedVic(16)&&modes.advertisedVic(4));}
  bool stop(){stops++;return stopPass;}
  bool discover(unsigned n,bool){discovers++;lanes=n;return discoverPass;}
- bool train(uint32_t below=0){trains++;const Mode *mode=modes.best(lanes,caps.rate,below);if(!mode)return false;selected=*mode;return trainPass;}
+ bool train(uint32_t below=0,uint32_t unstable=0){trains++;const Mode *mode=modes.best(lanes,caps.rate,below);if(!mode)return false;selected=*mode;
+  for(unsigned pass=0;pass<2;pass++)for(unsigned r:{6u,10u,20u,30u})if(r<=caps.rate&&mode->fits(lanes,r)&&bool(unstable&(1u<<r))==bool(pass)){rate=r;return trainPass;}
+  return false;
+ }
 };
 }
 '''
@@ -102,7 +105,7 @@ int main(){unsigned cases=0;
  {Owner o;auto p=port();o.update(p);assert(o.accepted&&o.io.opens==1&&o.session.trains==1);
   o.update(p);assert(o.accepted&&o.io.opens==1&&o.session.trains==1&&o.session.aux.reads==2);
   o.session.healthy=false;o.update(p);assert(o.accepted&&o.io.opens==2&&o.session.trains==2);
-  assert(o.session.selected.pixelKHz==74250&&o.fallbackPixelKHz==148500);
+  assert(o.session.selected.pixelKHz==148500&&o.unstableRates==(1u<<10)&&o.session.rate==20);
   o.session.healthy=true;p.hpdIrq=true;o.update(p);assert(o.accepted&&o.io.opens==3);
   p.hpdIrq=false;p.hpd=false;o.update(p);assert(!o.accepted&&!o.io.opened);
   p.hpd=true;p.reverse=1;o.update(p);assert(o.accepted&&o.io.wantedReverse==1);cases++;}
@@ -128,7 +131,7 @@ int main(){unsigned cases=0;
   const bool held=enabled&&!stop;
   assert(transitions==unsigned(!held)&&sleeps==unsigned(held)&&powerOffs==unsigned(held&&!present));cases++;
  }
- {Owner o;auto p=port();o.poolPass=false;o.update(p);assert(!o.accepted&&!o.io.opens);o.poolPass=true;tick+=1000000;o.startPass=false;o.update(p);assert(!o.accepted);o.startPass=true;tick+=1000000;o.update(p);assert(o.accepted);cases++;}
+ {Owner o;auto p=port();o.poolPass=false;o.update(p);assert(!o.accepted&&!o.io.opens);o.poolPass=true;tick+=1000000;o.startPass=false;o.update(p);assert(!o.accepted);o.startPass=true;tick+=2000000;o.update(p);assert(o.accepted);cases++;}
  {Owner o;IOService display;o.display=&display;display.disconnectPass=false;auto closes=o.io.closes;assert(!o.stop()&&o.display==&display&&o.io.closes==closes);display.disconnectPass=true;assert(o.stop()&&!o.display&&display.released==1);cases++;}
  // Execute the actual update loss diagnostics for each independent
  // cause, including an AUX failure and a connected but stalled scanout.
@@ -138,19 +141,19 @@ int main(){unsigned cases=0;
   if(reason==2)o.session.auxPass=false;if(reason==3||reason==4)o.session.healthy=false;
   if(reason==4)p.hpdIrq=true;
   o.session.stopPass=false;const auto reads=o.session.aux.reads;o.update(p);
-  assert(!o.accepted&&o.fallbackPixelKHz==148500&&o.io.opened);
+  assert(!o.accepted&&o.unstableRates==(1u<<10)&&o.io.opened);
   assert(o.session.aux.reads==reads+unsigned(reason!=0));
   bool logged=false;for(const auto &line:logs)if(line.find("link-status lost")!=std::string::npos){
    logged=true;assert(line.find(reason==0?"connected=0":"connected=1")!=std::string::npos);
    assert(line.find(reason==1?"stalled=1":"stalled=0")!=std::string::npos);
    assert(line.find(reason==1||reason==2?"dpcd202=77 77 01 00 00 00":"dpcd202=00 00 00 00 00 00")!=std::string::npos);
    assert(line.find(reason==0||reason==2?"aux_ok=0":"aux_ok=1")!=std::string::npos);
-   assert(line.find("fallback_below=148500")!=std::string::npos);
+   assert(line.find("retry_rates=00000400 same_mode=1920x1080")!=std::string::npos);
   }assert(logged);
   o.io.online=o.session.auxPass=o.session.healthy=o.session.stopPass=true;o.presentation.stalled=false;
-  p.hpdIrq=false;p.hpd=false;o.update(p);assert(!o.accepted&&o.fallbackPixelKHz==148500); // HPD pulse retains ceiling
-  p.hpd=true;tick+=1000000;o.update(p);assert(o.accepted&&o.session.selected.pixelKHz==74250);
-  p.attached=false;o.update(p);assert(!o.fallbackPixelKHz);
+  p.hpdIrq=false;p.hpd=false;o.update(p);assert(!o.accepted&&o.unstableRates==(1u<<10)); // HPD pulse retains rate history
+  p.hpd=true;tick+=1000000;o.update(p);assert(o.accepted&&o.session.selected.pixelKHz==148500&&o.session.rate==20);
+  p.attached=false;o.update(p);assert(!o.unstableRates);
   p.attached=true;o.update(p);assert(o.accepted&&o.session.selected.pixelKHz==148500);cases++;
  }
  // Every Owner stop false path names its step and bounds repeated logs.
@@ -164,6 +167,16 @@ int main(){unsigned cases=0;
   assert(logs.size()==6);for(const auto &line:logs){assert(line.find(step)!=std::string::npos);
    for(const char *field:{"flush=","reset=","timing=","status=","workLoop="})assert(line.find(field)!=std::string::npos);}
   display.disconnectPass=o.drainPass=o.session.stopPass=o.io.closePass=true;assert(o.stop());cases++;
+ }
+ // Consecutive failures back off 1s -> 2s -> 5s, then remain bounded.
+ {Owner o;auto p=port();o.session.trainPass=false;
+  for(unsigned seconds:{1u,2u,5u,5u}){
+   const auto before=tick;o.update(p);assert(!o.accepted&&o.retryAt==before+uint64_t(seconds)*1000000);
+   const auto attempts=o.session.trains;tick=o.retryAt-1;o.update(p);assert(o.session.trains==attempts);tick++;
+  }
+  o.session.trainPass=true;o.update(p);assert(o.accepted&&!o.retryFailures);
+  o.session.healthy=false;o.update(p);assert(o.accepted&&o.session.selected.height==1080&&o.session.rate==20);
+  p.generation++;o.session.healthy=true;o.update(p);assert(o.accepted&&!o.unstableRates&&o.session.rate==10);cases++;
  }
  ccPower=1;attached=true;canStop=false;unsigned previousPowerOffs=powerOffs;roleTransition(true);assert(powerOffs==previousPowerOffs+1);cases++;
  printf("PASS actual native DP Owner %u attach/HPD/polarity/linkloss/retry/failure/stop-retention cases\n",cases);

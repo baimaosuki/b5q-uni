@@ -215,6 +215,12 @@ static void probe_frame(const uint8_t *frame, size_t length, bool out) {
     if text.count(power)!=1:raise ValueError('Pinned Apple80211 power request changed')
     text=text.replace(power,power+' static unsigned powerLogs;if(powerLogs++<32)log(6,"wifi-net: power-request mono_ms=%llu pid=%d requested=%u previous=%u",continuous_ms(),proc_selfpid(),in[2],gPower);')
     replacements=[
+        ('  mbuf_pkthdr_setheader(m, mbuf_data(m)); mbuf_adj(m, 14);',
+         '''  // Direct ifnet_input bypasses IONetworkInterface::inputPacket and
+  // its feedPacketInputTap. BPF consumers (including configd ARP probes)
+  // need the intact Ethernet frame before its header is stripped.
+  bpf_tap_in(gIf, DLT_EN10MB, m, nullptr, 0);
+  mbuf_pkthdr_setheader(m, mbuf_data(m)); mbuf_adj(m, 14);'''),
         ('''    if (joinState) {
       nw_wifi_status current; visible_status(current);
       log(6, "wifi-net: state op %d %c ret %d sta %u pending %u res %d rssi %d", type,''',

@@ -17,7 +17,11 @@ template<class Io>struct Controller {
  bool pattern(unsigned p){
   if(p!=0&&p!=1&&p!=2&&p!=3&&p!=7)return false;
   w(4,0);if(!p)return true;const unsigned bit=p==7?3:p-1;w(4,1u<<bit);
-  for(unsigned i=0;i<10;i++){last=r(0x40);if(last&(1u<<(bit+3)))return true;if(!io.connected())return false;}
+  failed=0;
+  for(unsigned us=0;;us+=100){
+   last=r(0x40);if(!io.connected())break;if(last&(1u<<(bit+3)))return true;
+   if(us==20000)break;io.delay(100);
+  }
   failed=1;return false;
  }
  bool source(unsigned lanes){
@@ -28,7 +32,11 @@ template<class Io>struct Controller {
   w(0,r(0)&~0x04000100u); // SST: original mst_config(false).
   w(8,(r(8)&~((3u<<4)|(1u<<10)))|((lanes-1)<<4));
   w(0,r(0)|(1u<<25));w(0x44,(r(0x44)&0xfe0)|(lanes==1?14u:lanes==2?8u:5u));
-  const uint32_t old=r(0);w(0,old&~3u);w(0,old|2);w(0,old&~3u);w(0,old|1);return true;
+  // source() is called with link clocks running. Leave VIDEO before
+  // pulsing Samsung MAINLINK SW_RESET, and let the clock domain observe it.
+  w(4,0);const uint32_t old=r(0)&~3u;
+  w(0,old);w(0,old|2);io.delay(1000);w(0,old);io.delay(1000);
+  if(!io.connected())return false;w(0,old|1);return true;
  }
  bool stream(const Mode &m,unsigned rate,unsigned lanes,bool enhanced){
   Msa msa;TransferUnit tu;

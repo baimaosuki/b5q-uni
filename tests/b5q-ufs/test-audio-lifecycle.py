@@ -65,3 +65,16 @@ int main(){
  (t/'test.cpp').write_text(harness)
  subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-Wno-format','-O1','-g','-fsanitize=address,undefined','-I'+str(R/'UniXNU-b5q/package'),'-I'+str(R/'sources/UniXNU-sheng/package'),str(t/'test.cpp'),'-o',str(t/'test')],check=True)
  subprocess.run([str(t/'test')],check=True)
+
+# Exercise the actual generated ADSP stage function: active GLINK may call it
+# for every message, while diagnostics must describe transitions only.
+from b5q_adsp import prepare as prepare_adsp
+with tempfile.TemporaryDirectory(prefix='b5q-adsp-stage-') as td:
+ t=Path(td);prepare_adsp(R/'sources/UniXNU-sheng',t/'generated')
+ adsp=(t/'generated/AdspProbe.cpp').read_text()
+ stage=adsp[adsp.index('void stage(int value) {'):].split('\n',1)[0]
+ code="#include <cassert>\nvolatile int native_adsp_stats[2];unsigned logs;int last;void IOLog(const char*,int value){logs++;last=value;}\n"+stage+"\nint main(){stage(12);for(unsigned n=0;n<159113;n++)stage(13);assert(native_adsp_stats[0]==13&&logs==2&&last==13);stage(14);stage(13);assert(logs==4&&last==13);}"
+ (t/'stage.cpp').write_text(code)
+ subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror',str(t/'stage.cpp'),'-o',str(t/'stage')],check=True)
+ subprocess.run([str(t/'stage')],check=True)
+ print('PASS generated ADSP stage: 159113 channel notifications produce one transition log; real state changes remain visible')

@@ -126,7 +126,7 @@ template<class Io>struct Session {
   discoverStep=6;edidBytes=blocks*128;if(!modes.parse(edid,edidBytes))return fail(LinkError::Edid);
   return true;
  }
- bool train(uint32_t belowPixelKHz=0){
+ bool train(uint32_t belowPixelKHz=0,uint32_t unstableRates=0){
   trace("phy-train");
   if(!auxOn||!modes.count)return fail(LinkError::Caps);
   if(!io.connected())return fail(LinkError::Detached);
@@ -137,7 +137,7 @@ template<class Io>struct Session {
    const Mode *candidate=modes.best(caps.lanes,caps.rate,belowPixelKHz,tried);
    if(!candidate)break;const unsigned best=unsigned(candidate-modes.values);tried|=1u<<best;
    if(candidate->width>5120)continue;
-   Training<TrainIo> training(adapter);const bool ok=training.run(caps,modes.values[best]);
+   Training<TrainIo> training(adapter);const bool ok=training.run(caps,modes.values[best],unstableRates);
    attempts+=training.attempts;trainError=training.error;
    lastRate=training.rate;lastLanes=training.lanes;clockLast=clock.last;
    memcpy(trainStatus,training.last,6);

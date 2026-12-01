@@ -43,12 +43,16 @@ body=body.replace('dp_pll_write(dp_pll,','dp_pll_write(dp_pll_block,').replace('
 test=r'''
 int main(){unsigned cases=0;
  for(unsigned rate:{6u,10u,20u,30u})for(unsigned lanes:{1u,2u,4u})for(bool reverse:{false,true}){
-  Io actual,original;Phy<Io>phy(actual);dp_pll_db db{nullptr,lanes,reverse?2u:1u,0,pllV11};dp_pll pll{&db,&original};db.pll=&pll;
+  Io actual,original;for(Block b:{Block::Tx0,Block::Tx1}){actual.regs[{b,0x14}]=0x3f;actual.regs[{b,0x0c}]=0x2c;}Phy<Io>phy(actual);dp_pll_db db{nullptr,lanes,reverse?2u:1u,0,pllV11};dp_pll pll{&db,&original};db.pll=&pll;
   assert(phy.configure(rate,lanes,reverse));assert(dp_config_vco_rate_4nm(&pll,rate)==0);
   // SPARE0 passes route metadata; SSC disable is explicit because stale USB
   // firmware state cannot be assumed. Both are outside the reference body.
   auto writes=actual.writes;assert(std::get<1>(writes.front())==0xc8);writes.erase(writes.begin());
   auto at=std::find(writes.begin(),writes.end(),std::make_tuple(Block::Pll,0xc0,0u));assert(at!=writes.end());writes.erase(at);
+  for(Block b:{Block::Tx0,Block::Tx1})for(auto init:{std::make_pair(0x14u,0x2au),std::make_pair(0x0cu,0x20u)}){
+   assert(actual.regs[std::make_pair(b,init.first)]==init.second);
+   auto initAt=std::find(writes.begin(),writes.end(),std::make_tuple(b,init.first,init.second));assert(initAt!=writes.end());writes.erase(initAt);
+  }
   if(writes!=original.writes){fprintf(stderr,"trace sizes actual=%zu original=%zu\n",writes.size(),original.writes.size());for(unsigned n=0;n<writes.size()&&n<original.writes.size();n++)if(writes[n]!=original.writes[n]){fprintf(stderr,"PLL mismatch %u actual=%x/%x expected=%x/%x\n",n,std::get<1>(writes[n]),std::get<2>(writes[n]),std::get<1>(original.writes[n]),std::get<2>(original.writes[n]));break;}assert(false);}
   cases++;
  }

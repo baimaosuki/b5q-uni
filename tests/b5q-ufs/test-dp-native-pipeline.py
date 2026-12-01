@@ -91,7 +91,7 @@ template<class Io>struct Session {
  explicit Session(Io &i):io(i),controller{*this}{}
  bool stop(){streaming=trained=false;selected={};return true;}
  bool discover(unsigned n,bool){lanes=n;modes={};modes.clear();return modes.advertisedVic(16)&&modes.advertisedVic(97)&&modes.advertisedVic(4);}
- bool train(uint32_t below=0){assert(modes.count==2);const auto *m=modes.best(lanes,caps.rate,below);if(!m)return false;selected=*m;trained=true;return true;}
+ bool train(uint32_t below=0,uint32_t=0){assert(modes.count==2);const auto *m=modes.best(lanes,caps.rate,below);if(!m)return false;selected=*m;trained=true;return true;}
  bool video(){streaming=true;return true;}
 };
 }
@@ -116,7 +116,7 @@ int main(){unsigned cases=0;assert(B5qDpPool(&firmware,0xb8000000,1080*2640*4,0x
  port.hpd=true;port.reverse=1;port.generation++;o.update(port);assert(o.accepted&&o.io.wantedReverse==1&&publications==2);
  assert(displayConfig.present(displayConfig.context,nullptr,0,true,99));o.io.delay(17000);irqCallback(irqContext,o.io.regs[0x350ac],tick);assert(completedTags==9);cases++;
  assert(displayConfig.present(displayConfig.context,&memory,1920*4,false,100));tick+=100000;o.update(port);
- assert(o.accepted&&publications==3&&!o.presentation.pendingTag&&o.session.selected.pixelKHz==74250);cases++;
+ assert(o.accepted&&publications==3&&!o.presentation.pendingTag&&o.session.selected.pixelKHz==148500);cases++;
  // Lose VSYNC while a flip/flush is pending. A reset timeout retains
  // display, mappings, DMA/tag and saved state until a later stop retries.
  const auto resources=o.presentation.dpu.resources;

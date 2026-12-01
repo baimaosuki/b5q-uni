@@ -50,6 +50,7 @@ extern "C" void referenceMsa(unsigned rate,unsigned pixel,uint32_t out[2]){
 '''
 h=r'''
 #include <cassert>
+#include <climits>
 #include <cstdio>
 #include <map>
 #include <tuple>
@@ -59,10 +60,21 @@ using namespace B5qDp;
 extern "C" void referenceMsa(unsigned,unsigned,uint32_t*);
 struct Io {
  std::map<std::pair<Block,unsigned>,uint32_t>regs;std::vector<std::tuple<Block,unsigned,uint32_t>>writes;
- bool online=true;unsigned elapsed=0;
- bool connected(){return online;}void delay(unsigned us){elapsed+=us;}
- uint32_t read(Block b,unsigned off){return regs[{b,off}];}
- void write(Block b,unsigned off,uint32_t v){regs[{b,off}]=v;writes.emplace_back(b,off,v);}
+ bool online=true,emulate=false,linkClock=true;unsigned elapsed=0,resetAt=0,patternAt=0,readyAfter=500,disconnectAt=UINT_MAX;
+ bool connected(){return online;}void delay(unsigned us){elapsed+=us;if(elapsed>=disconnectAt)online=false;}
+ uint32_t read(Block b,unsigned off){
+  if(emulate&&b==Block::Link&&off==0x40&&regs[{b,4}]==1&&regs[{b,off}]!=0x8001&&elapsed-patternAt>=readyAfter)regs[{b,off}]=8;
+  return regs[{b,off}];
+ }
+ void write(Block b,unsigned off,uint32_t v){
+  const uint32_t old=regs[{b,off}];
+  if(emulate&&b==Block::Link){
+   if(!off&&(v&2)&&!(old&2))resetAt=elapsed;
+   if(!off&&(old&2)&&!(v&2)&&elapsed-resetAt>=1000&&linkClock&&!regs[{b,4}])regs[{b,0x40}]=0;
+   if(off==4){patternAt=elapsed;if(v==128)regs[{b,0x40}]=0x8001;}
+  }
+  regs[{b,off}]=v;writes.emplace_back(b,off,v);
+ }
 };
 int main(){unsigned cases=0;
  for(unsigned rate:{6u,10u,20u,30u})for(unsigned pixel=10000;pixel<=675000;pixel+=37){
@@ -76,9 +88,18 @@ int main(){unsigned cases=0;
   assert((io.writes[io.writes.size()-3]==std::make_tuple(Block::Link,0u,0xa3000002u)));
   for(unsigned p:{1u,2u,3u,7u}){unsigned bit=p==7?3:p-1;io.regs[{Block::Link,0x40}]=1u<<(bit+3);assert(c.pattern(p));assert(io.read(Block::Link,4)==(1u<<bit));}
   io.regs[{Block::Link,0x40}]=0;assert(!c.pattern(1)&&c.failed==1);assert(c.pattern(0)&&io.read(Block::Link,4)==0);
-  assert(!c.video()&&c.failed==2&&io.elapsed==10000&&io.read(Block::Link,4)==0);
+  const unsigned videoStart=io.elapsed;assert(!c.video()&&c.failed==2&&io.elapsed-videoStart==10000&&io.read(Block::Link,4)==0);
   io.regs[{Block::Link,0x40}]=1;assert(c.video());c.stop();assert(!(io.read(Block::Link,0)&1)&&!io.read(Block::Link,4));
  }
+ // A real retrain starts with READY_FOR_VIDEO latched, not a zeroed fixture.
+ {Io io;io.emulate=true;Controller<Io> c(io);assert(c.source(4));assert(c.video());assert(c.last==0x8001);
+  c.stop();assert(io.read(Block::Link,0x40)==0x8001);const auto before=io.elapsed;
+  assert(c.source(4)&&io.elapsed-before==2000&&io.read(Block::Link,0x40)==0);
+  const auto polling=io.elapsed;assert(c.pattern(1)&&io.elapsed-polling==500&&c.last==8);}
+ for(unsigned ready:{20000u,20100u}){Io io;io.emulate=true;io.readyAfter=ready;Controller<Io> c(io);
+  const bool ok=c.pattern(1);assert(ok==(ready==20000)&&io.elapsed==20000&&c.last==(ok?8u:0u));}
+ {Io io;io.emulate=true;io.readyAfter=21000;io.disconnectAt=300;Controller<Io> c(io);
+  assert(!c.pattern(1)&&io.elapsed==300&&c.failed==1);}
  Modes modes;assert(modes.advertisedVic(16));const auto mode=modes.values[0];
  for(unsigned rate:{6u,10u,20u,30u})for(unsigned lanes:{1u,2u,4u})for(bool enhanced:{false,true}){
   Io io;Controller<Io> c(io);bool ok=c.stream(mode,rate,lanes,enhanced);

@@ -129,7 +129,7 @@ int main(){unsigned cases=0;
   // A sink whose fast rate fails must fall back to its advertised 1080p
   // mode, instead of giving up after trying the preferred 4K mode once.
   Io io;io.dropAbove=10;io.eqOnly=eq;Session<Io> s(io);assert(s.discover(4,false));
-  assert(s.train()&&s.selected.width==1920&&s.rate==10&&s.attempts>=3);assert(s.stop());cases++;
+  assert(s.train()&&s.selected.width==1920&&s.rate==6&&s.attempts==2);assert((io.trainedRates==std::vector<unsigned>{20,6}));assert(s.stop());cases++;
  }
  for(unsigned failure=1;failure<=35;failure++){
   Io io;io.auxOnly=true;io.nackAt=failure;Session<Io>s(io);bool ok=s.discover(4,false);
