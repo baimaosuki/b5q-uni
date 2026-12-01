@@ -156,7 +156,7 @@ def stage_kernel(source,work):
     print('Reused completed kernel and target objects; kernel inputs unchanged')
 
 
-def package_return(ci,work,fd):
+def package_return(ci,work,fd,loader_ci=None):
     import concurrent.futures,re
     R=Path(__file__).resolve().parents[2];W=Path(work).resolve()
     OLD=R/'artifacts/b5q-mainline-release';BASE=R/'artifacts/b5q-mainline-ci-46309736254'
@@ -226,7 +226,18 @@ def package_return(ci,work,fd):
     addon=ci/'runtime'/Path(generated['gpu_addon']).name
     assert sha(addon)==sha(BASE/'runtime'/addon.name)==json.loads((native/'build-inputs.json').read_text())['addon_sha256']
     assert runtime_reusable(R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree',addon)
-    assert sha(ci/'runtime/DarwinBoot.efi')!=sha(BASE/'runtime/DarwinBoot.efi'),'new media loader was not rebuilt'
+    loader=ci/'runtime/DarwinBoot.efi';loader_source=dict(run=expected['id'],commit=expected['head_sha'])
+    if loader_ci is not None:
+        prior=Path(loader_ci).resolve();origin=json.loads((prior/'transfer-index.json').read_text())
+        assert origin['artifact']['github_digest_verified']
+        firmware=json.loads((W/'firmware.json').read_text())
+        assert str(origin['run'])==str(firmware['run']) and origin['commit']==firmware['commit']
+        paths=['patches/uefi-b5q','UniXNU-b5q/scripts/build-b5q-loader.py','UniXNU-b5q/scripts/check-b5q-uefi.py','UniXNU-b5q/unixnu.lock']
+        assert not subprocess.check_output(['git','-C',str(R),'diff','--name-only',origin['commit'],expected['head_sha'],'--',*paths])
+        loader=prior/'runtime/DarwinBoot.efi'
+        assert rec(loader)==origin['files']['runtime/DarwinBoot.efi']
+        loader_source=dict(run=origin['run'],commit=origin['commit'],reused_verified_loader=True)
+    assert sha(loader)!=sha(BASE/'runtime/DarwinBoot.efi'),'qualified dynamic media loader is missing'
     from b5q_display import validate_overlay
     overlay_meta,=ci.rglob('overlay.json');overlay=overlay_meta.parent
     tree=R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree'
@@ -276,7 +287,7 @@ def package_return(ci,work,fd):
             with (W/(name+'.log')).open('w')as log:run(sys.executable,R/'scripts/b5q-install'/script,*args,stdout=log,stderr=subprocess.STDOUT)
             print('PASS '+name,flush=True)
         with concurrent.futures.ThreadPoolExecutor(max_workers=3)as pool:list(pool.map(gate,commands))
-        loader=ci/'runtime/DarwinBoot.efi';pe=loader.read_bytes();off=struct.unpack_from('<I',pe,0x3c)[0]
+        pe=loader.read_bytes();off=struct.unpack_from('<I',pe,0x3c)[0]
         assert pe[:2]==b'MZ' and pe[off:off+4]==b'PE\0\0' and struct.unpack_from('<H',pe,off+4)[0]==0xaa64
         for marker in (b'b5q-usb-dma-ready',b'b5q-dp-dma-ready',b'payload-disk-outside=0'):assert marker in pe
         from unixnu.boot_template import loader_pe
@@ -303,7 +314,7 @@ def package_return(ci,work,fd):
         (W/'native-log-proof.txt').write_text(proof)
     result=dict(passed=True,status='HOST_VERIFIED_PENDING_HARDWARE',ci_run=expected['id'],commit=expected['head_sha'],esp=rec(esp),members=members,
         fixups=board['payload']['text_fixups'],kernel_args_bytes=len(line.encode()),linked_boot_policy_verified=True,backlight_source_identity_verified=True,
-        GPUBundle=str(plugin),GPUBundle_cdhashes=overlay_report['cdhashes'],firmware_rebuilt=any(j['name']=='b5q UEFI source build' and j['conclusion']=='success' for j in json.loads((W/'ci-jobs.json').read_text())),firmware=rec(fd),runtime_rebuilt=False,system_Data_rebuilt=False,system_partition_written=False,GPT_written=False,
+        GPUBundle=str(plugin),GPUBundle_cdhashes=overlay_report['cdhashes'],firmware_rebuilt=any(j['name']=='b5q UEFI source build' and j['conclusion']=='success' for j in json.loads((W/'ci-jobs.json').read_text())),firmware=rec(fd),loader=rec(loader),loader_source=loader_source,runtime_rebuilt=False,system_Data_rebuilt=False,system_partition_written=False,GPT_written=False,
         native_UUID_preserved=True,hardware_verified=False)
     (W/'package.json').write_text(json.dumps(result,indent=2)+'\n');print('PASS ESP-only package',esp,flush=True)
 
@@ -312,5 +323,5 @@ if __name__=='__main__':
     if len(sys.argv)>1 and sys.argv[1]=='stage-kernel':
         stage_kernel(sys.argv[2],sys.argv[3])
     elif len(sys.argv)>1 and sys.argv[1]=='package-return':
-        package_return(sys.argv[2],sys.argv[3],sys.argv[4])
+        package_return(sys.argv[2],sys.argv[3],sys.argv[4],sys.argv[5]if len(sys.argv)>5 else None)
     else:main()

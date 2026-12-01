@@ -4329,7 +4329,7 @@ findings = ["2026-12-01：b5q_video.py 将48项known缓存改为保护映射及�
 [[area.evidence]]
 kind = "host"
 reference = "../artifacts/b5q-ycbcr-reclaim-work/"
-result = "400 IDs lease/LRU ASan+UBSan PASS; Rust bridge28/28 PASS; full Metal and media arm64e -Werror PASS; hardware cold-loaded image identity, native diag snapshots and bounded memory recovery pending."
+result = "400 IDs lease/LRU ASan+UBSan PASS; Rust bridge28/28 PASS; full Metal and media arm64e -Werror PASS; hardware cold-loaded image identity, native diag snapshots and bounded memory recovery pending. Incremental ESP reuses the digest-verified standalone loader paired with unchanged firmware; old runtime-template loader is rejected."
 
 [[area.evidence]]
 kind = "source"

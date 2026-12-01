@@ -85,6 +85,8 @@ class Release:
 
     def preflight(self):
         if git('branch','--show-current')!='main':raise ValueError('Use main only')
+        if self.args.reuse_firmware_run is not None and not self.args.reuse_loader_ci:
+            raise ValueError('Firmware reuse requires --reuse-loader-ci from its verified paired build')
         if git('diff','--','AGENTS.md'):raise ValueError('AGENTS.md must remain unchanged')
         import tomllib
         board=tomllib.loads((ROOT/'UniXNU-b5q/board.toml').read_text())
@@ -225,7 +227,8 @@ class Release:
         if not ci.exists():self.stage('download-kernel',lambda:self.command('download-kernel',sys.executable,
             ROOT/'scripts/b5q-install/download-ci-artifact.py','--run',run,'--out',ci))
         if not(self.work/'esp.img').exists():self.stage('verify-and-package-ESP',lambda:self.command('package-ESP',sys.executable,
-            ROOT/'UniXNU-b5q/scripts/rebuild-b5q-native-payload.py','package-return',ci,self.work,fd))
+            ROOT/'UniXNU-b5q/scripts/rebuild-b5q-native-payload.py','package-return',ci,self.work,fd,
+            *([ROOT/self.args.reuse_loader_ci]if self.args.reuse_loader_ci else [])))
         if self.args.reuse_firmware_run is None and not(self.work/'boot.img').exists():self.stage('package-boot',lambda:self.command('package-boot',sys.executable,
             ROOT/'scripts/b5q-install/package-usb-dma-boot.py','--fd',fd,'--esp',self.work/'esp.img',
             '--baseline',ROOT/'artifacts/b5q-boot-memory-v8/boot.img','--out',self.work,'--physical-esp',
@@ -260,6 +263,7 @@ def main():
     p.add_argument('--message',default='b5q: fix DP teardown, dynamic VIDEO DMA and SDR Metal compatibility')
     p.add_argument('--run',type=int);p.add_argument('--timeout',type=int,default=21600)
     p.add_argument('--reuse-kernel-run',type=int,help='Reuse an already completed kernel for a frontend-only correction')
+    p.add_argument('--reuse-loader-ci',help='Reuse a verified standalone loader paired with the selected firmware run')
     p.add_argument('--reuse-firmware-run',type=int,help='Reuse a digest-verified FD from a run with identical firmware inputs')
     args=p.parse_args();release=Release(args)
     try:release.execute()
