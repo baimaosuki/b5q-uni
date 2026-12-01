@@ -344,7 +344,7 @@ int vnode_getattr(vnode_t v,struct vnode_attr *va,vfs_context_t ctx){assert(!ctx
 int mkdir1at(vfs_context_t ctx,user_addr_t p,struct vnode_attr *va,int at,enum uio_seg seg){
  assert(!ctx&&strstr((const char*)p,"/System/Volumes/Data/private/var/ngpu/no-bundles")&&va->va_uid==0&&va->va_gid==0&&va->va_mode==0755&&at==AT_FDCWD&&seg==UIO_SYSSPACE);creates++;return failure;
 }
-int vnode_setasfirmlink(vnode_t source,vnode_t target){assert(source==&sourceNode&&target==&emptyNode&&target->mount==&dataMount&&rootMount.readonly);links++;return 0;}
+int b5q_native_gpu_bind_view(void){assert(rootMount.readonly);links++;return 0;}
 HELPER
 void reset(void){rootMount=(struct mount){true};dataMount=(struct mount){false};foreign=(struct mount){false};
  systemNode=(struct vnode){&rootMount,false,0,0755,0,0,true};sourceNode=(struct vnode){&dataMount,true,0,0755,0,0,true};emptyNode=sourceNode;links=creates=0;missing=0;failure=EEXIST;}
@@ -360,3 +360,63 @@ with tempfile.TemporaryDirectory(prefix='native-gpu-view-',dir=W) as td:
  t=Path(td);(t/'test.c').write_text(fixture)
  subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-fsanitize=address,undefined','-no-pie',t/'test.c','-o',t/'test'],check=True)
  subprocess.run([t/'test'],check=True)
+
+# Exercise the native APFS bridge to the upstream System bindfs view.
+# In particular, the current installed bundle is mounted before its old
+# search path is covered, and every allocated syscall page is released.
+start=added.index('static int\nnative_gpubundle_system_bind(')
+end=added.index('\n/* Boot-only',start) if '\n/* Boot-only' in added[start:] else len(added)
+view=added[start:end]
+# The patch's later bindfs/vfs changes are tested by full XNU patch/build;
+# extract exactly these two executable helpers for host/target checks.
+def function(text,name):
+ a=text.index(name);brace=text.index('{',a);depth=0
+ for i in range(brace,len(text)):
+  depth+=(text[i]=='{')-(text[i]=='}')
+  if not depth:return text[a:i+1]
+view=function(added,'static int\nnative_gpubundle_system_bind(')+'\n'+function(added,'int\nb5q_native_gpu_bind_view(')
+head=r'''
+#include <stdint.h>
+#include <string.h>
+#include <errno.h>
+typedef void *vm_map_t;typedef void *proc_t;typedef uint64_t user_addr_t;
+typedef uint64_t mach_vm_offset_t,mach_vm_size_t;
+#define KERN_SUCCESS 0
+#define VM_MAP_KERNEL_FLAGS_ANYWHERE() 1
+#define MNT_RDONLY 1
+#define MNT_UNION 2
+struct mount_args{user_addr_t type,path;int flags;user_addr_t data;};
+int native_bindfs_boot_mount;
+vm_map_t current_map(void);proc_t current_proc(void);
+mach_vm_size_t vm_map_page_size(vm_map_t);
+int mach_vm_allocate_kernel(vm_map_t,mach_vm_offset_t*,mach_vm_size_t,int);
+int mach_vm_deallocate_kernel(vm_map_t,mach_vm_offset_t,mach_vm_size_t);
+int copyout(const void*,user_addr_t,unsigned long);
+int mount(proc_t,struct mount_args*,int32_t*);
+int native_cryptex_os_bind(proc_t,user_addr_t,const char*,const char*,int);
+'''
+body=r'''
+#include <assert.h>
+#include <stdio.h>
+static unsigned char scratchPage[16384];
+static int failure,allocated,released,unions,covers;
+vm_map_t current_map(void){return scratchPage;}proc_t current_proc(void){return scratchPage;}
+mach_vm_size_t vm_map_page_size(vm_map_t m){assert(m==scratchPage);return sizeof scratchPage;}
+int mach_vm_allocate_kernel(vm_map_t m,mach_vm_offset_t *p,mach_vm_size_t n,int flags){assert(m==scratchPage&&n==sizeof scratchPage&&flags==1);if(failure==1)return 1;*p=(uintptr_t)scratchPage;allocated++;return 0;}
+int mach_vm_deallocate_kernel(vm_map_t m,mach_vm_offset_t p,mach_vm_size_t n){assert(m==scratchPage&&p==(uintptr_t)scratchPage&&n==sizeof scratchPage&&!native_bindfs_boot_mount);released++;return 0;}
+int copyout(const void *src,user_addr_t dst,unsigned long n){assert(dst>=(uintptr_t)scratchPage&&dst+n<=(uintptr_t)(scratchPage+sizeof scratchPage));if(failure==4)return EFAULT;memcpy((void*)dst,src,n);return 0;}
+int mount(proc_t p,struct mount_args *a,int32_t *result){assert(p==scratchPage&&result&&!strcmp((char*)a->type,"bindfs")&&a->flags==(MNT_RDONLY|MNT_UNION)&&native_bindfs_boot_mount==2);assert(!strcmp((char*)a->data,"/System/Volumes/Data/Library/GPUBundles")&&!strcmp((char*)a->path,"/System/Library/Extensions"));unions++;return failure==2?EIO:0;}
+int native_cryptex_os_bind(proc_t p,user_addr_t mem,const char *src,const char *dst,int flags){assert(p==scratchPage&&mem==(uintptr_t)scratchPage&&!strcmp(src,"/System/Volumes/Data/private/var/ngpu/no-bundles")&&!strcmp(dst,"/System/Volumes/Data/Library/GPUBundles")&&!flags&&unions==1);covers++;return failure==3?EIO:0;}
+int main(void){for(failure=0;failure<5;failure++){
+ allocated=released=unions=covers=0;int error=b5q_native_gpu_bind_view();assert((error==0)==(failure==0));
+ assert(allocated==released&&allocated==(failure!=1)&&unions==(failure!=1&&failure!=4)&&covers==(failure==0||failure==3)&&!native_bindfs_boot_mount);
+ }puts("PASS native GPU System-view bridge: current bundle preserved, cover follows union, scratch and mount flags balanced on every failure");}
+'''
+with tempfile.TemporaryDirectory(prefix='native-system-bind-',dir=W) as td:
+ t=Path(td);(t/'view.c').write_text(head+view+body)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-no-pie',t/'view.c','-o',t/'test'],check=True)
+ subprocess.run([t/'test'],check=True)
+ llvm=R/'tools/llvm21/usr/lib/llvm-21/bin';sdk=R/'tools/macos-sdk/MacOSX26.5.sdk'
+ (t/'target.c').write_text(head+view)
+ subprocess.run([llvm/'clang','-target','arm64e-apple-macos27.0','-isysroot',sdk,'-O2','-Wall','-Wextra','-Werror','-c',t/'target.c','-o',t/'view.o'],env=dict(os.environ,LD_LIBRARY_PATH=str(R/'tools/llvm21/usr/lib/x86_64-linux-gnu')),check=True)
+ print('PASS native GPU System-view helpers arm64e SDK compile; full private VFS translation units validated by CI')

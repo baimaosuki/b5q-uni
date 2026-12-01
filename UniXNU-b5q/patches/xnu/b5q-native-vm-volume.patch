@@ -3,7 +3,7 @@ Native APFS: validated Data swap policy and bounded real swap-file diagnostics.
 diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
 --- a/bsd/vfs/vfs_syscalls.c
 +++ b/bsd/vfs/vfs_syscalls.c
-@@ -389,6 +389,109 @@
+@@ -389,6 +389,114 @@
  	return error;
  }
  
@@ -46,7 +46,12 @@ diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
 +        if (!error && (!VATTR_IS_SUPPORTED(&va, va_nchildren) || va.va_nchildren)) error = ENOTEMPTY;
 +        if (!error && (va.va_uid != 0 || (va.va_mode & 022))) error = EPERM;
 +    }
-+    if (!error) error = vnode_setasfirmlink(source, empty);
++    /* Keep the installed, signed frontend. Reuse upstream bindfs protection
++     * and devvp inheritance, then hide its old Data search path. */
++    if (!error) {
++        extern int b5q_native_gpu_bind_view(void);
++        error = b5q_native_gpu_bind_view();
++    }
 +out:
 +    if (empty) vnode_put(empty);
 +    if (source) vnode_put(source);
@@ -199,3 +204,163 @@ diff --git a/osfmk/vm/vm_compressor_backing_store.c b/osfmk/vm/vm_compressor_bac
 +#endif
  	if (swap_file_created == FALSE) {
  		vm_swapfile_close((uint64_t)(swf->swp_path), swf->swp_vp);
+
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -9148,4 +9148,39 @@
+ extern void IOSleep(unsigned int);
++/* Mainline gpubundle-system-extensions-view mount helper. Native APFS
++ * retains the installed signed bundle under the sandbox-compatible path. */
++static int
++native_gpubundle_system_bind(proc_t p, user_addr_t scratch, const char *source, const char *point, int flags)
++{
++    struct mount_args request = {.type = scratch + 0x400, .path = scratch + 0x440, .flags = MNT_RDONLY | flags, .data = scratch + 0x540};
++    int32_t result = 0;
++    int error;
++    if ((error = copyout("bindfs", request.type, 7)) || (error = copyout(point, request.path, strlen(point) + 1)) ||
++        (error = copyout(source, request.data, strlen(source) + 1))) return error;
++    native_bindfs_boot_mount = 2;
++    error = mount(p, &request, &result);
++    native_bindfs_boot_mount = 0;
++    return error;
++}
++
++/* Called only by the validated native Data mount before launchd resumes.
++ * Allocate syscall scratch in that mounting task; never reuse its stack. */
++int b5q_native_gpu_bind_view(void);
++int
++b5q_native_gpu_bind_view(void)
++{
++    vm_map_t map = current_map();
++    mach_vm_offset_t scratch = 0;
++    mach_vm_size_t bytes = vm_map_page_size(map);
++    if (mach_vm_allocate_kernel(map, &scratch, bytes, VM_MAP_KERNEL_FLAGS_ANYWHERE()) != KERN_SUCCESS) return ENOMEM;
++    proc_t p = current_proc();
++    int error = native_gpubundle_system_bind(p, (user_addr_t)scratch,
++        "/System/Volumes/Data/Library/GPUBundles", "/System/Library/Extensions", MNT_UNION);
++    if (!error) error = native_cryptex_os_bind(p, (user_addr_t)scratch,
++        "/System/Volumes/Data/private/var/ngpu/no-bundles", "/System/Volumes/Data/Library/GPUBundles", 0);
++    (void)mach_vm_deallocate_kernel(map, scratch, bytes);
++    return error;
++}
++
+ static int
+ b5q_native_runtime_path(const char *path, enum vtype type)
+ {
+
+--- a/bsd/miscfs/bindfs/bindfs.h
++++ b/bsd/miscfs/bindfs/bindfs.h
+@@ -84,6 +84,9 @@
+ /* Owner boot overlay (native_bindfs_boot_mount): report every file as owned by root:wheel. The backing directory is owner data made
+  * without root; launchd and the loader expect system-directory content to be root owned. Mode bits are left as they are. */
+ #define BINDM_FORCE_ROOT 0x80000000ULL
++/* Boot-only GPU bundle union mount (native_bindfs_boot_mount == 2): expose the lower APFS mount's devvp via vfs_devvp()
++ * without assigning mp->mnt_devvp on bindfs, so Sandbox.kext rootless validation sees the backing APFS device. */
++#define BINDM_INHERIT_DEVVP 0x40000000ULL
+ #define BINDM_CASEINSENSITIVE 0x0000000000000002
+ 
+ typedef int (*vop_t)(void *);
+@@ -139,6 +142,7 @@
+ void bind_hashrem(struct bind_node * xp);
+ 
+ int bindfs_getbackingvnode(vnode_t in_vp, vnode_t* out_vpp);
++vnode_t bindfs_boot_lower_devvp(mount_t mp);
+ 
+ #define BINDVPTOLOWERVP(vp) (VTOBIND(vp)->bind_lowervp)
+ #define BINDVPTOLOWERVID(vp) (VTOBIND(vp)->bind_lowervid)
+--- a/bsd/miscfs/bindfs/bind_vfsops.c
++++ b/bsd/miscfs/bindfs/bind_vfsops.c
+@@ -232,6 +232,9 @@
+ 	xmp->bindm_flags = BINDM_CASEINSENSITIVE; /* default to case insensitive */
+ 	if (native_bindfs_boot_mount) {
+ 		xmp->bindm_flags |= BINDM_FORCE_ROOT;
++		if (native_bindfs_boot_mount == 2) {
++			xmp->bindm_flags |= BINDM_INHERIT_DEVVP;
++		}
+ 	}
+ 
+ 	error = bindfs_vfs_getlowerattr(vnode_mount(lowerrootvp), &vfa, ctx);
+@@ -286,7 +289,9 @@
+ 
+ 	/* Associate the mac label information from the mirrored filesystem with the
+ 	 * mirror */
+-	MAC_PERFORM(mount_label_associate, cred, vnode_mount(lowerrootvp), vfs_mntlabel(mp));
++	MAC_PERFORM(mount_label_associate, cred,
++	    (xmp->bindm_flags & BINDM_INHERIT_DEVVP) ? mp : vnode_mount(lowerrootvp),
++	    vfs_mntlabel(mp));
+ 
+ 	BINDFSDEBUG("lower %s, alias at %s\n", sp->f_mntfromname, sp->f_mntonname);
+ 	return 0;
+@@ -556,3 +561,43 @@
+ 	.vfs_sysctl             = NULL,
+ 	.vfs_setattr            = NULL,
+ };
++
++vnode_t
++bindfs_boot_lower_devvp(mount_t mp)
++{
++	vnode_t devvp = NULLVP;
++
++	if (mp == NULL || mp->mnt_op != &bindfs_vfsops) {
++		return NULLVP;
++	}
++
++	mount_lock(mp);
++	struct bind_mount *xmp = MOUNTTOBINDMOUNT(mp);
++	if (xmp != NULL && (xmp->bindm_flags & BINDM_INHERIT_DEVVP)) {
++		mount_t backing_mp = NULL;
++		/*
++		 * Prefer the covered MNT_ROOTFS mount (whose devvp is rootdev) so Sandbox.kext's
++		 * _rootless_protect_device() recognizes this union over /System/Library/Extensions
++		 * even when Data lives on a separate APFS container; fall back to lowerrootvp's mount.
++		 */
++		mount_t cov = (mp->mnt_vnodecovered != NULLVP) ? mp->mnt_vnodecovered->v_mount : NULL;
++		for (int depth = 0; cov != NULL && depth < 4; depth++) {
++			if (cov != mp && (cov->mnt_flag & MNT_ROOTFS) && cov->mnt_devvp != NULLVP) {
++				backing_mp = cov;
++				break;
++			}
++			cov = (cov->mnt_vnodecovered != NULLVP) ? cov->mnt_vnodecovered->v_mount : NULL;
++		}
++		if (backing_mp == NULL && xmp->bindm_lowerrootvp != NULLVP) {
++			backing_mp = vnode_mount(xmp->bindm_lowerrootvp);
++		}
++		if (backing_mp != NULL && backing_mp != mp && backing_mp->mnt_devvp != NULLVP) {
++			vnode_t cand = backing_mp->mnt_devvp;
++			if (vnode_get(cand) == 0) {
++				devvp = cand;
++			}
++		}
++	}
++	mount_unlock(mp);
++	return devvp;
++}
+--- a/bsd/vfs/kpi_vfs.c
++++ b/bsd/vfs/kpi_vfs.c
+@@ -887,6 +887,10 @@ vfs_fsprivate(mount_t mp)
+  * Similarly, this routine should only be called if there is some guarantee that
+  * the mount itself is still valid.
+  */
++#if BINDFS
++extern vnode_t bindfs_boot_lower_devvp(mount_t mp);
++#endif
++
+ vnode_t
+ vfs_devvp(mount_t mp)
+ {
+@@ -895,6 +899,14 @@ vfs_devvp(mount_t mp)
+ 	if ((vp != NULLVP) && (vnode_get(vp) == 0)) {
+ 		return vp;
+ 	}
++#if BINDFS
++	if (vp == NULLVP) {
++		vp = bindfs_boot_lower_devvp(mp);
++		if (vp != NULLVP) {
++			return vp;
++		}
++	}
++#endif
+ 
+ 	return NULLVP;
+ }
