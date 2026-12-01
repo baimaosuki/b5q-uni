@@ -114,6 +114,7 @@ class Release:
     def dispatch(self,commit):
         inputs=dict(reuse_runtime_run='46309736254',reuse_runtime_commit='d8dca65ab071d20dc0de33c8a8962a278f373de2',
             native_payload_only='true',reuse_firmware='false',build_metal_overlay='true')
+        if self.args.reuse_kernel_run:inputs['reuse_kernel_run']=str(self.args.reuse_kernel_run)
         self.api('/actions/workflows/'+self.workflow+'/dispatches',dict(ref='main',inputs=inputs))
         save(self.work/'dispatch.json',dict(commit=commit,inputs=inputs))
         for _ in range(36):
@@ -228,6 +229,7 @@ def main():
     p.add_argument('--work-dir',default='artifacts/b5q-dynamic-video-release');p.add_argument('--scope');p.add_argument('--checks')
     p.add_argument('--message',default='b5q: fix DP teardown, dynamic VIDEO DMA and SDR Metal compatibility')
     p.add_argument('--run',type=int);p.add_argument('--timeout',type=int,default=21600)
+    p.add_argument('--reuse-kernel-run',type=int,help='Reuse an already completed kernel for a frontend-only correction')
     args=p.parse_args();release=Release(args)
     try:release.execute()
     except Exception as e:

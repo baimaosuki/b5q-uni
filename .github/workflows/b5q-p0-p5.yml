@@ -41,6 +41,10 @@ on:
         type: boolean
         required: false
         default: false
+      reuse_kernel_run:
+        description: Completed kernel run for a frontend/payload-only repair
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -163,6 +167,7 @@ jobs:
       - name: Stage existing GPU and temporary board binary inputs
         env:
           GH_TOKEN: ${{ github.token }}
+          REUSE_KERNEL_RUN: ${{ inputs.reuse_kernel_run }}
           B5Q_V24_INPUT_0: ${{ secrets.B5Q_V24_INPUT_0 }}
           B5Q_V24_INPUT_1: ${{ secrets.B5Q_V24_INPUT_1 }}
           B5Q_V24_INPUT_2: ${{ secrets.B5Q_V24_INPUT_2 }}
@@ -174,6 +179,14 @@ jobs:
         run: |
           set -euo pipefail
           UniXNU/unixnu defconfig b5q_macos_defconfig --device UniXNU-b5q --os "$OS_PROFILE"
+          if [[ -n "$REUSE_KERNEL_RUN" ]]; then
+            python3 scripts/b5q-install/download-ci-artifact.py --run "$REUSE_KERNEL_RUN" --out "$RUNNER_TEMP/b5q-completed-kernel"
+            work=UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos
+            python3 UniXNU-b5q/scripts/rebuild-b5q-native-payload.py stage-kernel "$RUNNER_TEMP/b5q-completed-kernel" "$work"
+            echo "B5Q_COMPLETED_KERNEL=$RUNNER_TEMP/b5q-completed-kernel" >> "$GITHUB_ENV"
+            echo "B5Q_REUSE_ADRENO=$GITHUB_WORKSPACE/$work/tree/build/adreno740/libAdreno740.a" >> "$GITHUB_ENV"
+            exit 0
+          fi
           python3 UniXNU-b5q/scripts/fetch-b5q-reuse.py --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/b5q-stage-inputs"
           read -r reuse_run reuse_commit < <(python3 -c 'import json,os; from pathlib import Path; r=json.loads((Path(os.environ["RUNNER_TEMP"])/"b5q-stage-inputs/reuse-source.json").read_text()); print(r["run"],r["commit"])')
           python3 UniXNU-b5q/scripts/stage-v24-inputs.py --unixnu UniXNU --artifact "$RUNNER_TEMP/b5q-stage-inputs" --inputs "$RUNNER_TEMP/b5q-v24-inputs" --data-out "$RUNNER_TEMP/b5q-stage-data"
@@ -189,6 +202,7 @@ jobs:
           echo "B5Q_REUSE_ADRENO=$RUNNER_TEMP/b5q-v24-inputs/libAdreno740.a" >> "$GITHUB_ENV"
           echo "B5Q_DATA_SEED=$RUNNER_TEMP/b5q-stage-data/data.dbr" >> "$GITHUB_ENV"
       - name: Stage hash-locked original Samsung WCN firmware
+        if: ${{ !inputs.reuse_kernel_run }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -196,6 +210,7 @@ jobs:
           python3 UniXNU-b5q/scripts/stage-wcn-ci-input.py --out "$RUNNER_TEMP/b5q-stock-wcn"
           echo "B5Q_STOCK_WCN_FIRMWARE=$RUNNER_TEMP/b5q-stock-wcn" >> "$GITHUB_ENV"
       - name: Stage hash-locked original Samsung media firmware
+        if: ${{ !inputs.reuse_kernel_run }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -212,6 +227,7 @@ jobs:
           ./unixnu tree --device ../UniXNU-b5q --os "$OS_PROFILE"
           git -C out/b5q/macos-27.3-26C5035r/b5q_macos/tree/drivers/ArmCpu apply -p3 "$GITHUB_WORKSPACE/UniXNU-b5q/patches/tools/b5q-armcpu-spi-ipi-lock.patch"
       - name: Prepare native container seed and signed board stand-in
+        if: ${{ !inputs.reuse_kernel_run }}
         run: |
           set -euo pipefail
           python3 UniXNU-b5q/scripts/stage-b5q-native-seed.py --unixnu UniXNU --seed "$B5Q_DATA_SEED" --out "$RUNNER_TEMP/b5q-native-standin"
@@ -235,13 +251,15 @@ jobs:
           REUSE_RUNTIME_RUN: ${{ inputs.reuse_runtime_run }}
           REUSE_RUNTIME_COMMIT: ${{ inputs.reuse_runtime_commit }}
           NATIVE_PAYLOAD_ONLY: ${{ inputs.native_payload_only }}
+          REUSE_KERNEL_RUN: ${{ inputs.reuse_kernel_run }}
         run: |
           set -euo pipefail
           if [[ -n "$REUSE_RUNTIME_RUN" ]]; then
             python3 - <<'PYRUNTIME'
           from pathlib import Path
           import shutil
-          shutil.rmtree(Path('out/b5q/macos-27.3-26C5035r/b5q_macos/runtime'))
+          runtime=Path('out/b5q/macos-27.3-26C5035r/b5q_macos/runtime')
+          if runtime.exists():shutil.rmtree(runtime)
           PYRUNTIME
             native_template=()
             if [[ "$NATIVE_PAYLOAD_ONLY" == 'true' ]]; then
@@ -251,7 +269,11 @@ jobs:
             # Runtime inputs already exist and are independently SHA checked.
             # Omit --data-ramdisk: kernel-only bind_seed requires a real APFS
             # seed, while this native container intentionally has no seed extents.
-            ./unixnu build kernel --device ../UniXNU-b5q --os "$OS_PROFILE" 2>&1 | tee "$RUNNER_TEMP/b5q-kernel-console.log"
+            if [[ -n "$REUSE_KERNEL_RUN" ]]; then
+              cp "$B5Q_COMPLETED_KERNEL/runtime/DarwinBoot.efi" out/b5q/macos-27.3-26C5035r/b5q_macos/runtime/DarwinBoot.efi
+            else
+              ./unixnu build kernel --device ../UniXNU-b5q --os "$OS_PROFILE" 2>&1 | tee "$RUNNER_TEMP/b5q-kernel-console.log"
+            fi
           else
             ./unixnu build kernel runtime --device ../UniXNU-b5q --os "$OS_PROFILE" --data-ramdisk "$B5Q_DATA_SEED" 2>&1 | tee "$RUNNER_TEMP/b5q-kernel-console.log"
           fi
@@ -269,7 +291,7 @@ jobs:
           fi
           python3 UniXNU-b5q/scripts/build-b5q-loader.py --unixnu UniXNU --device UniXNU-b5q
       - name: Build updated native standalone loader
-        if: ${{ success() && inputs.native_payload_only && !inputs.reuse_firmware }}
+        if: ${{ success() && inputs.native_payload_only && !inputs.reuse_firmware && !inputs.reuse_kernel_run }}
         run: python3 UniXNU-b5q/scripts/build-b5q-loader.py --unixnu UniXNU --device UniXNU-b5q
       - name: Check out pinned panic-screen font source only
         if: success()

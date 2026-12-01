@@ -104,6 +104,15 @@ print('PASS deployed native ADT: current outside ranges, UUID/GPU preservation a
 import hashlib,subprocess,sys
 sys.path.insert(0,str(R/'UniXNU-b5q/scripts'))
 from b5q_display import pair_overlay_trust as pair_overlay,validate_overlay
+from b5q_display import overlay_frontend,runtime_source_id
+with tempfile.TemporaryDirectory(prefix='overlay-git-root-',dir=W)as td:
+ t=Path(td);tree=t/'source';component=tree/'drivers/AdrenoMetal';component.mkdir(parents=True)
+ (component/'frontend.mm').write_text('before\n')
+ patch=t/'frontend.patch';patch.write_text('diff --git a/frontend.mm b/frontend.mm\n--- a/frontend.mm\n+++ b/frontend.mm\n@@ -1 +1 @@\n-before\n+after\n')
+ applied,identity=overlay_frontend(tree,t/'isolated',patch)
+ assert (applied/'frontend.mm').read_text()=='after\n'
+ assert (component/'frontend.mm').read_text()=='before\n' and identity!=runtime_source_id(tree)
+ print('PASS frontend patch really applies inside a nested parent checkout without mutating baseline')
 with tempfile.TemporaryDirectory(prefix='b5q-overlay2535-')as td:
  t=Path(td);tree=R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree'
  spec=importlib.util.spec_from_file_location('overlay_addon_codec',R/'UniXNU/scripts/addon-add-dir.py')

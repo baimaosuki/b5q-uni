@@ -204,6 +204,20 @@ def load(path):
     return mod
 
 
+def overlay_frontend(tree, temporary, patch):
+    """Apply the frontend patch at an independent Git root, never a parent repo."""
+    tree, temporary, patch = map(Path, (tree, temporary, patch))
+    component = temporary/'drivers/AdrenoMetal'
+    shutil.copytree(tree/'drivers/AdrenoMetal', component, ignore=shutil.ignore_patterns('.git'))
+    subprocess.run(['git','init','--quiet',str(component)],check=True)
+    for flags in (['--check'], []):
+        subprocess.run(['git','-C',str(component),'apply',*flags,str(patch.resolve())],check=True)
+    identity = runtime_source_id(temporary)
+    if identity == runtime_source_id(tree):
+        raise ValueError('Frontend patch did not change the isolated source')
+    return component, identity
+
+
 def build_overlay():
     p = argparse.ArgumentParser(description="Relink the qualified Metal frontend overlay")
     p.add_argument('--tree', type=Path, required=True)
@@ -246,11 +260,8 @@ def build_overlay():
     patch = device/'patches/tools/b5q-sdr-metal-formats.patch'
     baseline = runtime_source_id(tree)
     with tempfile.TemporaryDirectory(prefix='b5q-metal-overlay-', dir=out) as td:
-        temp = Path(td); component = temp/'drivers/AdrenoMetal'
-        shutil.copytree(tree/'drivers/AdrenoMetal', component, ignore=shutil.ignore_patterns('.git'))
-        run('git','-C',component,'apply','--check',patch)
-        run('git','-C',component,'apply',patch)
-        new_id = runtime_source_id(temp)
+        temp = Path(td)
+        component, new_id = overlay_frontend(tree,temp,patch)
         base = ['xcrun','clang','-target','arm64e-apple-macos27.0','-isysroot',sdk,
                 '-O2','-g','-Wall','-Wextra','-Werror','-fstack-protector-strong',
                 '-DNATIVE_METAL_BUILD_ID="'+new_id+'"']
@@ -274,6 +285,8 @@ def build_overlay():
             '-x','none',pm4,renamed,boundary,'-Wl,-map,'+str(linkmap),'-Wl,-dead_strip',
             '-lobjc','-framework','Foundation','-framework','Metal','-framework','IOSurface',
             '-F',sdk+'/System/Library/PrivateFrameworks','-framework','IOGPU','-framework','IOKit','-o',exe)
+        if b'native-metal: SDR layer format' not in exe.read_bytes():
+            raise ValueError('Linked frontend lacks the SDR format fallback')
         run(sys.executable,tree/'scripts/rust-pac-rewrite.py',exe,linkmap,renamed.name)
         run('strip','-x',exe)
         # Match the upstream builder: debug symbols are build evidence, not

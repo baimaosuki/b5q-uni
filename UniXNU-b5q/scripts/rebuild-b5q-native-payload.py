@@ -125,10 +125,34 @@ def main():
     modules=feeds.resolve(ctx);plan=patches.plan(ctx,modules)
     manifest=pipeline.write_manifest(ctx,modules,plan,{'kernel.macho':ctx.work/'kernel/kernel.macho','payload.img':target})
     data=json.loads(manifest.read_text());data['storage']=prior['storage'];data['hardware_tested']=False
+    reused=ctx.work/'kernel-reuse.json'
     data['runtime_build']=dict(source='SHA-verified completed runtime and native payload',reuse=template,
-        kernel_recompiled=True,runtime_rebuilt=False,system_rebuilt=False,metal_overlay=report.get('metal_overlay'))
+        kernel_recompiled=not reused.exists(),kernel_reuse=json.loads(reused.read_text())if reused.exists()else None,
+        runtime_rebuilt=False,system_rebuilt=False,metal_overlay=report.get('metal_overlay'))
     manifest.write_text(json.dumps(data,indent=2)+'\n')
     print('Built current native payload; unchanged real System/Data/addon/trust/UUID reused')
+
+
+def stage_kernel(source,work):
+    """Reuse completed kernel/objects only when every kernel input is unchanged."""
+    source,work=Path(source).resolve(),Path(work).resolve()
+    root=Path(__file__).resolve().parents[2]
+    transfer=json.loads((source/'transfer-index.json').read_text())
+    if not transfer['artifact']['github_digest_verified']:raise ValueError('Unverified kernel artifact')
+    allowed={'UniXNU-b5q/scripts/b5q_display.py','UniXNU-b5q/scripts/rebuild-b5q-native-payload.py',
+             'UniXNU-b5q/porting.toml','.github/workflows/b5q-p0-p5.yml',
+             'scripts/b5q-release.py','scripts/b5q-install/test-mainline-native-packaging.py'}
+    changed=set(subprocess.check_output(['git','-C',str(root),'diff','--name-only',transfer['commit'],'HEAD'],text=True).splitlines())
+    if changed-allowed:raise ValueError('Kernel inputs changed: '+str(sorted(changed-allowed)))
+    for name,row in transfer['files'].items():
+        path=source/name
+        if sha(path)!=row['sha256'] or path.stat().st_size!=row['bytes']:raise ValueError('Artifact differs: '+name)
+    for name in ('kernel','tree/build'):
+        shutil.copytree(source/name,work/name,dirs_exist_ok=True)
+    record=dict(source_run=int(transfer['run']),source_commit=transfer['commit'],
+                kernel_recompiled=False,kernel_sha256=sha(work/'kernel/kernel.macho'))
+    (work/'kernel-reuse.json').write_text(json.dumps(record,indent=2)+'\n')
+    print('Reused completed kernel and target objects; kernel inputs unchanged')
 
 
 def package_return(ci,work,fd):
@@ -153,7 +177,14 @@ def package_return(ci,work,fd):
     for n,row in transfer['files'].items():assert rec(ci/n)==row,n
     manifest=json.loads((ci/'package.manifest.json').read_text())
     assert manifest['storage']==json.loads((BASE/'package.manifest.json').read_text())['storage']
-    assert manifest['runtime_build']['kernel_recompiled'] and not manifest['runtime_build']['runtime_rebuilt'] and not manifest['runtime_build']['system_rebuilt']
+    build=manifest['runtime_build']
+    assert not build['runtime_rebuilt'] and not build['system_rebuilt']
+    if not build['kernel_recompiled']:
+        reuse=build['kernel_reuse'];assert reuse and reuse['kernel_sha256']==sha(ci/'kernel/kernel.macho')
+        known=R/'artifacts/b5q-dynamic-video-release/ci'
+        original=json.loads((known/'transfer-index.json').read_text())
+        assert reuse['source_commit']==original['commit'] and str(reuse['source_run'])==str(original['run'])
+        assert sha(known/'kernel/kernel.macho')==reuse['kernel_sha256']
     assert manifest['runtime_build']['reuse']['source_run']==46309736254
     for n,rel in [('kernel.macho','kernel/kernel.macho'),('payload.img','payload/payload.img')]:assert rec(ci/rel)==manifest['outputs'][n]
     km=json.loads((ci/'kernel/kernel.json').read_text())
@@ -277,6 +308,8 @@ def package_return(ci,work,fd):
 
 
 if __name__=='__main__':
-    if len(sys.argv)>1 and sys.argv[1]=='package-return':
+    if len(sys.argv)>1 and sys.argv[1]=='stage-kernel':
+        stage_kernel(sys.argv[2],sys.argv[3])
+    elif len(sys.argv)>1 and sys.argv[1]=='package-return':
         package_return(sys.argv[2],sys.argv[3],sys.argv[4])
     else:main()
