@@ -208,19 +208,20 @@ diff --git a/osfmk/vm/vm_compressor_backing_store.c b/osfmk/vm/vm_compressor_bac
 diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -9148,4 +9148,39 @@
+@@ -9148,4 +9148,40 @@
  extern void IOSleep(unsigned int);
 +/* Mainline gpubundle-system-extensions-view mount helper. Native APFS
 + * retains the installed signed bundle under the sandbox-compatible path. */
++extern volatile int native_bindfs_boot_mount;
 +static int
-+native_gpubundle_system_bind(proc_t p, user_addr_t scratch, const char *source, const char *point, int flags)
++native_gpubundle_system_bind(proc_t p, user_addr_t scratch, const char *source, const char *point, int flags, int boot_kind)
 +{
 +    struct mount_args request = {.type = scratch + 0x400, .path = scratch + 0x440, .flags = MNT_RDONLY | flags, .data = scratch + 0x540};
 +    int32_t result = 0;
 +    int error;
 +    if ((error = copyout("bindfs", request.type, 7)) || (error = copyout(point, request.path, strlen(point) + 1)) ||
 +        (error = copyout(source, request.data, strlen(source) + 1))) return error;
-+    native_bindfs_boot_mount = 2;
++    native_bindfs_boot_mount = boot_kind;
 +    error = mount(p, &request, &result);
 +    native_bindfs_boot_mount = 0;
 +    return error;
@@ -238,9 +239,9 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 +    if (mach_vm_allocate_kernel(map, &scratch, bytes, VM_MAP_KERNEL_FLAGS_ANYWHERE()) != KERN_SUCCESS) return ENOMEM;
 +    proc_t p = current_proc();
 +    int error = native_gpubundle_system_bind(p, (user_addr_t)scratch,
-+        "/System/Volumes/Data/Library/GPUBundles", "/System/Library/Extensions", MNT_UNION);
-+    if (!error) error = native_cryptex_os_bind(p, (user_addr_t)scratch,
-+        "/System/Volumes/Data/private/var/ngpu/no-bundles", "/System/Volumes/Data/Library/GPUBundles", 0);
++        "/System/Volumes/Data/Library/GPUBundles", "/System/Library/Extensions", MNT_UNION, 2);
++    if (!error) error = native_gpubundle_system_bind(p, (user_addr_t)scratch,
++        "/System/Volumes/Data/private/var/ngpu/no-bundles", "/System/Volumes/Data/Library/GPUBundles", 0, 1);
 +    (void)mach_vm_deallocate_kernel(map, scratch, bytes);
 +    return error;
 +}

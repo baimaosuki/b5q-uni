@@ -386,7 +386,7 @@ typedef uint64_t mach_vm_offset_t,mach_vm_size_t;
 #define MNT_RDONLY 1
 #define MNT_UNION 2
 struct mount_args{user_addr_t type,path;int flags;user_addr_t data;};
-int native_bindfs_boot_mount;
+volatile int native_bindfs_boot_mount;
 vm_map_t current_map(void);proc_t current_proc(void);
 mach_vm_size_t vm_map_page_size(vm_map_t);
 int mach_vm_allocate_kernel(vm_map_t,mach_vm_offset_t*,mach_vm_size_t,int);
@@ -405,8 +405,11 @@ mach_vm_size_t vm_map_page_size(vm_map_t m){assert(m==scratchPage);return sizeof
 int mach_vm_allocate_kernel(vm_map_t m,mach_vm_offset_t *p,mach_vm_size_t n,int flags){assert(m==scratchPage&&n==sizeof scratchPage&&flags==1);if(failure==1)return 1;*p=(uintptr_t)scratchPage;allocated++;return 0;}
 int mach_vm_deallocate_kernel(vm_map_t m,mach_vm_offset_t p,mach_vm_size_t n){assert(m==scratchPage&&p==(uintptr_t)scratchPage&&n==sizeof scratchPage&&!native_bindfs_boot_mount);released++;return 0;}
 int copyout(const void *src,user_addr_t dst,unsigned long n){assert(dst>=(uintptr_t)scratchPage&&dst+n<=(uintptr_t)(scratchPage+sizeof scratchPage));if(failure==4)return EFAULT;memcpy((void*)dst,src,n);return 0;}
-int mount(proc_t p,struct mount_args *a,int32_t *result){assert(p==scratchPage&&result&&!strcmp((char*)a->type,"bindfs")&&a->flags==(MNT_RDONLY|MNT_UNION)&&native_bindfs_boot_mount==2);assert(!strcmp((char*)a->data,"/System/Volumes/Data/Library/GPUBundles")&&!strcmp((char*)a->path,"/System/Library/Extensions"));unions++;return failure==2?EIO:0;}
-int native_cryptex_os_bind(proc_t p,user_addr_t mem,const char *src,const char *dst,int flags){assert(p==scratchPage&&mem==(uintptr_t)scratchPage&&!strcmp(src,"/System/Volumes/Data/private/var/ngpu/no-bundles")&&!strcmp(dst,"/System/Volumes/Data/Library/GPUBundles")&&!flags&&unions==1);covers++;return failure==3?EIO:0;}
+int mount(proc_t p,struct mount_args *a,int32_t *result){
+ assert(p==scratchPage&&result&&!strcmp((char*)a->type,"bindfs"));
+ if(native_bindfs_boot_mount==2){assert(a->flags==(MNT_RDONLY|MNT_UNION));assert(!strcmp((char*)a->data,"/System/Volumes/Data/Library/GPUBundles")&&!strcmp((char*)a->path,"/System/Library/Extensions"));unions++;return failure==2?EIO:0;}
+ assert(native_bindfs_boot_mount==1&&a->flags==MNT_RDONLY&&unions==1&&!strcmp((char*)a->data,"/System/Volumes/Data/private/var/ngpu/no-bundles")&&!strcmp((char*)a->path,"/System/Volumes/Data/Library/GPUBundles"));covers++;return failure==3?EIO:0;
+}
 int main(void){for(failure=0;failure<5;failure++){
  allocated=released=unions=covers=0;int error=b5q_native_gpu_bind_view();assert((error==0)==(failure==0));
  assert(allocated==released&&allocated==(failure!=1)&&unions==(failure!=1&&failure!=4)&&covers==(failure==0||failure==3)&&!native_bindfs_boot_mount);
