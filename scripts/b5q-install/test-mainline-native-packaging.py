@@ -158,3 +158,84 @@ with tempfile.TemporaryDirectory(prefix='b5q-overlay2535-')as td:
  meta.write_text(json.dumps(report));raw=bytearray(binaries[0]);raw[4096]^=1;exe.write_bytes(raw);reject()
  bad=copy.deepcopy(report);bad['files'][name]['sha256']=hashlib.sha256(raw).hexdigest();meta.write_text(json.dumps(bad));reject()
  print('PASS actual signed arm64e plugin trust append/idempotence, path/hash and signed-page corruption rejection')
+
+# Exercise successive signed plugin generations against the same trust bundle.
+with tempfile.TemporaryDirectory(prefix='overlay-trust-lifecycle-') as td:
+ t=Path(td);tree=t/'tree';overlay=t/'overlay';trust=t/'trust.bundle'
+ source=tree/'drivers/AdrenoMetal/frontend.mm';source.parent.mkdir(parents=True);source.write_text('baseline\n')
+ exe=overlay/name;exe.parent.mkdir(parents=True)
+ def signed_overlay(generation, multiple=False):
+  page=bytearray(4096);page[48]=generation
+  count=2 if multiple else 1;length=12+8*count+76*count
+  struct.pack_into('<8I',page,0,0xfeedfacf,0x100000c,2,8,1,16,0,0)
+  struct.pack_into('<4I',page,32,0x1d,16,len(page),length)
+  directories=[struct.pack('>9I4BI',0xfade0c02,76,0x20001,2+i,44,0,0,1,len(page),32,2,0,12,0)+hashlib.sha256(page).digest() for i in range(count)]
+  signature=struct.pack('>3I',0xfade0cc0,length,count)+b''.join(struct.pack('>2I',i,12+8*count+76*i) for i in range(count))+b''.join(directories)
+  raw=bytes(page)+signature;exe.write_bytes(raw)
+  hashes=sorted({row['cdhash'] for row in inspect_code_directories(raw)})
+  (overlay/'overlay.json').write_text(json.dumps(dict(passed=True,baseline_metal_source_sha256=runtime_source_id(tree),
+      cdhashes=hashes,files={name:dict(bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest())})))
+  return hashes[0]
+ def bundle(modules):
+  offsets=[];cursor=4+4*len(modules)
+  for module in modules:offsets.append(cursor);cursor+=len(module)
+  return struct.pack(f'<{len(modules)+1}I',len(modules),*offsets)+b''.join(modules)
+ trust_codec=load('overlay_lifecycle_codec',R/'UniXNU-b5q/scripts/pair-b5q-seed-trust.py')
+ originals=[struct.pack('<I16sI',v,bytes([v+1])*16,1)+bytes([v+17])*20+bytes(range({0:0,1:2,2:4}[v])) for v in (0,1,2)]
+ baseline=bundle(originals);trust.write_bytes(baseline)
+ old=signed_overlay(1);first=pair_overlay(R/'UniXNU',tree,overlay,trust)
+ current=signed_overlay(2)
+ result=pair_overlay(R/'UniXNU',tree,overlay,trust,keep_prior_plugin_cdhash=[' '+old.upper()+' ',old])
+ assert result['kept_prior_plugin_cdhashes']==[old] and result['overlay_cdhashes']==sorted([current,old])
+ modules,known=trust_codec.modules(trust.read_bytes())
+ assert modules[:-1]==originals and {current,old}<=known and len(modules)==len(originals)+1
+ once=trust.read_bytes()
+ assert pair_overlay(R/'UniXNU',tree,overlay,trust,keep_prior_plugin_cdhash=old)['appended_cdhashes']==[]
+ assert trust.read_bytes()==once
+ newer=signed_overlay(3)
+ result=pair_overlay(R/'UniXNU',tree,overlay,trust,keep_prior_plugin_cdhash=[current])
+ modules,known=trust_codec.modules(trust.read_bytes())
+ assert modules[:-1]==originals and {newer,current}<=known and old not in known
+ assert len(modules)==len(originals)+1 and result['overlay_trust_module_uuid']==first['overlay_trust_module_uuid']
+ once=trust.read_bytes();pair_overlay(R/'UniXNU',tree,overlay,trust,keep_prior_plugin_cdhash=[current]);assert trust.read_bytes()==once
+ pair_overlay(R/'UniXNU',tree,overlay,trust)
+ modules,known=trust_codec.modules(trust.read_bytes())
+ assert modules[:-1]==originals and newer in known and current not in known
+ def refused_prior(prior):
+  before=trust.read_bytes()
+  try:pair_overlay(R/'UniXNU',tree,overlay,trust,keep_prior_plugin_cdhash=prior)
+  except ValueError:assert trust.read_bytes()==before;return
+  raise AssertionError('invalid prior or current plugin trust accepted')
+ for prior in ([old,current],['0'*39],['0'*42],['g'*40],['00 '*20],[None],None,bytes(20)):
+  refused_prior(prior)
+ signed_overlay(4,multiple=True);refused_prior([])
+ signed_overlay(3)
+ # An unmarked upstream module containing the same CDHashes is never ours.
+ unmarked=struct.pack('<I16sI',2,bytes([99])*16,2)+b''.join(bytes.fromhex(h)+bytes([2,0,0,0]) for h in sorted([old,current]))
+ trust.write_bytes(bundle(originals+[unmarked]));pair_overlay(R/'UniXNU',tree,overlay,trust)
+ modules,_=trust_codec.modules(trust.read_bytes());assert modules[:-1]==originals+[unmarked]
+ trust.write_bytes(bundle(modules+[modules[-1]]));refused_prior([])
+ malformed=bytearray(modules[-1]);malformed[-1]=1
+ trust.write_bytes(bundle(originals+[bytes(malformed)]));refused_prior([])
+ print('PASS bounded current/prior plugin trust lifecycle, upstream module bytes, idempotence and invalid-input rejection')
+
+# The existing release entry must carry only the explicitly selected previous
+# package's current plugin; do not recursively retain its transition history.
+from types import SimpleNamespace
+release_tool=load('native_release_transition',R/'scripts/b5q-release.py')
+with tempfile.TemporaryDirectory(prefix='release-prior-plugin-')as td:
+ package=Path(td)/'package.json';previous='12'*20;older='34'*20
+ package.write_text(json.dumps(dict(passed=True,GPUBundle_cdhashes=[previous],GPUBundle_transition_cdhashes=[older])))
+ release=object.__new__(release_tool.Release)
+ release.args=SimpleNamespace(reuse_firmware_run=None,reuse_loader_ci=None,mode='resume',keep_prior_plugin_cdhash=[],prior_plugin_package=str(package))
+ release.command=lambda *args:None
+ release.preflight();assert release.prior_plugin_cdhashes==[previous]
+ release.args.prior_plugin_package=None
+ try:release.preflight()
+ except ValueError:pass
+ else:raise AssertionError('plugin update without prior installed plugin was accepted')
+ release.args.keep_prior_plugin_cdhash=[previous,older]
+ try:release.preflight()
+ except ValueError:pass
+ else:raise AssertionError('multiple previous plugins were accepted')
+ print('PASS release preflight requires one explicit previous plugin and ignores older transition history')

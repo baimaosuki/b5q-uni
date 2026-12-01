@@ -178,24 +178,80 @@ def validate_overlay(tree, overlay):
     return report
 
 
-def pair_overlay_trust(core, tree, overlay, trust):
+def pair_overlay_trust(core, tree, overlay, trust, keep_prior_plugin_cdhash=()):
+    """Trust one verified current plugin and at most one explicit prior CDHash.
+
+    The prior argument accepts a string or list/tuple of 40-digit hex strings.
+    A reserved UUID identifies our replaceable v1 module across generations;
+    every other module stays byte-identical. Legacy unmarked overlays require
+    a fresh verified runtime baseline: ownership is never inferred from hashes.
+    ``core`` remains part of the existing caller API.
+    """
+    import uuid
     report = validate_overlay(tree, overlay)
+    def normalized(values, label):
+        if isinstance(values, str):
+            values = [values]
+        if not isinstance(values, (list, tuple)):
+            raise ValueError(label+' must be a CDHash string or list/tuple')
+        result = set()
+        for value in values:
+            if not isinstance(value, str) or not re.fullmatch(r'[0-9a-fA-F]{40}', value.strip()):
+                raise ValueError(label+' must contain 20-byte hexadecimal CDHashes')
+            result.add(bytes.fromhex(value.strip()).hex())
+        return result
+    current = normalized(report['cdhashes'], 'Current plugin')
+    prior = normalized(keep_prior_plugin_cdhash, 'Prior plugin')
+    if len(current) != 1 or len(prior) > 1:
+        raise ValueError('Expected one current plugin CDHash and at most one prior plugin CDHash')
+    prior -= current
+    wanted = current | prior
     device = Path(__file__).resolve().parents[1]
     path = device/'scripts/pair-b5q-seed-trust.py'
     spec = importlib.util.spec_from_file_location('b5q_overlay_trust', path)
     codec = importlib.util.module_from_spec(spec); spec.loader.exec_module(codec)
     trust = Path(trust)
     before, known = codec.modules(trust.read_bytes())
-    missing = sorted(set(report['cdhashes'])-known)
-    if missing:
-        augmented = trust.with_name(trust.name+'.overlay')
-        subprocess.run([sys.executable,str(Path(core)/'scripts/trust-append-module.py'),
-                        str(trust),str(augmented),*missing],check=True)
-        after, actual = codec.modules(augmented.read_bytes())
-        if after[:-1] != before or actual != known | set(missing):
+    ident = uuid.uuid5(uuid.NAMESPACE_URL, 'org.unixnu.b5q.NativeAdrenoMetal.overlay.v1')
+    owned = [i for i, module in enumerate(before) if module[4:20] == ident.bytes]
+    if len(owned) > 1:
+        raise ValueError('Multiple managed overlay trust modules')
+    def module_hashes(module):
+        stride = {0: 20, 1: 22, 2: 24}[struct.unpack_from('<I', module)[0]]
+        return {module[at:at+20].hex() for at in range(24, len(module), stride)}
+    def managed_module(hashes):
+        return struct.pack('<I16sI', 2, ident.bytes, len(hashes)) + b''.join(
+            bytes.fromhex(h) + bytes([2, 0, 0, 0]) for h in sorted(hashes))
+    if owned:
+        old = before[owned[0]]
+        old_hashes = module_hashes(old)
+        if not 1 <= len(old_hashes) <= 2 or old != managed_module(old_hashes):
+            raise ValueError('Invalid managed overlay trust module')
+    base = [module for i, module in enumerate(before) if i not in owned]
+    after = list(before)
+    if owned:
+        after[owned[0]] = managed_module(wanted)
+    else:
+        after.append(managed_module(wanted))
+    if after != before:
+        cursor, offsets = 4 + 4 * len(after), []
+        for module in after:
+            offsets.append(cursor)
+            cursor += len(module)
+        data = struct.pack(f'<{len(after)+1}I', len(after), *offsets) + b''.join(after)
+        checked, actual = codec.modules(data)
+        base_known = set().union(*(module_hashes(module) for module in base))
+        if ([module for module in checked if module[4:20] != ident.bytes] != base or
+                actual != base_known | wanted):
             raise ValueError('Original trust modules changed')
-        shutil.move(augmented,trust)
-    return dict(report, appended_cdhashes=missing, original_trust_modules_unchanged=True)
+        with tempfile.TemporaryDirectory(prefix='b5q-overlay-trust-', dir=trust.parent) as td:
+            augmented = Path(td)/trust.name
+            augmented.write_bytes(data)
+            augmented.chmod(trust.stat().st_mode & 0o777)
+            os.replace(augmented, trust)
+    return dict(report, appended_cdhashes=sorted(wanted-known), overlay_cdhashes=sorted(wanted),
+                kept_prior_plugin_cdhashes=sorted(prior), overlay_trust_module_uuid=str(ident),
+                original_trust_modules_unchanged=True)
 
 
 def load(path):

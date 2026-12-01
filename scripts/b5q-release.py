@@ -49,6 +49,7 @@ class Release:
         self.env=dict(os.environ,PATH='/usr/lib/llvm-17/bin:'+os.environ['PATH'],PYTHONUNBUFFERED='1')
         self.state={'status':'RUNNING','hardware_verified':False,'stages':[]}
         self.started=time.monotonic()
+        self.prior_plugin_cdhashes=[]
 
     def api(self,path,data=None):
         url='https://api.github.com/repos/'+self.repo+path
@@ -106,6 +107,18 @@ class Release:
                 raise ValueError('Forbidden policy/audit file in release')
             checks=json.loads((ROOT/self.args.checks).read_text())
             if not checks['passed']or any(not c['passed']for c in checks['checks']):raise ValueError('Changed-module checks failed')
+        prior=list(self.args.keep_prior_plugin_cdhash)
+        record=self.args.prior_plugin_package
+        if record:
+            previous=json.loads((ROOT/record).read_text())
+            if not previous.get('passed'):raise ValueError('Prior plugin package is not verified')
+            prior+=previous['GPUBundle_cdhashes']
+        if any(not isinstance(value,str)for value in prior):raise ValueError('Prior plugin CDHash must be text')
+        prior=sorted(set(value.strip().lower() for value in prior))
+        if len(prior)>1 or any(not re.fullmatch('[0-9a-f]{40}',v)for v in prior):
+            raise ValueError('Keep at most one valid prior plugin CDHash')
+        if not prior:raise ValueError('Plugin update requires --prior-plugin-package or --keep-prior-plugin-cdhash for first-boot compatibility')
+        self.prior_plugin_cdhashes=prior
         self.command('staged-whitespace','git','diff','--cached','--check')
 
     def commit(self):
@@ -226,9 +239,14 @@ class Release:
         ci=self.work/'ci'
         if not ci.exists():self.stage('download-kernel',lambda:self.command('download-kernel',sys.executable,
             ROOT/'scripts/b5q-install/download-ci-artifact.py','--run',run,'--out',ci))
+        if (self.work/'esp.img').exists():
+            packaged=json.loads((self.work/'package.json').read_text())
+            if set(packaged.get('GPUBundle_transition_cdhashes',[]))!=set(self.prior_plugin_cdhashes)-set(packaged['GPUBundle_cdhashes']):
+                raise ValueError('Existing ESP lacks the requested previous-plugin transition; use a clean output directory')
         if not(self.work/'esp.img').exists():self.stage('verify-and-package-ESP',lambda:self.command('package-ESP',sys.executable,
             ROOT/'UniXNU-b5q/scripts/rebuild-b5q-native-payload.py','package-return',ci,self.work,fd,
-            *([ROOT/self.args.reuse_loader_ci]if self.args.reuse_loader_ci else [])))
+            *([ROOT/self.args.reuse_loader_ci]if self.args.reuse_loader_ci else []),
+            *[arg for value in self.prior_plugin_cdhashes for arg in ('--keep-prior-plugin-cdhash',value)]))
         if self.args.reuse_firmware_run is None and not(self.work/'boot.img').exists():self.stage('package-boot',lambda:self.command('package-boot',sys.executable,
             ROOT/'scripts/b5q-install/package-usb-dma-boot.py','--fd',fd,'--esp',self.work/'esp.img',
             '--baseline',ROOT/'artifacts/b5q-boot-memory-v8/boot.img','--out',self.work,'--physical-esp',
@@ -263,6 +281,8 @@ def main():
     p.add_argument('--message',default='b5q: fix DP teardown, dynamic VIDEO DMA and SDR Metal compatibility')
     p.add_argument('--run',type=int);p.add_argument('--timeout',type=int,default=21600)
     p.add_argument('--reuse-kernel-run',type=int,help='Reuse an already completed kernel for a frontend-only correction')
+    p.add_argument('--keep-prior-plugin-cdhash',action='append',default=[])
+    p.add_argument('--prior-plugin-package',help='Verified previous package.json; retain only its current plugin, never its older transitions')
     p.add_argument('--reuse-loader-ci',help='Reuse a verified standalone loader paired with the selected firmware run')
     p.add_argument('--reuse-firmware-run',type=int,help='Reuse a digest-verified FD from a run with identical firmware inputs')
     args=p.parse_args();release=Release(args)

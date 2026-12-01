@@ -65,6 +65,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for n in ('unixnu','device','source','font-source'):p.add_argument('--'+n,type=Path,required=True)
     p.add_argument('--metal-overlay',type=Path)
+    p.add_argument('--keep-prior-plugin-cdhash',action='append',default=[],help='Trust the one previously installed plugin during the first boot')
     a=p.parse_args();core,device,source=a.unixnu.resolve(),a.device.resolve(),a.source.resolve()
     sys.path[:0]=[str(core/'scripts'),str(device/'scripts')]
     from unixnu.cli import parser,prepare
@@ -104,7 +105,7 @@ def main():
         overlay_report=None
         if a.metal_overlay:
             from b5q_display import pair_overlay_trust as pair
-            overlay_report=pair(ctx.tree,ctx.tree,a.metal_overlay,assets/'kernel.macho.trustcache')
+            overlay_report=pair(ctx.tree,ctx.tree,a.metal_overlay,assets/'kernel.macho.trustcache',keep_prior_plugin_cdhash=a.keep_prior_plugin_cdhash)
         shutil.copyfile(ctx.work/'kernel/kernel.macho',assets/'kernel.macho')
         env=dict(os.environ,**kernel.version_env({},ctx),UNIXNU_UEFI=str(a.font_source.resolve()))
         run(sys.executable,ctx.tree/'scripts/patch-xnu-entry-probe.py',assets/'kernel.macho','--no-reset','--panic-screen',env=env)
@@ -156,7 +157,7 @@ def stage_kernel(source,work):
     print('Reused completed kernel and target objects; kernel inputs unchanged')
 
 
-def package_return(ci,work,fd,loader_ci=None):
+def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=()):
     import concurrent.futures,re
     R=Path(__file__).resolve().parents[2];W=Path(work).resolve()
     OLD=R/'artifacts/b5q-mainline-release';BASE=R/'artifacts/b5q-mainline-ci-46309736254'
@@ -265,8 +266,23 @@ def package_return(ci,work,fd,loader_ci=None):
         assert len(chosen['b5q-video-dma-state'])==144 and len(chosen['b5q-audio-dma-state'])==144
         product=fs.adt_nodes((assets/'kernel.macho.adt').read_bytes())['/product'][2]
         for key in ('artwork-display-gamut','ideal-screen-colorspace'):assert product[key]==b'sRGB\0'
-        trust=(assets/'kernel.macho.trustcache').read_bytes()
+        trust_path=assets/'kernel.macho.trustcache'
+        trust=trust_path.read_bytes()
         for cdhash in overlay_report['cdhashes']:assert bytes.fromhex(cdhash) in trust,'plugin CDHash absent from paired ESP'
+        # Always derive the transition module from the immutable runtime trust,
+        # not from a prior ESP whose previous transition could accumulate.
+        if keep_prior_plugin_cdhash:
+            baseline_trust=ci/'runtime'/Path(generated['trust_cache']).name
+            runtime_inputs=json.loads((ci/'runtime/inputs.json').read_text())['inputs']
+            assert sha(baseline_trust)==runtime_inputs['trust_cache']['sha256']
+            trust_path.write_bytes(baseline_trust.read_bytes())
+            from b5q_display import pair_overlay_trust
+            overlay_report=pair_overlay(R/'UniXNU',tree,overlay,trust_path,
+                keep_prior_plugin_cdhash=keep_prior_plugin_cdhash)
+            trust=trust_path.read_bytes()
+            for cdhash in overlay_report['cdhashes']+overlay_report['kept_prior_plugin_cdhashes']:
+                assert bytes.fromhex(cdhash) in trust,'transition plugin CDHash absent from ESP'
+
 
         assert len(chosen['darwinboot-memory-outside'])==16*board['payload']['adt']['owned_memory_outside_ranges']
         expected_kept=b''.join(struct.pack('<QQ',*[int(v,0)for v in row.split(':')]) for row in board['payload']['adt']['owned_memory_outside_reserved'])
@@ -314,7 +330,7 @@ def package_return(ci,work,fd,loader_ci=None):
         (W/'native-log-proof.txt').write_text(proof)
     result=dict(passed=True,status='HOST_VERIFIED_PENDING_HARDWARE',ci_run=expected['id'],commit=expected['head_sha'],esp=rec(esp),members=members,
         fixups=board['payload']['text_fixups'],kernel_args_bytes=len(line.encode()),linked_boot_policy_verified=True,backlight_source_identity_verified=True,
-        GPUBundle=str(plugin),GPUBundle_cdhashes=overlay_report['cdhashes'],firmware_rebuilt=any(j['name']=='b5q UEFI source build' and j['conclusion']=='success' for j in json.loads((W/'ci-jobs.json').read_text())),firmware=rec(fd),loader=rec(loader),loader_source=loader_source,runtime_rebuilt=False,system_Data_rebuilt=False,system_partition_written=False,GPT_written=False,
+        GPUBundle=str(plugin),GPUBundle_cdhashes=overlay_report['cdhashes'],GPUBundle_transition_cdhashes=overlay_report.get('kept_prior_plugin_cdhashes',[]),GPUBundle_trust=overlay_report,firmware_rebuilt=any(j['name']=='b5q UEFI source build' and j['conclusion']=='success' for j in json.loads((W/'ci-jobs.json').read_text())),firmware=rec(fd),loader=rec(loader),loader_source=loader_source,runtime_rebuilt=False,system_Data_rebuilt=False,system_partition_written=False,GPT_written=False,
         native_UUID_preserved=True,hardware_verified=False)
     (W/'package.json').write_text(json.dumps(result,indent=2)+'\n');print('PASS ESP-only package',esp,flush=True)
 
@@ -323,5 +339,9 @@ if __name__=='__main__':
     if len(sys.argv)>1 and sys.argv[1]=='stage-kernel':
         stage_kernel(sys.argv[2],sys.argv[3])
     elif len(sys.argv)>1 and sys.argv[1]=='package-return':
-        package_return(sys.argv[2],sys.argv[3],sys.argv[4],sys.argv[5]if len(sys.argv)>5 else None)
+        p=argparse.ArgumentParser(description='Verify CI return and package an ESP')
+        p.add_argument('ci');p.add_argument('work');p.add_argument('fd');p.add_argument('loader_ci',nargs='?')
+        p.add_argument('--keep-prior-plugin-cdhash',action='append',default=[])
+        a=p.parse_args(sys.argv[2:])
+        package_return(a.ci,a.work,a.fd,a.loader_ci,a.keep_prior_plugin_cdhash)
     else:main()
