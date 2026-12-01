@@ -239,3 +239,19 @@ with tempfile.TemporaryDirectory(prefix='release-prior-plugin-')as td:
  except ValueError:pass
  else:raise AssertionError('multiple previous plugins were accepted')
  print('PASS release preflight requires one explicit previous plugin and ignores older transition history')
+
+# Kernel-only dispatch must reuse the qualified plugin instead of rebuilding
+# its frontend, bridge or translator. Keep payload/kernel builds selected.
+release=object.__new__(release_tool.Release)
+release.args=SimpleNamespace(reuse_firmware_run=1,reuse_metal_overlay='qualified-overlay',reuse_kernel_run=None)
+release.workflow='fixture.yml'
+with tempfile.TemporaryDirectory(prefix='release-reuse-overlay-')as td:
+ release.work=Path(td);seen=[]
+ def fake_api(path,data=None):
+  if data is not None:seen.append(data);return None
+  return dict(workflow_runs=[dict(head_sha='fixture-commit',id=1)])
+ release.api=fake_api
+ assert release.dispatch('fixture-commit')==1
+ assert seen[0]['inputs']['build_metal_overlay']=='false'
+ assert seen[0]['inputs']['native_payload_only']=='true' and 'reuse_kernel_run' not in seen[0]['inputs']
+ print('PASS kernel-only dispatch reuses installed Metal without skipping the new kernel or payload')

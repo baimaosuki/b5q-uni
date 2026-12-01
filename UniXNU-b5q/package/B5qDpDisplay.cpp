@@ -39,10 +39,14 @@ extern "C" IOReturn nativeSendAsyncResult(io_user_reference_t *,IOReturn,io_user
 class B5qDpDisplay:public IOMobileFramebufferLegacy {
  OSDeclareDefaultStructors(B5qDpDisplay)
  B5qDpDisplayConfig config;
+ // configure may inline into the factory. Keep EDID parsing scratch in
+ // the allocated service so neither parsing nor aggregate reset grows
+ // the factory's kernel stack frame.
+ B5qDp::Modes parsedModes;
  IOTimerEventSource *fenceTimer;
  IOService *identity;
  bool live,kicking,rekick,fenceCaptured,teardownPinned;
- uint32_t closing;
+ uint32_t closing,hotplugPublished,firstUserClient,swapRefusals,disconnectFailures;
  const OriginalLegacySwapRequest *validated[8],*offered,*fenceFor;
  uint64_t generation,offeredTag,frames,retired,pendingSwapTime;
  uint32_t fenceTarget;
@@ -52,6 +56,66 @@ class B5qDpDisplay:public IOMobileFramebufferLegacy {
  }
  static bool string(OSDictionary *d,const char *key,const char *text){
   auto *s=OSString::withCString(text);bool ok=s&&d->setObject(key,s);OSSafeReleaseNULL(s);return ok;
+ }
+ static OSDictionary *point(uint32_t x,uint32_t y){
+  auto *d=OSDictionary::withCapacity(3);
+  if(d&&(!number(d,"X",x)||!number(d,"Y",y)))OSSafeReleaseNULL(d);return d;
+ }
+ static bool putPoint(OSDictionary *d,const char *key,uint32_t x,uint32_t y){
+  auto *p=point(x,y);bool ok=p&&d->setObject(key,p);OSSafeReleaseNULL(p);return ok;
+ }
+ bool displayAttributes(OSDictionary *attributes){
+  // EDID 1.x base-block fields (drm_edid.h); native IOAV points and gamma
+  // use 16.16, image sizes use centimetres (NativeLegacyDisplay.cpp).
+  const uint8_t *e=config.edid;char manufacturer[4]="UNK",name[14]="DP Display";
+  const unsigned vendor=unsigned(e[8])<<8|e[9];bool validVendor=!(vendor&0x8000);
+  for(unsigned i=0;i<3;i++){const unsigned c=(vendor>>(10-5*i))&31;validVendor=validVendor&&c>=1&&c<=26;}
+  if(validVendor)for(unsigned i=0;i<3;i++)manufacturer[i]=char('A'-1+((vendor>>(10-5*i))&31));
+  for(unsigned at=54;at+18<=126;at+=18){
+   if(e[at]||e[at+1]||e[at+2]||e[at+3]!=0xfc||e[at+4])continue;
+   unsigned n=0;bool printable=true;
+   for(;n<13&&e[at+5+n]&&e[at+5+n]!='\n';n++)printable=printable&&e[at+5+n]>=32&&e[at+5+n]<=126;
+   while(n&&e[at+5+n-1]==' ')n--;
+   if(printable&&n){memcpy(name,e+at+5,n);name[n]=0;break;}
+  }
+  uint32_t xy[8];bool measured=true;
+  for(unsigned i=0;i<8;i++)xy[i]=((uint32_t(e[27+i])<<2)|((e[25+i/4]>>(6-2*(i%4)))&3))<<6;
+  for(unsigned i=0;i<8;i+=2)measured=measured&&xy[i]&&xy[i+1]&&xy[i]+xy[i+1]<=65536;
+  const int64_t area=(int64_t(xy[2])-xy[0])*(int64_t(xy[5])-xy[1])-
+                     (int64_t(xy[3])-xy[1])*(int64_t(xy[4])-xy[0]);
+  measured=measured&&area!=0;
+  const bool srgb=(e[24]&4)||!measured;
+  if(srgb){
+   // Same sRGB/D65 fallback as the native legacy display. Never assign
+   // the built-in panel's ICC profile to an external EDID display.
+   static const uint32_t fallback[]={41943,21627,19661,39322,9830,3932,20493,21561};
+   memcpy(xy,fallback,sizeof xy);
+  }
+  const uint32_t gamma=srgb||e[23]==255?144179:((uint32_t(e[23])+100)*65536+50)/100;
+  auto *product=OSDictionary::withCapacity(4),*chromaticity=OSDictionary::withCapacity(3),*white=point(xy[6],xy[7]);
+  const uint32_t serial=uint32_t(e[12])|uint32_t(e[13])<<8|uint32_t(e[14])<<16|uint32_t(e[15])<<24;
+  bool ok=product&&chromaticity&&white&&string(product,"ManufacturerID",manufacturer)&&
+   number(product,"ProductID",uint32_t(e[10])|uint32_t(e[11])<<8)&&number(product,"SerialNumber",serial)&&
+   string(product,"ProductName",name)&&putPoint(chromaticity,"Red",xy[0],xy[1])&&
+   putPoint(chromaticity,"Green",xy[2],xy[3])&&putPoint(chromaticity,"Blue",xy[4],xy[5])&&number(white,"Gamma",gamma)&&
+   attributes->setObject("ProductAttributes",product)&&attributes->setObject("Chromaticity",chromaticity)&&
+   attributes->setObject("DefaultWhitePoint",white)&&attributes->setObject("DefaultColorSpaceIsSRGB",srgb?kOSBooleanTrue:kOSBooleanFalse)&&
+   attributes->setObject("SupportsPQEOTF",kOSBooleanFalse)&&attributes->setObject("SupportsStandby",(e[24]&0x80)?kOSBooleanTrue:kOSBooleanFalse)&&
+   // Only one fixed timing is implemented. EDID 1.4 feature bit 0 is
+   // sink continuous-frequency support; in <=1.3 it means default GTF.
+   // Neither enables continuous timing generation in this adapter.
+   number(attributes,"ContinuousFrequencySupport",0);
+  // In EDID 1.4 a single zero size byte encodes aspect ratio, not size.
+  if(ok&&e[21]&&e[22])ok=number(attributes,"MaxHorizontalImageSize",e[21])&&number(attributes,"MaxVerticalImageSize",e[22]);
+  OSSafeReleaseNULL(white);OSSafeReleaseNULL(chromaticity);OSSafeReleaseNULL(product);return ok;
+ }
+ bool syncIdentity(){
+  auto *attributes=OSDynamicCast(OSDictionary,getProperty("DisplayAttributes"));
+  auto *edid=OSDynamicCast(OSData,getProperty("NativeDisplayEDID"));
+  auto *vendor=getProperty("DisplayVendorID"),*product=getProperty("DisplayProductID");
+  return identity&&attributes&&edid&&vendor&&product&&identity->setProperty("IODisplayEDID",edid)&&
+   identity->setProperty("DisplayVendorID",vendor)&&identity->setProperty("DisplayProductID",product)&&
+   identity->setProperty("DisplayAttributes",attributes)&&identity->setProperty("IODisplayAttributes",attributes);
  }
  bool isClosing()const{return __atomic_load_n(&closing,__ATOMIC_ACQUIRE)!=0;}
  static void ident(OSObject *element,uint64_t id){
@@ -68,7 +132,7 @@ class B5qDpDisplay:public IOMobileFramebufferLegacy {
   OSObject *timing=native_legacy_ioav_timing(raw.words,2,4);
   OSObject *color=native_legacy_ioav_color(2,8,0,0,0,16,false,nullptr,nullptr,nullptr,nullptr);
   OSArray *colors=OSArray::withCapacity(1),*timings=OSArray::withCapacity(1);
-  OSDictionary *attributes=OSDictionary::withCapacity(8),*transport=OSDictionary::withCapacity(2),
+  OSDictionary *attributes=OSDictionary::withCapacity(16),*transport=OSDictionary::withCapacity(2),
    *layers=OSDictionary::withCapacity(1),*source=OSDictionary::withCapacity(5),*scaling=OSDictionary::withCapacity(2);
   OSData *edid=OSData::withBytes(config.edid,config.edidBytes);bool ok=false;
   do {
@@ -76,19 +140,20 @@ class B5qDpDisplay:public IOMobileFramebufferLegacy {
    ident(color,kDisplayColorID);ident(timing,kDisplayTimingID);
    if(!colors->setObject(color)||!timings->setObject(timing))break;
    native_legacy_ioav_timing_colors(timing,colors);
-   if(!number(attributes,"NativeFormatHorizontalPixels",config.mode.width)||
+   if(!displayAttributes(attributes)||!number(attributes,"NativeFormatHorizontalPixels",config.mode.width)||
       !number(attributes,"NativeFormatVerticalPixels",config.mode.height)||
       !number(attributes,"PreciseAspectRatio",(uint64_t(config.mode.width)<<16)/config.mode.height)||
-      !attributes->setObject("DefaultColorSpaceIsSRGB",kOSBooleanTrue)||
       !string(transport,"Upstream","DisplayPort")||!string(transport,"Downstream","DisplayPort")||
       !number(layers,"MaxNumLayers",1))break;
    if(!number(source,"MaxSrcBufferWidth",16384)||!number(source,"MaxSrcBufferHeight",16384)||
       !number(source,"MaxSrcRectWidth",5120)||!number(source,"MaxSrcRectTotal",0)||
       !number(source,"IOMFBMaxCompressedSizeInBytes",0)||
       !number(scaling,"RGBLayer_MinScaleFraction",4)||!number(scaling,"RGBLayer_MaxScale",4))break;
-   if(!setProperty("DisplayAttributes",attributes)||!setProperty("Transport",transport)||
+   if(!setProperty("DisplayAttributes",attributes)||!setProperty("IODisplayAttributes",attributes)||!setProperty("Transport",transport)||
       !setProperty("ColorElements",colors)||!setProperty("TimingElements",timings)||
-      !setProperty("IOMFBNumLayers",layers)||!setProperty("NativeDisplayEDID",edid)||
+      !setProperty("IOMFBNumLayers",layers)||!setProperty("NativeDisplayEDID",edid)||!setProperty("IODisplayEDID",edid)||
+      !setProperty("DisplayVendorID",uint64_t(config.edid[8]<<8|config.edid[9]),32)||
+      !setProperty("DisplayProductID",uint64_t(config.edid[10]|config.edid[11]<<8),32)||
       !setProperty("IOMFBMaxSrcPixels",source)||!setProperty("IOMFBScalingLimits",scaling))break;
    setProperty("built-in",false);setProperty("B5qExternalDisplay",true);
    setProperty("DisplayWidth",config.mode.width,32);setProperty("DisplayHeight",config.mode.height,32);
@@ -126,7 +191,7 @@ public:
  bool configure(const B5qDpDisplayConfig &input){
   if(!input.context||!input.present||!input.drain||!input.mode.valid()||
      input.edidBytes<128||input.edidBytes>sizeof(input.edid)||(input.edidBytes&127))return false;
-  B5qDp::Modes parsed;if(!parsed.parse(input.edid,input.edidBytes))return false;
+  auto &parsed=parsedModes;if(!parsed.parse(input.edid,input.edidBytes))return false;
   bool found=false;for(unsigned i=0;i<parsed.count;i++){
    const auto &a=parsed.values[i],&b=input.mode;
    found=found||(a.pixelKHz==b.pixelKHz&&a.width==b.width&&a.height==b.height&&a.hBlank==b.hBlank&&a.vBlank==b.vBlank&&
@@ -145,30 +210,38 @@ public:
    OSSafeReleaseNULL(fenceTimer);releaseDefaultSurface();IOMobileFramebufferLegacy::stop(provider);return false;
   }
   auto *object=OSMetaClass::allocClassWithName("AppleDisplay");identity=OSDynamicCast(IOService,object);
-  if(!identity||!identity->init()||!identity->attach(this)){
+  const bool attached=identity&&identity->init()&&identity->attach(this);
+  if(!attached||!syncIdentity()){
+   if(attached)identity->detach(this);
    OSSafeReleaseNULL(object);identity=nullptr;loop->removeEventSource(fenceTimer);OSSafeReleaseNULL(fenceTimer);
    releaseDefaultSurface();IOMobileFramebufferLegacy::stop(provider);return false;
   }
-  identity->setProperty("IODisplayEDID",config.edid,config.edidBytes);
-  identity->setProperty("DisplayVendorID",uint64_t(config.edid[8]<<8|config.edid[9]),32);
-  identity->setProperty("DisplayProductID",uint64_t(config.edid[10]|config.edid[11]<<8),32);
   identity->setName("B5qExternalDisplayIdentity");identity->registerService();live=true;
   OriginalLegacyStateRequest state={1,0,0,1,1,{}};applyStateRequest(&state,false);
-  native_legacy_set_refresh_properties(this);native_legacy_hotplug_notify(this,1);
+  native_legacy_set_refresh_properties(this);
   IOLog("B5qDP: IOMFB attached %ux%u refresh_mHz=%u\n",config.mode.width,config.mode.height,config.mode.refreshMilliHz());return true;
+ }
+ bool disconnectFailed(const char *step,IOWorkLoop *loop,IOReturn status){
+  uint32_t count=__atomic_load_n(&disconnectFailures,__ATOMIC_RELAXED);
+  while(count<4&&!__atomic_compare_exchange_n(&disconnectFailures,&count,count+1,false,__ATOMIC_RELAXED,__ATOMIC_RELAXED)){}
+  if(count<4)IOLog("B5qDP: disconnect=retained step=%s workLoop=%p status=0x%x count=%u live=%u closing=%u\n",
+   step,loop,unsigned(status),count+1,unsigned(live),unsigned(isClosing()));
+  return false;
  }
  bool disconnect(){
   // The scanout owner calls this outside the family gate and without its
   // hardware mutex: an in-flight IRQ worker may need the family gate.
   __atomic_store_n(&closing,1u,__ATOMIC_RELEASE);if(fenceTimer)fenceTimer->cancelTimeout();
-  if(config.context&&!config.drain(config.context))return false;
+  if(config.context&&!config.drain(config.context))return disconnectFailed("drain",getWorkLoop(),kIOReturnNotReady);
   struct Args{B5qDpDisplay *self;}args={this};
   auto action=[](OSObject *,void *p,void *,void *,void *)->IOReturn{
    auto *self=static_cast<Args*>(p)->self;self->live=false;self->offered=nullptr;self->offeredTag=0;
    for(auto &v:self->validated)v=nullptr;self->fenceFor=nullptr;
    native_legacy_hotplug_notify(self,0);OriginalLegacyStateRequest state={1,0,0,0,1,{}};self->applyStateRequest(&state,false);return kIOReturnSuccess;
   };
-  IOWorkLoop *loop=getWorkLoop();return loop&&loop->runAction(action,this,&args)==kIOReturnSuccess;
+  IOWorkLoop *loop=getWorkLoop();if(!loop)return disconnectFailed("work-loop",nullptr,kIOReturnNotReady);
+  const IOReturn status=loop->runAction(action,this,&args);
+  return status==kIOReturnSuccess||disconnectFailed("run-action",loop,status);
  }
  void stop(IOService *provider)override{
   // Normal teardown is preceded by successful disconnect. Unexpected
@@ -180,7 +253,17 @@ public:
  }
  void free()override{releaseDefaultSurface();IOMobileFramebufferLegacy::free();}
  bool isMainDisplay()override{return false;}
- void registerService(IOOptionBits options=0)override{IOService::registerService(options);}
+ void registerService(IOOptionBits options=0)override{
+  IOService::registerService(options);
+  if(live&&!isClosing()&&!__atomic_exchange_n(&hotplugPublished,1u,__ATOMIC_RELAXED))native_legacy_hotplug_notify(this,1);
+ }
+ IOReturn newUserClient(task_t task,void *security,UInt32 type,IOUserClient **client)override{
+  const bool first=!__atomic_exchange_n(&firstUserClient,1u,__ATOMIC_RELAXED);
+  const IOReturn status=IOMobileFramebufferLegacy::newUserClient(task,security,type,client);
+  if(first)IOLog("B5qDP: firstUserClient type=%u status=0x%x client=%u live=%u closing=%u\n",
+   type,unsigned(status),unsigned(status==kIOReturnSuccess&&client&&*client),unsigned(live),unsigned(isClosing()));
+  return status;
+ }
  bool getRefreshAttributes(uint64_t *words,bool fixed)override{
   if(!words||!IOMobileFramebufferLegacy::getRefreshAttributes(words,fixed))return false;
   uint64_t total=uint64_t(config.mode.totalWidth())*config.mode.totalHeight();
@@ -194,8 +277,26 @@ public:
   static const char keys[3][24]={"Presentation_time","Presentation_delta","Requested_presentation"};
   if(index>=3)return kIOReturnBadArgument;memcpy(key,keys[index],sizeof(keys[index]));return kIOReturnSuccess;
  }
+ bool refuseSwap(const OriginalLegacySwapRequest *r,const char *reason){
+  uint32_t count=__atomic_load_n(&swapRefusals,__ATOMIC_RELAXED);
+  while(count<8&&!__atomic_compare_exchange_n(&swapRefusals,&count,count+1,false,__ATOMIC_RELAXED,__ATOMIC_RELAXED)){}
+  if(count>=8)return false;
+  uint32_t dims[2]{},masks[3]{},options[3]{};OSObject *surfaces[4]{};
+  if(r){const auto *bytes=reinterpret_cast<const uint8_t*>(r);
+   memcpy(dims,bytes+kRequestDims,sizeof dims);memcpy(masks,bytes+kRequestMasks,sizeof masks);
+   memcpy(options,bytes+kRequestOptions,sizeof options);memcpy(surfaces,bytes+kRequestSurfaces,sizeof surfaces);
+  }
+  const bool surface=surfaces[0]&&surfaces[0]->metaCast("IOSurface");unsigned layers=0;
+  for(unsigned i=0;i<4;i++)if(surfaces[i])layers|=1u<<i;
+  IOLog("B5qDP: validateSwap refused #%u reason=%s request=%u live=%u closing=%u dims=%ux%u expected=%ux%u surface=%u layers=0x%x src=%llux%llu fmt=%08x planes=%u stride=%llu masks=%x/%x/%x options=%x/%x/%x\n",
+   count+1,reason,unsigned(r!=nullptr),unsigned(live),unsigned(isClosing()),dims[0],dims[1],config.mode.width,config.mode.height,unsigned(surface),layers,
+   surface?(unsigned long long)native_legacy_surface_width(surfaces[0]):0ULL,surface?(unsigned long long)native_legacy_surface_height(surfaces[0]):0ULL,
+   surface?native_legacy_surface_format(surfaces[0]):0,surface?native_legacy_surface_planes(surfaces[0]):0,
+   surface?(unsigned long long)native_legacy_surface_stride(surfaces[0]):0ULL,masks[0],masks[1],masks[2],options[0],options[1],options[2]);
+  return false;
+ }
  bool validateSwap(const OriginalLegacySwapRequest *r)override{
-  if(!r||!live||isClosing())return false;const auto *bytes=reinterpret_cast<const uint8_t*>(r);
+  if(!r||!live||isClosing()){if(r)forget(r);return refuseSwap(r,"inactive");}const auto *bytes=reinterpret_cast<const uint8_t*>(r);
   auto word=[&](unsigned off){uint32_t value;memcpy(&value,bytes+off,4);return value;};
   OSObject *surfaces[4]{};memcpy(surfaces,bytes+kRequestSurfaces,sizeof surfaces);
   bool valid=!surfaces[1]&&!surfaces[2]&&!surfaces[3]&&word(kRequestDims)==config.mode.width&&word(kRequestDims+4)==config.mode.height;
@@ -213,7 +314,7 @@ public:
      stride<=UINT64_MAX/height&&stride*height<=bytes&&bytes<=memory->getLength();
    }
   }
-  if(valid)return remember(r);forget(r);return false;
+  if(valid&&remember(r))return true;forget(r);return refuseSwap(r,valid?"queue-full":"layout");
  }
  void kickSwapQueue()override{
   if(kicking){rekick=true;return;}kicking=true;do{rekick=false;kickOnce();}while(rekick&&!offered);kicking=false;

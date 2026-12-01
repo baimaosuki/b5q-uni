@@ -157,7 +157,7 @@ def stage_kernel(source,work):
     print('Reused completed kernel and target objects; kernel inputs unchanged')
 
 
-def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=()):
+def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_metal_overlay=None):
     import concurrent.futures,re
     R=Path(__file__).resolve().parents[2];W=Path(work).resolve()
     OLD=R/'artifacts/b5q-mainline-release';BASE=R/'artifacts/b5q-mainline-ci-46309736254'
@@ -205,6 +205,12 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=()):
         assert n.encode()+b'\0'in raw,n
     for marker in [b'path=framebuffer',b'B5qVM: state phase=',b'B5qVM: enable-swap flags=',b'B5qWifi: regulatory-wait',b'B5qWifi: regulatory-wake',b'B5qWifi: power-begin',b'hub-history-before-cc27',b'host-cc27-dequeue',b'B5qVideo: surface-lookup',b'B5qVideo: request-details',b'B5qVideo: tile-format']:
         assert marker in raw,('missing current linked diagnostic',marker)
+    from b5q_peripherals import check_kernel_stack
+    stack_llvm=Path('/usr/lib/llvm-17/bin')
+    check_kernel_stack(next(ci.rglob('IrisMedia.o')),stack_llvm)
+    dp_stack_objects=[p for p in ci.rglob('B5qDp*.o')]
+    assert dp_stack_objects
+    for obj in dp_stack_objects:check_kernel_stack(obj,stack_llvm)
     media=json.loads(next(ci.rglob('media-build.json')).read_text())
     backlight_sources={n:h for n,h in media['sources'].items()if n.endswith('B5qBacklight.cpp')}
     assert len(backlight_sources)==1 and next(iter(backlight_sources.values()))==sha(R/'UniXNU-b5q/package/B5qBacklight.cpp')
@@ -240,7 +246,9 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=()):
         loader_source=dict(run=origin['run'],commit=origin['commit'],reused_verified_loader=True)
     assert sha(loader)!=sha(BASE/'runtime/DarwinBoot.efi'),'qualified dynamic media loader is missing'
     from b5q_display import validate_overlay
-    overlay_meta,=ci.rglob('overlay.json');overlay=overlay_meta.parent
+    if reuse_metal_overlay is None:
+        overlay_meta,=ci.rglob('overlay.json');overlay=overlay_meta.parent
+    else:overlay=Path(reuse_metal_overlay).resolve()
     tree=R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree'
     overlay_report=validate_overlay(tree,overlay)
     plugin=W/'NativeAdrenoMetal.bundle'
@@ -267,21 +275,18 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=()):
         product=fs.adt_nodes((assets/'kernel.macho.adt').read_bytes())['/product'][2]
         for key in ('artwork-display-gamut','ideal-screen-colorspace'):assert product[key]==b'sRGB\0'
         trust_path=assets/'kernel.macho.trustcache'
+        # Always pair from the verified baseline, including kernel-only builds
+        # that reuse an installed GPUBundle and whose CI payload has no overlay.
+        baseline_trust=ci/'runtime'/Path(generated['trust_cache']).name
+        runtime_inputs=json.loads((ci/'runtime/inputs.json').read_text())['inputs']
+        assert sha(baseline_trust)==runtime_inputs['trust_cache']['sha256']
+        trust_path.write_bytes(baseline_trust.read_bytes())
+        from b5q_display import pair_overlay_trust
+        overlay_report=pair_overlay_trust(R/'UniXNU',tree,overlay,trust_path,
+            keep_prior_plugin_cdhash=keep_prior_plugin_cdhash)
         trust=trust_path.read_bytes()
-        for cdhash in overlay_report['cdhashes']:assert bytes.fromhex(cdhash) in trust,'plugin CDHash absent from paired ESP'
-        # Always derive the transition module from the immutable runtime trust,
-        # not from a prior ESP whose previous transition could accumulate.
-        if keep_prior_plugin_cdhash:
-            baseline_trust=ci/'runtime'/Path(generated['trust_cache']).name
-            runtime_inputs=json.loads((ci/'runtime/inputs.json').read_text())['inputs']
-            assert sha(baseline_trust)==runtime_inputs['trust_cache']['sha256']
-            trust_path.write_bytes(baseline_trust.read_bytes())
-            from b5q_display import pair_overlay_trust
-            overlay_report=pair_overlay(R/'UniXNU',tree,overlay,trust_path,
-                keep_prior_plugin_cdhash=keep_prior_plugin_cdhash)
-            trust=trust_path.read_bytes()
-            for cdhash in overlay_report['cdhashes']+overlay_report['kept_prior_plugin_cdhashes']:
-                assert bytes.fromhex(cdhash) in trust,'transition plugin CDHash absent from ESP'
+        for cdhash in overlay_report['overlay_cdhashes']:
+            assert bytes.fromhex(cdhash) in trust,'plugin CDHash absent from paired ESP'
 
 
         assert len(chosen['darwinboot-memory-outside'])==16*board['payload']['adt']['owned_memory_outside_ranges']
@@ -330,7 +335,7 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=()):
         (W/'native-log-proof.txt').write_text(proof)
     result=dict(passed=True,status='HOST_VERIFIED_PENDING_HARDWARE',ci_run=expected['id'],commit=expected['head_sha'],esp=rec(esp),members=members,
         fixups=board['payload']['text_fixups'],kernel_args_bytes=len(line.encode()),linked_boot_policy_verified=True,backlight_source_identity_verified=True,
-        GPUBundle=str(plugin),GPUBundle_cdhashes=overlay_report['cdhashes'],GPUBundle_transition_cdhashes=overlay_report.get('kept_prior_plugin_cdhashes',[]),GPUBundle_trust=overlay_report,firmware_rebuilt=any(j['name']=='b5q UEFI source build' and j['conclusion']=='success' for j in json.loads((W/'ci-jobs.json').read_text())),firmware=rec(fd),loader=rec(loader),loader_source=loader_source,runtime_rebuilt=False,system_Data_rebuilt=False,system_partition_written=False,GPT_written=False,
+        GPUBundle=str(plugin),GPUBundle_cdhashes=overlay_report['cdhashes'],GPUBundle_transition_cdhashes=overlay_report.get('kept_prior_plugin_cdhashes',[]),GPUBundle_trust=overlay_report,GPUBundle_rebuilt=reuse_metal_overlay is None,firmware_rebuilt=any(j['name']=='b5q UEFI source build' and j['conclusion']=='success' for j in json.loads((W/'ci-jobs.json').read_text())),firmware=rec(fd),loader=rec(loader),loader_source=loader_source,runtime_rebuilt=False,system_Data_rebuilt=False,system_partition_written=False,GPT_written=False,
         native_UUID_preserved=True,hardware_verified=False)
     (W/'package.json').write_text(json.dumps(result,indent=2)+'\n');print('PASS ESP-only package',esp,flush=True)
 
@@ -342,6 +347,7 @@ if __name__=='__main__':
         p=argparse.ArgumentParser(description='Verify CI return and package an ESP')
         p.add_argument('ci');p.add_argument('work');p.add_argument('fd');p.add_argument('loader_ci',nargs='?')
         p.add_argument('--keep-prior-plugin-cdhash',action='append',default=[])
+        p.add_argument('--reuse-metal-overlay',type=Path)
         a=p.parse_args(sys.argv[2:])
-        package_return(a.ci,a.work,a.fd,a.loader_ci,a.keep_prior_plugin_cdhash)
+        package_return(a.ci,a.work,a.fd,a.loader_ci,a.keep_prior_plugin_cdhash,a.reuse_metal_overlay)
     else:main()

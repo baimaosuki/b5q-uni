@@ -188,3 +188,54 @@ int main(){
  puts("PASS real media mapping retains lease through DeviceRelease; ENOMEM/EIO keep wired owner and retry closes exactly once");
 }
 '''.replace('RELEASE',release).replace('LEASE',lease).replace('UNMAP',unmap_slot).replace('#include <cstdio>','#include <cstdio>\n#include <initializer_list>'))
+
+# Exercise the production in-place Media reset with outstanding cache leases.
+open_media=function(media_source,'int iris_media_open(')
+run_code(r'''
+#include <cstdint>
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+static unsigned closed;
+struct IOUserClient {void clientClose(){closed++;}void release(){delete this;}};
+#define OSSafeReleaseNULL(p) do{if(p){(p)->release();p=nullptr;}}while(0)
+LEASE
+struct Slot {B5qLookupLease lookupLease;};
+struct Media {bool used=false;uint32_t id=0;Slot in[36],out[32];uint8_t scratch[13000]{};}gTable[2];
+static uint32_t gNextId=1,iris_media_stats[18];constexpr int Enodev=19,Ebusy=16;
+bool iris_media_is_up(unsigned d){return d==0;}void *lock(){return nullptr;}
+void IOLockLock(void*){}void IOLockUnlock(void*){}
+OPEN
+int main(){
+ assert(gTable[0].in[0].lookupLease.adopt(new IOUserClient));
+ assert(gTable[0].out[0].lookupLease.adopt(new IOUserClient));
+ uint32_t id=0;assert(iris_media_open(0,&id)==0&&id==1&&closed==2);
+ assert(!gTable[0].in[0].lookupLease&&!gTable[0].out[0].lookupLease);
+ assert(iris_media_open(0,&id)==0&&id==2);assert(iris_media_open(0,&id)==Ebusy);
+ puts("PASS actual Media open resets in place and releases stale leases exactly once");
+}
+'''.replace('LEASE',lease).replace('OPEN',open_media))
+
+# Actual arm64e objects test both halves of the permanent stack gate.
+from b5q_peripherals import check_kernel_stack
+with tempfile.TemporaryDirectory(prefix='kernel-stack-gate-')as td:
+ t=Path(td);asm=t/'test.s';obj=t/'IrisMedia.o'
+ llvm=R/'tools/llvm21/usr/lib/llvm-21/bin'
+ env=dict(os.environ,LD_LIBRARY_PATH=str(R/'tools/llvm21/usr/lib/x86_64-linux-gnu'))
+ def compile_stack(body):
+  asm.write_text('.text\n.space 4\n.globl __Z15iris_media_openjPj\n__Z15iris_media_openjPj:\n'+body)
+  subprocess.run([str(llvm/'clang'),'-target','arm64e-apple-macos27.0','-c',str(asm),'-o',str(obj)],env=env,check=True)
+ def inspect():
+  before=os.environ.get('LD_LIBRARY_PATH');os.environ['LD_LIBRARY_PATH']=env['LD_LIBRARY_PATH']
+  try:return check_kernel_stack(obj,llvm)
+  finally:
+   if before is None:os.environ.pop('LD_LIBRARY_PATH',None)
+   else:os.environ['LD_LIBRARY_PATH']=before
+ compile_stack('sub sp, sp, #96\nadd sp, sp, #96\nret\n')
+ assert inspect()['iris_media_open_frame_bytes']==96
+ for body in ['sub sp, sp, #1024\nadd sp, sp, #1024\nret\n','sub sp, sp, #96\nbl ___chkstk_darwin\nret\n','sub sp, sp, #96\nbl ___chkstk_darwin_probe\nret\n']:
+  compile_stack(body)
+  try:inspect()
+  except ValueError:pass
+  else:raise AssertionError('unsafe actual kernel stack object was accepted')
+ print('PASS actual arm64e stack gate: small frame accepted; >=1024 and both stack probe references rejected')

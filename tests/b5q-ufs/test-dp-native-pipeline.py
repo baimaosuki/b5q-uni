@@ -35,7 +35,7 @@ struct IOService {
  bool init(){return true;}bool attach(IOService *p){parent=p;attached=true;return true;}
  IOService *getProvider(){return parent;}void detach(IOService *){parent=nullptr;attached=false;}
  void setName(const char*){}void retain(){refs++;}void release(){assert(refs);if(!--refs)delete this;}
- void terminate(unsigned){}static IOService *getPlatform(){static IOService p;return &p;}
+ void terminate(unsigned){}void *getWorkLoop(){return this;}static IOService *getPlatform(){static IOService p;return &p;}
 };
 struct OSMetaClass{static void *preModLoad(const char*){return (void*)1;}static int postModLoad(void*){return 0;}};
 struct{const char *name="test";}g_kernel_kmod_info;void b5q_dp_display_static_init(){}
@@ -68,14 +68,15 @@ bool b5q_dp_display_disconnect(IOService*){return displayConfig.drain(displayCon
 void b5q_dp_display_frame(IOService *,uint64_t tag,uint32_t,uint64_t){if(tag)completedTags++;}
 struct Hardware{
  void trace(const char*){}
- bool opened=false,mxOwned=false,fault=false,cablePresent=true;unsigned wantedReverse=0;struct{unsigned failed=0,last=0;}clock;
- struct{volatile uint32_t *va=nullptr;}sel,en;std::map<unsigned,uint32_t>regs;
- bool open(bool reverse){opened=true;wantedReverse=reverse;return true;}bool close(){opened=false;return true;}
+ bool opened=false,mxOwned=false,fault=false,cablePresent=true,vsync=true,resetStuck=false;unsigned wantedReverse=0;struct{unsigned failed=0,last=0;}clock;
+ struct{volatile uint32_t *va=nullptr;}sel,en,dpu;std::map<unsigned,uint32_t>regs;
+ bool open(bool reverse){opened=true;dpu.va=reinterpret_cast<uint32_t*>(1);wantedReverse=reverse;return true;}bool close(){opened=false;dpu.va=nullptr;return true;}
  bool connected(){return opened&&cablePresent;}
- uint32_t read(B5qDp::Block b,unsigned off){assert(b==B5qDp::Block::Dpu||b==B5qDp::Block::DispCc||b==B5qDp::Block::Phy||b==B5qDp::Block::Aux||b==B5qDp::Block::Ahb);return regs[off];}
+ uint32_t read(B5qDp::Block b,unsigned off){assert(b==B5qDp::Block::Dpu||b==B5qDp::Block::DispCc||b==B5qDp::Block::Phy||b==B5qDp::Block::Aux||b==B5qDp::Block::Ahb);if(b==Block::Dpu&&off>=0x16000&&off<0x1c000&&(off&0xfff)==0x30&&!resetStuck){regs[off]=0;regs[off-0x18]=0;}
+  return regs[off];}
  void write(B5qDp::Block b,unsigned off,uint32_t v){assert(b==B5qDp::Block::Dpu);regs[off]=v;}
- void delay(unsigned us){tick+=us;regs[0x3526c]=regs[0x35000]&1;if(regs[0x35000]&1)regs[0x350ac]++;
-  for(unsigned c=0;c<6;c++)regs[B5qDp::DpuResources::ctlBase[c]+0x18]=0;
+ void delay(unsigned us){tick+=us;regs[0x3526c]=regs[0x35000]&1;if(vsync&&(regs[0x35000]&1))regs[0x350ac]++;
+  if(vsync&&(regs[0x35000]&1))for(unsigned c=0;c<6;c++)regs[B5qDp::DpuResources::ctlBase[c]+0x18]=0;
  }
 };
 namespace B5qDp {
@@ -89,8 +90,8 @@ template<class Io>struct Session {
  struct Aux{bool dpcd(bool,unsigned,uint8_t *out,unsigned n){memset(out,0x77,n);out[2]=1;return true;}AuxError error=AuxError::None;unsigned lastStatus=0,transactions=0;}aux;
  explicit Session(Io &i):io(i),controller{*this}{}
  bool stop(){streaming=trained=false;selected={};return true;}
- bool discover(unsigned n,bool){lanes=n;modes={};return modes.advertisedVic(16)&&modes.advertisedVic(97);}
- bool train(){assert(modes.count==1&&modes.values[0].width==1920);selected=modes.values[0];trained=true;return true;}
+ bool discover(unsigned n,bool){lanes=n;modes={};modes.clear();return modes.advertisedVic(16)&&modes.advertisedVic(97)&&modes.advertisedVic(4);}
+ bool train(uint32_t below=0){assert(modes.count==2);const auto *m=modes.best(lanes,caps.rate,below);if(!m)return false;selected=*m;trained=true;return true;}
  bool video(){streaming=true;return true;}
 };
 }
@@ -115,7 +116,17 @@ int main(){unsigned cases=0;assert(B5qDpPool(&firmware,0xb8000000,1080*2640*4,0x
  port.hpd=true;port.reverse=1;port.generation++;o.update(port);assert(o.accepted&&o.io.wantedReverse==1&&publications==2);
  assert(displayConfig.present(displayConfig.context,nullptr,0,true,99));o.io.delay(17000);irqCallback(irqContext,o.io.regs[0x350ac],tick);assert(completedTags==9);cases++;
  assert(displayConfig.present(displayConfig.context,&memory,1920*4,false,100));tick+=100000;o.update(port);
- assert(o.accepted&&publications==3&&!o.presentation.pendingTag);cases++;
+ assert(o.accepted&&publications==3&&!o.presentation.pendingTag&&o.session.selected.pixelKHz==74250);cases++;
+ // Lose VSYNC while a flip/flush is pending. A reset timeout retains
+ // display, mappings, DMA/tag and saved state until a later stop retries.
+ const auto resources=o.presentation.dpu.resources;
+ assert(displayConfig.present(displayConfig.context,nullptr,0,true,101));
+ o.io.vsync=false;o.io.resetStuck=true;const unsigned saved=o.presentation.dpu.savedCount;
+ assert(!o.stop()&&o.pool.va&&o.display&&o.presentation.pendingTag==101&&o.presentation.dpu.savedCount==saved);
+ o.io.resetStuck=false;assert(o.stop()&&!o.pool.va&&!o.display&&!o.presentation.pendingTag);
+ o.io.vsync=true;port.attached=false;o.update(port);port.attached=true;o.update(port);
+ assert(o.accepted&&o.presentation.dpu.resources.ctl==resources.ctl&&
+  o.presentation.dpu.resources.lm[0]==resources.lm[0]&&o.presentation.dpu.resources.pipe[0]==resources.pipe[0]);cases++;
  assert(o.stop()&&!o.pool.va);delete o.scanLock;
  printf("PASS native DP pipeline %u end-to-end cases:firmwaregate/modefilter/training/realDPU/buffer-copy/IRQ-tag/IOMFB/no-lid/unplug-drain/replug/timeout-retrain ASanUBSan\n",cases);
 }

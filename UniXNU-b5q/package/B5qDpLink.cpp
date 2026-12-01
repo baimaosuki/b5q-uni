@@ -24,7 +24,6 @@
 #include "QcomRpmh.h"
 extern "C" bool b5q_usb_cable_state(B5qMax77705::Cable *);
 extern kmod_info_t g_kernel_kmod_info;
-extern "C" int b5q_log_flush_urgent(unsigned);
 extern "C" bool b5q_usb_dp_phy_ready(void);
 extern "C" void b5q_dp_display_static_init(void) __asm__("__GLOBAL__sub_I_B5qDpDisplay.cpp");
 namespace {
@@ -50,8 +49,6 @@ struct Hardware {
  void trace(const char *name){
   if(__atomic_fetch_add(&traceCount,1u,__ATOMIC_RELAXED)>=128u)return;
   IOLog("B5qDP: trace step=%s\n",name);
-  const int rc=b5q_log_flush_urgent(250);
-  if(rc)IOLog("B5qDP: trace-flush step=%s rc=%d\n",name,rc);
  }
  bool opened=false,mxOwned=false,fault=false,cablePresent=false;
  bool dpBusy=false;uint32_t dispPowerSnapshot=0,gccAhbBefore=0,gccAhbAfter=0,gccXoBefore=0,gccXoAfter=0;
@@ -241,9 +238,13 @@ struct Hardware {
 struct Owner {
  Hardware io;B5qDp::Session<Hardware> session;uint32_t generation=0;
  uint64_t retryAt=0;bool accepted=false;
+ uint32_t fallbackPixelKHz=0;unsigned stopFailures=0;
  B5qDpPortState observed{};bool haveObserved=false;
  B5Q_DP_DMA_STATE dma{};Window pool;
  IOLock *scanLock=nullptr;IOService *display=nullptr,*provider=nullptr;
+ // Owner is heap allocated. Keep the 1KiB EDID config off the worker's
+ // kernel stack; display_create synchronously copies this configuration.
+ B5qDpDisplayConfig displayConfig{};
  B5qDp::Presentation presentation;uint32_t scanClosing=1;uint64_t frameCount=0,presentCalls=0;
  struct Transfer {IOMemoryDescriptor *memory;uint64_t stride;};
  struct ScanIo {
@@ -251,6 +252,12 @@ struct Owner {
   uint32_t read(unsigned off){return owner.io.read(Block::Dpu,off);}
   void write(unsigned off,uint32_t value){owner.io.write(Block::Dpu,off,value);}
   void barrier(){::barrier();}void delay(unsigned us){owner.io.delay(us);}
+  void dpuDiagnostic(const char *step,const B5qDp::Dpu &d){
+   const uint32_t ctl=d.resources.ctlBase[d.resources.ctl];
+   IOLog("B5qDP: quiesce=retained step=%s ctl=%u flush=%08x reset=%08x timing=%08x status=%08x saved=%u started=%u pending=%u count=%u workLoop=%p\n",
+    step,d.resources.ctl,read(ctl+0x18),read(ctl+0x30),read(0x35000),read(0x3526c),
+    d.savedCount,d.started,d.pending,d.stopFailures,owner.display?owner.display->getWorkLoop():nullptr);
+  }
   uint64_t nowUs(){return ::nowUs();}
   bool dmaAllowed(uint64_t address,uint64_t bytes){
    return B5qDpPoolValid(&owner.dma)&&owner.pool.va&&address>=owner.dma.PoolBase&&
@@ -381,7 +388,7 @@ struct Owner {
   provider=new IOService;
   if(!provider||!provider->init()||!provider->attach(IOService::getPlatform()))return failure("provider");
   provider->setName("B5qDisplayPort");
-  B5qDpDisplayConfig config{};config.mode=m;config.edidBytes=session.edidBytes;
+  auto &config=displayConfig;config.mode=m;config.edidBytes=session.edidBytes;
   memcpy(config.edid,session.edid,config.edidBytes);config.context=this;config.present=present;config.drain=drain;
   io.trace("iomfb");
   IOService *next=b5q_dp_display_create(provider,&config);
@@ -391,17 +398,35 @@ struct Owner {
   if(!display)return failure("iomfb-create");
   return true;
  }
+ bool stopFailed(const char *step){
+  const unsigned n=++stopFailures;
+  if(n<=4||!(n%128)){
+   const auto &d=presentation.dpu;
+   const bool mapped=io.opened&&io.dpu.va;
+   const bool owned=mapped&&d.active&&d.resources.ctl<d.resources.ctls;
+   const uint32_t ctl=owned?d.resources.ctlBase[d.resources.ctl]:0;
+   IOLog("B5qDP: stop=retained step=%s ctl=%u flush=%08x reset=%08x timing=%08x status=%08x clock=%x mx=%u count=%u workLoop=%p\n",
+    step,owned?d.resources.ctl:d.resources.ctls,owned?scan.read(ctl+0x18):0,owned?scan.read(ctl+0x30):0,
+    mapped?scan.read(0x35000):0,mapped?scan.read(0x3526c):0,session.clock.failed,io.mxOwned,n,
+    display?display->getWorkLoop():nullptr);
+  }
+  return false;
+ }
  bool stop(){
   accepted=false;
-  if(display&&!b5q_dp_display_disconnect(display))return false;
-  if(!display&&!drain(this))return false;
+  if(display&&!b5q_dp_display_disconnect(display))return stopFailed("display-disconnect");
+  if(!display&&!drain(this))return stopFailed("scanout-drain");
   if(display){display->terminate(kIOServiceSynchronous);display->release();display=nullptr;}
   if(provider){if(provider->getProvider())provider->detach(provider->getProvider());provider->release();provider=nullptr;}
-  if(!session.stop()){IOLog("B5qDP: stop=retained clock=%x mx=%u\n",session.clock.failed,io.mxOwned);return false;}
+  if(!session.stop())return stopFailed("session");
   pool.close();dma={};
-  return io.close();
+  if(!io.close())return stopFailed("hardware-close");
+  stopFailures=0;return true;
  }
  void update(const B5qDpPortState &p){
+  // Keep a loss-induced ceiling across HPD pulses and failed teardown.
+  // A new physical connection/polarity starts with the default policy.
+  if(!p.attached||(haveObserved&&(observed.generation!=p.generation||observed.reverse!=p.reverse)))fallbackPixelKHz=0;
   if(!haveObserved||observed.attached!=p.attached||observed.configured!=p.configured||observed.hpd!=p.hpd||
      observed.hpdIrq!=p.hpdIrq||observed.lanes!=p.lanes||observed.pin!=p.pin||observed.reverse!=p.reverse||
      observed.phase!=p.phase||observed.error!=p.error||observed.generation!=p.generation){
@@ -412,12 +437,18 @@ struct Owner {
   if(!p.attached||!p.configured||!p.hpd||p.reverse<0||p.reverse>1||(p.lanes!=2&&p.lanes!=4)){
    stop();retryAt=0;return;
   }
-  if(accepted&&generation==p.generation&&!p.hpdIrq&&io.wantedReverse==unsigned(p.reverse)){
+  if(accepted&&generation==p.generation&&io.wantedReverse==unsigned(p.reverse)){
    IOLockLock(scanLock);const bool stalled=presentation.timedOut(scan);IOLockUnlock(scanLock);
-   uint8_t status[6]{};bool healthy=io.connected()&&session.aux.dpcd(true,0x202,status,6)&&(status[2]&1);
+   uint8_t status[6]{};const bool connected=io.connected();
+   const bool auxOk=connected&&session.aux.dpcd(true,0x202,status,6);
+   bool healthy=auxOk&&(status[2]&1);
    for(unsigned lane=0;lane<session.lanes;lane++)healthy=healthy&&((status[lane/2]>>(4*(lane&1)))&7)==7;
-   if(healthy&&!stalled)return;
-   IOLog("B5qDP: link-status lost aux=%u\n",unsigned(session.aux.error));
+   if(healthy&&!stalled){if(!p.hpdIrq)return;}
+   else{
+    if(session.selected.pixelKHz&&(!fallbackPixelKHz||session.selected.pixelKHz<fallbackPixelKHz))fallbackPixelKHz=session.selected.pixelKHz;
+    IOLog("B5qDP: link-status lost connected=%u stalled=%u aux=%u aux_ok=%u dpcd202=%02x %02x %02x %02x %02x %02x fallback_below=%u\n",
+     connected,stalled,unsigned(session.aux.error),auxOk,status[0],status[1],status[2],status[3],status[4],status[5],fallbackPixelKHz);
+   }
   }
   if(nowUs()<retryAt)return;
   if(!stop()){retryAt=nowUs()+1000000;return;}
@@ -451,7 +482,7 @@ struct Owner {
     IOLog("B5qDP: fit-mode[%u] %ux%u@%u pclk=%u\n",i,session.modes.values[i].width,session.modes.values[i].height,
      session.modes.values[i].refreshMilliHz(),session.modes.values[i].pixelKHz);
   }
-  const bool trained=discovered&&session.modes.count&&session.train()&&!io.fault;
+  const bool trained=discovered&&session.modes.count&&session.train(fallbackPixelKHz)&&!io.fault;
   if(io.connected()&&session.auxOn){
    uint8_t status[6]{};if(session.aux.dpcd(true,0x202,status,6))memcpy(session.trainStatus,status,6);
   }

@@ -2,6 +2,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 #include "B5qDpCta.h"
 namespace B5qDp {
 struct Mode {
@@ -23,6 +24,17 @@ struct Mode {
 };
 struct Modes {
  static constexpr unsigned capacity=32;Mode values[capacity]{};unsigned count=0;uint8_t extensions=0;
+ void clear(){count=0;extensions=0;memset(static_cast<void*>(values),0,sizeof(values));}
+ // Keep resolution priority, but prefer standard <=60.5Hz timings at
+ // the same resolution. Compare fields, not a refresh-weighted score.
+ static bool prefer(const Mode &a,const Mode &b){
+  const uint64_t areaA=uint64_t(a.width)*a.height,areaB=uint64_t(b.width)*b.height;
+  if(areaA!=areaB)return areaA>areaB;
+  const unsigned hzA=a.refreshMilliHz(),hzB=b.refreshMilliHz();
+  if(a.width==b.width&&a.height==b.height&&(hzA<=60500)!=(hzB<=60500))return hzA<=60500;
+  if(hzA!=hzB)return hzA>hzB;
+  return a.pixelKHz<b.pixelKHz;
+ }
  bool add(const Mode &mode){
   if(!mode.valid())return false;
   for(unsigned i=0;i<count;i++)if(values[i].pixelKHz==mode.pixelKHz&&values[i].width==mode.width&&values[i].height==mode.height&&values[i].hBlank==mode.hBlank&&values[i].vBlank==mode.vBlank)return true;
@@ -47,7 +59,7 @@ struct Modes {
   }return false;
  }
  bool parse(const uint8_t *data,size_t bytes){
-  *this={};static const uint8_t magic[]={0,255,255,255,255,255,255,0};
+  clear();static const uint8_t magic[]={0,255,255,255,255,255,255,0};
   if(!data||bytes<128||bytes%128||bytes>1024)return false;
   for(unsigned i=0;i<8;i++)if(data[i]!=magic[i])return false;
   if(data[18]!=1||data[19]>4||!(data[20]&0x80)||size_t(data[126]+1)*128!=bytes)return false;
@@ -56,9 +68,9 @@ struct Modes {
   for(unsigned at=54;at+18<=126;at+=18)detailed(data+at);
   for(unsigned block=1;block<=extensions;block++){
    const uint8_t *e=data+block*128;if(e[0]!=2)continue;
-   const unsigned dtd=e[2];if(dtd==0)continue;if(dtd<4||dtd>127){*this={};return false;}
+   const unsigned dtd=e[2];if(dtd==0)continue;if(dtd<4||dtd>127){clear();return false;}
    // All CTA datablocks must end before its detailedtiming area.
-   for(unsigned at=4;at<dtd;){const unsigned next=at+1+(e[at]&31);if(next>dtd){*this={};return false;}
+   for(unsigned at=4;at<dtd;){const unsigned next=at+1+(e[at]&31);if(next>dtd){clear();return false;}
     // Only normal Video Data Block entries advertise RGB modes. A VIC in
     // the YCbCr420-only extended block cannot be offered by this RGB driver.
     if((e[at]>>5)==2)for(unsigned i=at+1;i<next;i++)advertisedVic(e[i]&127);
@@ -68,10 +80,11 @@ struct Modes {
   }
   return count!=0;
  }
- const Mode *best(unsigned lanes,unsigned maxRate)const{
-  const Mode *result=nullptr;uint64_t score=0;
+ const Mode *best(unsigned lanes,unsigned maxRate,uint32_t belowPixelKHz=0,uint32_t excluded=0)const{
+  const Mode *result=nullptr;
   for(unsigned i=0;i<count;i++){const auto &m=values[i];if(!m.fits(lanes,maxRate))continue;
-   const uint64_t current=uint64_t(m.width)*m.height*1000+m.refreshMilliHz();if(current>score){result=&m;score=current;}}
+   if((excluded&(1u<<i))||(belowPixelKHz&&m.pixelKHz>=belowPixelKHz))continue;
+   if(!result||prefer(m,*result))result=&m;}
   return result;
  }
  // 64-byte row alignment and 4KiB slot alignment; both scanout buffers

@@ -119,6 +119,10 @@ class Release:
             raise ValueError('Keep at most one valid prior plugin CDHash')
         if not prior:raise ValueError('Plugin update requires --prior-plugin-package or --keep-prior-plugin-cdhash for first-boot compatibility')
         self.prior_plugin_cdhashes=prior
+        if getattr(self.args,'reuse_metal_overlay',None):
+            sys.path.insert(0,str(ROOT/'UniXNU-b5q/scripts'))
+            from b5q_display import validate_overlay
+            validate_overlay(ROOT/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree',ROOT/self.args.reuse_metal_overlay)
         self.command('staged-whitespace','git','diff','--cached','--check')
 
     def commit(self):
@@ -131,7 +135,7 @@ class Release:
 
     def dispatch(self,commit):
         inputs=dict(reuse_runtime_run='46309736254',reuse_runtime_commit='d8dca65ab071d20dc0de33c8a8962a278f373de2',
-            native_payload_only='true',reuse_firmware='true'if self.args.reuse_firmware_run is not None else'false',build_metal_overlay='true')
+            native_payload_only='true',reuse_firmware='true'if self.args.reuse_firmware_run is not None else'false',build_metal_overlay='false'if self.args.reuse_metal_overlay else'true')
         if self.args.reuse_kernel_run:inputs['reuse_kernel_run']=str(self.args.reuse_kernel_run)
         self.api('/actions/workflows/'+self.workflow+'/dispatches',dict(ref='main',inputs=inputs))
         save(self.work/'dispatch.json',dict(commit=commit,inputs=inputs))
@@ -246,7 +250,8 @@ class Release:
         if not(self.work/'esp.img').exists():self.stage('verify-and-package-ESP',lambda:self.command('package-ESP',sys.executable,
             ROOT/'UniXNU-b5q/scripts/rebuild-b5q-native-payload.py','package-return',ci,self.work,fd,
             *([ROOT/self.args.reuse_loader_ci]if self.args.reuse_loader_ci else []),
-            *[arg for value in self.prior_plugin_cdhashes for arg in ('--keep-prior-plugin-cdhash',value)]))
+            *[arg for value in self.prior_plugin_cdhashes for arg in ('--keep-prior-plugin-cdhash',value)],
+            *(['--reuse-metal-overlay',ROOT/self.args.reuse_metal_overlay]if self.args.reuse_metal_overlay else [])))
         if self.args.reuse_firmware_run is None and not(self.work/'boot.img').exists():self.stage('package-boot',lambda:self.command('package-boot',sys.executable,
             ROOT/'scripts/b5q-install/package-usb-dma-boot.py','--fd',fd,'--esp',self.work/'esp.img',
             '--baseline',ROOT/'artifacts/b5q-boot-memory-v8/boot.img','--out',self.work,'--physical-esp',
@@ -283,6 +288,7 @@ def main():
     p.add_argument('--reuse-kernel-run',type=int,help='Reuse an already completed kernel for a frontend-only correction')
     p.add_argument('--keep-prior-plugin-cdhash',action='append',default=[])
     p.add_argument('--prior-plugin-package',help='Verified previous package.json; retain only its current plugin, never its older transitions')
+    p.add_argument('--reuse-metal-overlay',help='Reuse an existing validated GPUBundle and pair its trust without recompiling Metal')
     p.add_argument('--reuse-loader-ci',help='Reuse a verified standalone loader paired with the selected firmware run')
     p.add_argument('--reuse-firmware-run',type=int,help='Reuse a digest-verified FD from a run with identical firmware inputs')
     args=p.parse_args();release=Release(args)

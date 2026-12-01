@@ -19,6 +19,20 @@ int main(){uint8_t e[256]={0};const uint8_t header[]={0,255,255,255,255,255,255,
  e[126]=1;checksum(e);e[128]=2;e[129]=3;e[130]=4;memcpy(e+132,fullhd,18);checksum(e+128);assert(m.parse(e,256)&&m.count==1);
  e[130]=3;checksum(e+128);assert(!m.parse(e,256));e[130]=8;e[132]=0x1f;checksum(e+128);assert(!m.parse(e,256));e[130]=4;e[132]=0;checksum(e+128);
  assert(!m.parse(e,128)&&!m.parse(nullptr,256));
+ // EDID ordering must not choose 165Hz over a standard refresh at the
+ // same resolution. Keep high refresh available when it is the only mode.
+ B5qDp::Mode standard{148500,1920,1080,280,45,88,44,4,5,true,true},fast=standard;fast.pixelKHz=408375;
+ B5qDp::Modes policy;assert(policy.add(fast)&&policy.add(standard));
+ assert(policy.best(4,20)->pixelKHz==148500);
+ B5qDp::Mode limit=standard;limit.pixelKHz=149737; // 60.499Hz
+ assert(policy.add(limit)&&policy.best(4,20)->pixelKHz==limit.pixelKHz);
+ B5qDp::Mode above=standard;above.pixelKHz=149740; // >60.5Hz
+ assert(policy.add(above)&&policy.best(4,20)->pixelKHz==limit.pixelKHz);
+ assert(policy.best(4,20,149737)->pixelKHz==148500&&!policy.best(4,20,148500));
+ assert(policy.best(4,20,0,1u<<2)->pixelKHz==148500);
+ policy.clear();assert(!policy.count&&!policy.extensions);for(const auto &mode:policy.values)assert(!mode.pixelKHz&&!mode.width&&!mode.hPositive);
+ assert(policy.add(fast)&&policy.best(4,20)->pixelKHz==fast.pixelKHz);
+ assert(policy.advertisedVic(97)&&policy.best(4,20)->width==3840); // resolution priority
  std::mt19937 rng(0x8550);for(unsigned trial=0;trial<100000;trial++){uint8_t bytes[1024];for(auto &b:bytes)b=uint8_t(rng());B5qDp::Modes f;bool ok=f.parse(bytes,rng()%1025);if(ok)for(unsigned i=0;i<f.count;i++)assert(f.values[i].valid());}
  puts("PASS productionDPmodes:128checksumfaults/alltruncations/CTAoverrun/1080p60DTDandbandwidth/100000randomEDIDbounds ASanUBSan");}
 '''

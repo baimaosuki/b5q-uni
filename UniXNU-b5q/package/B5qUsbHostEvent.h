@@ -9,6 +9,12 @@ struct Event {
     uint32_t status, control;
     unsigned completion, type, slot, endpoint, cycle;
 };
+// xHCI 4.6.9: Stop Endpoint may normally retire a transfer with Stopped
+// or Stopped - Length Invalid. Keep genuine downstream failures visible.
+inline bool hubTransferFailure(const Event &event){
+ return event.type==32u&&event.slot>=2u&&event.completion!=1u&&event.completion!=26u&&event.completion!=27u;
+}
+
 
 struct Interrupter {uint32_t iman,erstsz;uint64_t erst,erdp;};
 

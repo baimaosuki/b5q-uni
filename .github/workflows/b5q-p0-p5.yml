@@ -278,6 +278,10 @@ jobs:
           else
             ./unixnu build kernel runtime --device ../UniXNU-b5q --os "$OS_PROFILE" --data-ramdisk "$B5Q_DATA_SEED" 2>&1 | tee "$RUNNER_TEMP/b5q-kernel-console.log"
           fi
+      - name: Reject kernel stack probes and oversized Iris entry frame
+        if: success()
+        run: |
+          python3 UniXNU-b5q/scripts/b5q_peripherals.py --stack-root UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree/build --llvm "$(brew --prefix llvm)/bin"
       - name: Build native APFS group and updated standalone loader
         if: ${{ success() && !inputs.native_payload_only }}
         env:

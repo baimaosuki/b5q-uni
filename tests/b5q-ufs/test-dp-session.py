@@ -100,6 +100,21 @@ struct Io {
  }
 };
 int main(){unsigned cases=0;
+ {Io io;Session<Io>s(io);for(unsigned i=0;i<512;i++)assert(s.stop());
+  assert(io.traces.empty()&&io.regs.empty()&&!io.starts&&!io.finishes&&!io.now);cases++;}
+ {Io io;Session<Io>s(io);assert(s.discover(4,false));
+  s.modes.clear();assert(s.modes.advertisedVic(16));Mode fast=s.modes.values[0];fast.pixelKHz=408375;
+  assert(s.modes.add(fast)&&s.train()&&s.selected.pixelKHz==148500);
+  assert(s.stop());const auto traceCount=io.traces.size();for(unsigned i=0;i<512;i++)assert(s.stop());
+  assert(io.traces.size()==traceCount);cases++;}
+ {Io io;Session<Io>s(io);assert(s.discover(4,false)&&s.train());
+  const unsigned firstClock=s.selected.pixelKHz;assert(firstClock==594000);
+  assert(s.stop()&&s.discover(4,false)&&s.train(firstClock));
+  assert(s.selected.pixelKHz<firstClock&&s.selected.width==1920&&s.stop());cases++;}
+ {Io io;Session<Io>s(io);assert(s.discover(4,false));
+  const unsigned starts=io.starts;assert(!s.train(148500)&&s.error==LinkError::Training&&!s.trained);
+  assert(io.trainedRates.empty()&&io.starts>=starts&&!s.auxOn);cases++;}
+
  for(unsigned route:{2,4})for(bool reverse:{false,true}){
   Io io;Session<Io> s(io);assert(s.discover(route,reverse)&&s.auxOn&&s.modes.count==2&&s.edidBytes==256);
   assert(io.power==0xa1&&s.sinkPowered);

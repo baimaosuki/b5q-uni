@@ -265,7 +265,8 @@ public:
     media=replace(media,'        m->used = false;',
         '        bool retained=false;for(const Slot &slot:m->in)retained|=slot.mapped;for(const Slot &slot:m->out)retained|=slot.mapped;\n        m->failed=retained;m->used=retained;','quarantine failed mapping with its prepared descriptor and lease')
 
-    media=replace(media,'        memset(m, 0, sizeof *m);','        *m = Media{};','reset nontrivial lease owners through normal destruction')
+    media=replace(media,'        memset(m, 0, sizeof *m);',
+        '        for(auto &slot:m->in)slot.lookupLease.reset();\n        for(auto &slot:m->out)slot.lookupLease.reset();\n        memset(static_cast<void *>(m),0,sizeof *m);','release empty-table leases and reset in place without a Media stack temporary')
     signature='int iris_media_qbuf(unsigned device, uint32_t session, void *v4l2_buffer, IOMemoryDescriptor *memory)'
     media=replace(media,signature,signature.replace('iris_media_qbuf','b5q_iris_media_qbuf').replace('IOMemoryDescriptor *memory)','IOMemoryDescriptor *memory,const B5qLookupLease &lease)'),'pass ownership to actual map')
     media=replace(media,'                        slot.mapped = true;','                        slot.lookupLease=lease;\n                        slot.mapped = true;','mapped slot retains lookup until DeviceRelease')

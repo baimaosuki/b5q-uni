@@ -43,6 +43,7 @@ h=r'''
 #include <map>
 #include <utility>
 #include <random>
+#include <cstring>
 #include "B5qDpDpu.h"
 using u32=uint32_t;
 #define BIT(n) (1u<<(n))
@@ -62,6 +63,8 @@ bool test_bit(unsigned n,const unsigned long *v){return (*v>>n)&1;}
 struct Io {
  std::map<unsigned,u32> regs;std::vector<std::pair<unsigned,u32>> writes;
  bool dma=true,autoLatch=false,stuckTiming=false,runFrame=false,resetStuck=false;unsigned barriers=0,elapsed=0;
+ std::vector<const char*> failures;
+ void dpuDiagnostic(const char *step,const B5qDp::Dpu &d){assert(d.active&&d.savedCount);failures.push_back(step);}
  u32 read(unsigned off){assert(!(off&3)&&off<0x84000);
   if(off>=0x16000&&off<0x1c000&&(off&0xfff)==0x30&&!resetStuck){regs[off]=0;regs[off-0x18]=0;}
   if(off==0x3526c&&stuckTiming)return 1;
@@ -150,12 +153,25 @@ int main(){using namespace B5qDp;unsigned cases=0,rejected=0;std::mt19937 rng(0x
   assert(plan.make(r,mode,0xc0000000,uint64_t(width)*4*1080,width*4)&&plan.apply(actual));
   actual.runFrame=true;assert(plan.start(actual));actual.runFrame=false;actual.elapsed=0;
   actual.stuckTiming=true;const unsigned saved=plan.savedCount;
-  assert(!plan.quiesce(actual)&&plan.active&&plan.savedCount==saved&&actual.elapsed==80000);
-  actual.stuckTiming=false;assert(!plan.quiesce(actual)&&plan.active&&plan.savedCount==saved&&actual.elapsed==160000);
+  const auto stoppedAt=actual.writes.size();
+  assert(!plan.quiesce(actual)&&plan.active&&plan.started&&plan.savedCount==saved&&actual.elapsed==80000);
+  assert(actual.writes.size()==stoppedAt+1&&actual.writes.back()==std::make_pair(0x35000u,0u));
+  assert(!strcmp(actual.failures.back(),"intf-idle"));
+  // No VSYNC and no flush completion: only the exclusive CTL reset may
+  // clear this condition. A reset timeout must retain every saved word.
+  actual.stuckTiming=false;actual.resetStuck=true;
+  assert(!plan.quiesce(actual)&&plan.active&&plan.started&&plan.savedCount==saved&&actual.elapsed==82000);
+  assert(!strcmp(actual.failures.back(),"ctl-reset"));
   std::vector<std::pair<unsigned,u32>> old;
   for(unsigned i=0;i<plan.savedCount;i++)old.emplace_back(plan.saved[i].offset,plan.saved[i].value);
-  actual.autoLatch=true;assert(plan.quiesce(actual)&&!plan.active&&!plan.prepared&&!plan.savedCount);
+  actual.resetStuck=false;actual.autoLatch=false;const auto restoreAt=actual.writes.size();
+  assert(actual.read(r.ctlBase[r.ctl]+0x18)&plan.flush);
+  assert(plan.quiesce(actual)&&!plan.active&&!plan.prepared&&!plan.started&&!plan.pending&&!plan.savedCount);
+  assert(actual.writes[restoreAt]==std::make_pair(0x35000u,0u));
+  for(unsigned i=0;i<old.size();i++)assert(actual.writes[actual.writes.size()-1-i]==old[i]);
   for(auto [off,value]:old)assert(actual.read(off)==value);
+  for(auto [off,value]:before.regs)assert(actual.read(off)==value); // retained primary DSI state
+  actual.autoLatch=true;
   auto writes=actual.writes.size();assert(plan.quiesce(actual)&&actual.writes.size()==writes);
   DpuResources reusable;reusable.inspect([&](unsigned off){return actual.read(off);});assert(reusable.choose(width));
   assert(reusable.ctl==r.ctl&&reusable.lm[0]==r.lm[0]&&reusable.pipe[0]==r.pipe[0]);
@@ -172,13 +188,31 @@ int main(){using namespace B5qDp;unsigned cases=0,rejected=0;std::mt19937 rng(0x
   assert(plan.latched(actual)&&plan.quiesce(actual));
   assert(plan.make(reusable,mode,0xc0000000,uint64_t(width)*4*1080,width*4)&&plan.apply(actual));
   actual.regs[0x3526c]=0;assert(!plan.start(actual)&&plan.active&&plan.started);assert(plan.quiesce(actual));
-  // Physical latch only clears while INTF timing is running. A stop-first
-  // quiesce would leave CTL_FLUSH permanently set and fail this case.
+  // Stop a running source even when VSYNC subsequently vanishes and
+  // CTL_FLUSH never latches. Reset, then restore, permits same-resource reuse.
   assert(plan.make(reusable,mode,0xc0000000,uint64_t(width)*4*1080,width*4)&&plan.apply(actual));
   actual.runFrame=true;assert(plan.start(actual));unsigned stopBegin=actual.elapsed;
+  actual.runFrame=false;actual.autoLatch=false;actual.regs[r.ctlBase[r.ctl]+0x18]=plan.flush;
   assert(plan.quiesce(actual)&&actual.elapsed==stopBegin&&!plan.active);
   actual.runFrame=false;
   cases++;
+ }
+ // Optional failure hook is bounded during a persistent timeout. No
+ // restore or unrelated-bank write is allowed before reset completion.
+ {Io io;DpuResources r;assert(r.choose(1920));Dpu d;
+  Mode m{148500,1920,1080,280,45,88,44,4,5,true,true};
+  assert(d.make(r,m,0xc0000000,1920*1080*4,1920*4)&&d.apply(io));
+  io.resetStuck=true;const unsigned saved=d.savedCount;
+  for(unsigned i=0;i<256;i++)assert(!d.quiesce(io)&&d.savedCount==saved&&d.active);
+  assert(io.failures.size()==6);for(const char *step:io.failures)assert(!strcmp(step,"ctl-reset"));
+  io.resetStuck=false;assert(d.quiesce(io));
+ }
+ // Reinitialization must restore resource sentinels, small-field defaults,
+ // and every saved entry in place, including after failed validation.
+ {Dpu d;d.saved[159]={123,456};d.stopFailures=99;d.pending=true;
+  DpuResources invalid;Mode m;assert(!d.make(invalid,m,0,0,0));
+  assert(d.resources.ctl==DpuResources::ctls&&d.resources.lm[0]==DpuResources::mixers);
+  assert(!d.saved[159].offset&&!d.saved[159].value&&!d.savedCount&&!d.stopFailures&&!d.pending);
  }
  // Original CTL flush tables are deliberately different from fetch bits.
  assert(Dpu::pipeFlush[8]==13&&Dpu::mixerFlush[4]==10);

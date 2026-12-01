@@ -66,6 +66,7 @@ struct Bluetooth {
     uint8_t address[6];
     bool resources,powered,gated,clocked,serial_irq,wake_irq,service,initializing,loopback;
     uint8_t loop_rx[16];unsigned loop_length;
+    uint8_t transmit[2048]; // single transport worker scratch, never on its kernel stack
 } bt;
 B5qBtH4Tap h4Tap;
 char loadedNvm[96]{};uint32_t loadedNvmBytes=0,disconnIbsLogged=0;
@@ -488,7 +489,7 @@ void worker(void *,wait_result_t) {
                 if(active&&bt.log>=2)b5q_bt_h4_tap_reset_streams(&h4Tap);
                 qbt_set_service(bt.core,active);bt.service=active;closeAt=active?0:nowNs(nullptr)+500000000ULL;
             }
-            uint8_t tx[2048];size_t room=qbt_transmit_capacity(bt.core);
+            auto &tx=bt.transmit;size_t room=qbt_transmit_capacity(bt.core);
             if(room>sizeof(tx))room=sizeof(tx);
             if(room){uint32_t n=qbt_transport_tx_take(tx,(uint32_t)room);if(n){
                 int sent=qbt_transmit(bt.core,tx,n);

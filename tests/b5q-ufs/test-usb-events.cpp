@@ -6,6 +6,12 @@
 #include <vector>
 int main(){
  using namespace B5qUsbHostEvent;
+ {Event e{};e.type=32;e.slot=2;
+  for(unsigned cc:{1u,26u,27u}){e.completion=cc;assert(!hubTransferFailure(e));}
+  for(unsigned cc:{4u,6u,22u}){e.completion=cc;assert(hubTransferFailure(e));}
+  e.slot=1;assert(!hubTransferFailure(e));e.slot=2;e.type=33;assert(!hubTransferFailure(e));
+ }
+
  std::map<uint64_t,uint64_t> ram;const uint64_t table=0x1000,ring=0x2000;
  ram[table]=ring;ram[table+8]=16;
  for(unsigned i=0;i<16;i++){

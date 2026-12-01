@@ -1495,7 +1495,7 @@ void hostStats() {
           B5qUsbHostEvent::latest(ir.erst&~63ULL,ir.erstsz,ir.erdp,16,
             [](uint64_t pa,uint64_t &value){return dmaRead64(pa,value);},
             [&hubFailure](unsigned,unsigned,const B5qUsbHostEvent::Event &event){
-              if(event.type==32u&&event.slot>=2u&&event.completion!=1u)hubFailure=true;
+              if(B5qUsbHostEvent::hubTransferFailure(event))hubFailure=true;
             });
           if(hubFailure&&__atomic_fetch_add(&hubDumps,1u,__ATOMIC_RELAXED)<16u)dmaDiagnostics("hub-transfer-failed");
         }

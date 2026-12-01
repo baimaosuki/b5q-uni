@@ -77,8 +77,37 @@ def flags(sdk, include, header, package, tree, xnu, have_idle=False):
     return result
 
 
+def check_kernel_stack(target, llvm):
+    """Reject stack probes and bound the emitted iris_media_open frame."""
+    import re
+    target=Path(target);llvm=Path(llvm)
+    undefined=subprocess.check_output([str(llvm/'llvm-nm'),'-u',str(target)],text=True)
+    if re.search(r'___chkstk_darwin(?:_probe)?\b',undefined):
+        raise ValueError(str(target)+': kernel stack probe reference')
+    if target.name!='IrisMedia.o':return dict(stack_probes=False)
+    code=subprocess.check_output([str(llvm/'llvm-objdump'),'-d','--no-show-raw-insn',str(target)],text=True)
+    found=re.search(r'^([0-9a-f]+) <__Z15iris_media_openjPj>:\n(.*?)(?=^\s*$|^[0-9a-f]+ <|\Z)',code,re.M|re.S)
+    if not found:raise ValueError('iris_media_open is missing from '+str(target))
+    # Sum immediate downward SP adjustments in the entry prologue before the
+    # first call. Reject register/dynamic allocation rather than guessing it.
+    frame=0;seen=False
+    for line in found[2].splitlines():
+        instruction=re.sub(r'^\s*[0-9a-f]+:\s*','',line).split(';',1)[0].strip()
+        if re.match(r'bl(?:r|raa|rab)?\b',instruction):break
+        if re.match(r'sub\s+sp,',instruction):
+            m=re.fullmatch(r'sub\s+sp,\s*sp,\s*#(0x[0-9a-f]+|[0-9]+)(?:,\s*lsl\s*#(0x[0-9a-f]+|[0-9]+))?',instruction)
+            if not m:raise ValueError('Unbounded iris_media_open stack adjustment: '+instruction)
+            frame+=int(m[1],0)<<(int(m[2],0)if m[2]else 0);seen=True
+        for m in re.finditer(r'\[sp,\s*#-(0x[0-9a-f]+|[0-9]+)\]!',instruction):
+            frame+=int(m[1],0);seen=True
+    if not seen or frame>=1024:raise ValueError('iris_media_open frame must be <1024 bytes, got '+str(frame))
+    return dict(stack_probes=False,iris_media_open_frame_bytes=frame)
+
+
 def compile_object(cxx, cflags, source, target, llvm):
     options = list(cflags)
+    stack_guard=source.name=='IrisMedia.cpp' or source.name.startswith('B5qDp')
+    if stack_guard:options+=['-Wframe-larger-than=1023','-Werror=frame-larger-than']
     if source.name == 'B5qProcTop.c':
         # Use the pinned source MAC/startup ABI, never an SDK approximation.
         xnu = next(Path(options[i + 1]).parent for i, v in enumerate(options[:-1])
@@ -93,6 +122,7 @@ def compile_object(cxx, cflags, source, target, llvm):
     command = [str(cxx), *options, '-c', str(source), '-o', str(target)]
     target.with_suffix('.command.json').write_text(json.dumps(command, indent=2) + '\n')
     subprocess.run(command, check=True)
+    if stack_guard:check_kernel_stack(target,llvm)
     if source.name in ['NativeHidInput.cpp', 'ThermalLevel.cpp', 'QcomDwc3.cpp','B5qUfs.cpp','NativeRamBlock.cpp','B5qDpDisplay.cpp']:
         late = target.with_suffix('.late.o')
         subprocess.run([str(llvm / 'llvm-objcopy'), '--remove-section=__DATA,__mod_init_func',
@@ -162,3 +192,15 @@ def full_build(tree, package, out, scripts):
         'objects': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in objects},
     }, indent=2) + '\n')
     return objects
+
+
+if __name__=='__main__':
+    import argparse
+    parser=argparse.ArgumentParser(description='Inspect actual Iris/DP kernel stack safety')
+    parser.add_argument('--stack-root',type=Path,required=True)
+    parser.add_argument('--llvm',type=Path,required=True)
+    args=parser.parse_args()
+    objects=[p for p in args.stack_root.rglob('*.o')if p.name=='IrisMedia.o' or p.name.startswith('B5qDp')]
+    if not any(p.name=='IrisMedia.o'for p in objects) or not any(p.name.startswith('B5qDp')for p in objects):
+        raise SystemExit('Required actual IrisMedia/DP objects missing')
+    for path in objects:print('PASS kernel-stack',path.name,check_kernel_stack(path,args.llvm))

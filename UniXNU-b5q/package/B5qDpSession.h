@@ -71,6 +71,8 @@ template<class Io>struct Session {
   return true;
  }
  bool stop(){
+  if(!clocksOwned&&!auxClocksOwned&&!linkClocksOwned&&!phyLinkOwned&&
+     !linkRegistersOwned&&!rateOwned&&!auxOn&&!sinkPowered&&!trained&&!streaming)return true;
   bool powerOk=true,clockOk=true;
   if(linkRegistersOwned){trace("stop-controller");controller.stop();linkRegistersOwned=false;}
   if(sinkPowered){trace("stop-sink-power");if(io.connected())powerOk=sinkPower(false);sinkPowered=false;}
@@ -105,7 +107,7 @@ template<class Io>struct Session {
  bool discover(unsigned routeLanes,bool flipped){
   discoverStep=0;haveAuxFailRegs=false;for(auto &byte:dpcd)byte=0;
   if(!stop()){error=LinkError::Clock;return false;}
-  modes={};caps={};edidBytes=0;attempts=0;error=LinkError::None;trainError=TrainError::None;reverse=flipped;
+  modes.clear();caps={};edidBytes=0;attempts=0;error=LinkError::None;trainError=TrainError::None;reverse=flipped;
   if(!io.connected())return fail(LinkError::Detached);
   if(routeLanes!=2&&routeLanes!=4)return fail(LinkError::Caps);
   trace("clock-aux");discoverStep=1;clocksOwned=auxClocksOwned=true;if(!clock.aux())return fail(LinkError::Clock);
@@ -124,7 +126,7 @@ template<class Io>struct Session {
   discoverStep=6;edidBytes=blocks*128;if(!modes.parse(edid,edidBytes))return fail(LinkError::Edid);
   return true;
  }
- bool train(){
+ bool train(uint32_t belowPixelKHz=0){
   trace("phy-train");
   if(!auxOn||!modes.count)return fail(LinkError::Caps);
   if(!io.connected())return fail(LinkError::Detached);
@@ -132,13 +134,9 @@ template<class Io>struct Session {
   // slow/disconnected sink cannot multiply the bound by 32 advertised modes.
   deadline=io.nowUs()+5000000;uint32_t tried=0;TrainIo adapter{*this};
   for(unsigned n=0;n<modes.count;n++){
-   unsigned best=modes.count;uint64_t score=0;
-   for(unsigned i=0;i<modes.count;i++)if(!(tried&(1u<<i))){
-    const auto &m=modes.values[i];if(m.width>5120||!m.fits(caps.lanes,caps.rate))continue;
-    const uint64_t rank=uint64_t(m.width)*m.height*1000+m.refreshMilliHz();
-    if(rank>score){best=i;score=rank;}
-   }
-   if(best==modes.count)break;tried|=1u<<best;
+   const Mode *candidate=modes.best(caps.lanes,caps.rate,belowPixelKHz,tried);
+   if(!candidate)break;const unsigned best=unsigned(candidate-modes.values);tried|=1u<<best;
+   if(candidate->width>5120)continue;
    Training<TrainIo> training(adapter);const bool ok=training.run(caps,modes.values[best]);
    attempts+=training.attempts;trainError=training.error;
    lastRate=training.rate;lastLanes=training.lanes;clockLast=clock.last;

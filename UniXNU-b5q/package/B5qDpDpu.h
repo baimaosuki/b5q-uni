@@ -6,16 +6,22 @@
 #include "B5qDpDpuResources.h"
 #include "B5qDpPlane.h"
 #include "B5qDpTiming.h"
+#include <string.h>
 namespace B5qDp {
 struct Dpu {
  DpuResources resources{};Plane planes[2]{};Mode mode{};
  uint32_t flush=0,fetch=0,pendingFrame=0;bool prepared=false,active=false,started=false,pending=false;
  struct Saved {uint32_t offset,value;};Saved saved[160]{};unsigned savedCount=0;
+ unsigned stopFailures=0;
  static constexpr unsigned pipeFlush[DpuResources::pipes]={0,1,2,18,11,12,24,25,13,14};
  static constexpr unsigned mixerFlush[DpuResources::mixers]={6,7,8,9,10,20};
  bool make(const DpuResources &r,const Mode &m,uint64_t address,uint64_t bytes,unsigned stride){
   if(active)return false;
-  *this={};
+  // No aggregate Dpu temporary on the kernel stack (saved[] alone is
+  // 1280 bytes). Preserve DpuResources' nonzero unselected sentinels.
+  resources={};mode={};for(auto &plane:planes)plane={};
+  memset(saved,0,sizeof(saved));savedCount=stopFailures=0;
+  flush=fetch=pendingFrame=0;prepared=active=started=pending=false;
   if(!m.valid()||m.width>5120||r.dpBusy||r.ctl>=r.ctls||r.usedCtl[r.ctl]||
      r.count!=(m.width>2560?2u:1u))return false;
   unsigned x=0;
@@ -104,30 +110,33 @@ struct Dpu {
  }
  // Native owner stops presentation/IRQ callbacks first, but retains the
  // DMA allocation and these mappings until this function returns true.
+ template<class T>static auto diagnostic(T &io,const char *step,const Dpu &d,int)->decltype(io.dpuDiagnostic(step,d),void()){io.dpuDiagnostic(step,d);}
+ template<class T>static void diagnostic(T &,const char *,const Dpu &,long){}
+ template<class Io>bool stopFailed(Io &io,const char *step){
+  const unsigned n=++stopFailures;if(n<=4||!(n%128))diagnostic(io,step,*this,0);return false;
+ }
  template<class Io>bool quiesce(Io &io){
   if(!active)return true;
   const auto &r=resources;const uint32_t ctl=r.ctlBase[r.ctl];
-  if(!started){
-   // Samsung sde_hw_ctl_reset_control: an unstarted INTF has no VSYNC
-   // to consume FLUSH. Reset only our exclusively claimed CTL, and wait
-   // for the hardware reset completion before restoring prior state.
-   io.write(ctl+0x30,1);io.barrier();bool reset=false;
-   for(unsigned us=0;us<2000;us+=20){
-    if(!(io.read(ctl+0x30)&1)){reset=true;break;}io.delay(20);
+  if(started){
+   // Samsung sde_encoder_phys_vid_disable stops timing before checking
+   // sde_hw_intf_v1_get_status (INTF_STATUS bit0). Do not wait for a
+   // CTL_FLUSH latch: a lost link may never produce another VSYNC.
+   io.write(0x35000,0);io.barrier();bool idle=false;
+   for(unsigned us=0;us<80000;us+=100){
+    if(!(io.read(0x3526c)&1)){idle=true;break;}io.delay(100);
    }
-   if(!reset)return false;
-   while(savedCount){const auto v=saved[--savedCount];io.write(v.offset,v.value);}
-   io.barrier();active=prepared=started=pending=false;return true;
+   if(!idle)return stopFailed(io,"intf-idle");
   }
-  bool idle=false;
+  // sde_hw_ctl_reset_control / poll_reset_status: reset only the CTL
+  // exclusively claimed in apply(), never the active DSI CTL/LM/pipe.
+  // The same reset handles both unstarted setup and loss of VSYNC.
   io.write(ctl+0xfc,0);io.write(ctl+0xf4,0);io.write(ctl+0xe4,0);
-  if(r.count==2)io.write(ctl+0x100,1u<<(r.lm[0]/2));
-  io.write(ctl+0x110,1);io.write(ctl+0x18,flush);io.barrier();idle=false;
-  for(unsigned us=0;us<80000;us+=100){if(!(io.read(ctl+0x18)&flush)){idle=true;break;}io.delay(100);}
-  if(!idle)return false;
-  io.write(0x35000,0);io.barrier();idle=false;
-  for(unsigned us=0;us<80000;us+=100){if(!(io.read(0x3526c)&1)){idle=true;break;}io.delay(100);}
-  if(!idle)return false;
+  io.write(ctl+0x30,1);io.barrier();bool reset=false;
+  for(unsigned us=0;us<2000;us+=20){
+   if(!(io.read(ctl+0x30)&1)){reset=true;break;}io.delay(20);
+  }
+  if(!reset)return stopFailed(io,"ctl-reset");
   while(savedCount){const auto v=saved[--savedCount];io.write(v.offset,v.value);}
   io.barrier();active=prepared=started=pending=false;return true;
  }
