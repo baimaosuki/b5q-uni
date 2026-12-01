@@ -328,7 +328,7 @@ jobs:
             if [[ "$BUILD_METAL_OVERLAY" == 'true' ]]; then
               overlay=(--metal-overlay UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/metal-overlay)
             fi
-            python3 UniXNU-b5q/scripts/rebuild-b5q-native-payload.py --unixnu UniXNU --device UniXNU-b5q --font-source font-reference --source UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/native-template "${overlay[@]}" 2>&1 | tee "$RUNNER_TEMP/b5q-payload-console.log"
+            python3 UniXNU-b5q/scripts/rebuild-b5q-native-payload.py --unixnu UniXNU --device UniXNU-b5q --font-source font-reference --source UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/native-template ${overlay[@]+"${overlay[@]}"} 2>&1 | tee "$RUNNER_TEMP/b5q-payload-console.log"
           else
             python3 UniXNU-b5q/scripts/build-b5q-payload.py --unixnu UniXNU --device UniXNU-b5q --font-source font-reference --data-ramdisk "$B5Q_DATA_SEED" --apfs-container UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/native-system --reuse-addon 2>&1 | tee "$RUNNER_TEMP/b5q-payload-console.log"
           fi

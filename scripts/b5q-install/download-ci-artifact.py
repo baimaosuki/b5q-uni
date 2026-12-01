@@ -3,6 +3,7 @@
 import argparse,hashlib,json,os,stat,subprocess,tempfile,time,urllib.request,urllib.error,urllib.parse,zipfile
 from pathlib import Path
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run',type=int,required=True);p.add_argument('--out',type=Path,required=True)
+p.add_argument('--kernel-only',action='store_true',help='Return a successfully linked kernel even when later packaging failed')
 p.add_argument('--esp-only',action='store_true',help='Stage build returns one ESP containing kernel/addon/seed; verify kernel from its actual FAT bytes')
 a=p.parse_args()
 repo='baimaosuki/b5q-uni';token=os.environ.get('GH_TOKEN') or (Path.home()/'.config/gh/token').read_text().strip()
@@ -36,8 +37,14 @@ with tempfile.TemporaryDirectory(prefix='b5q-artifact-') as tmp:
    if attempt==2:raise
    print('Retrying artifact download; verification remains required',flush=True);time.sleep(2)
  with zipfile.ZipFile(archive) as z:
-  members=z.infolist();manifests=[v for v in members if Path(v.filename).name=='package.manifest.json'];assert len(manifests)==1
-  prefix=Path(manifests[0].filename).parent;dest=a.out.resolve();dest.mkdir(parents=True,exist_ok=False)
+  members=z.infolist()
+  if a.kernel_only:
+   kernel_meta,=[v for v in members if v.filename.endswith('/kernel/kernel.json')]
+   prefix=Path(kernel_meta.filename).parent.parent
+  else:
+   manifests=[v for v in members if Path(v.filename).name=='package.manifest.json'];assert len(manifests)==1
+   prefix=Path(manifests[0].filename).parent
+  dest=a.out.resolve();dest.mkdir(parents=True,exist_ok=False)
   files={}
   for member in members:
    if member.is_dir():continue
@@ -48,8 +55,13 @@ with tempfile.TemporaryDirectory(prefix='b5q-artifact-') as tmp:
    with z.open(member) as source,target.open('wb') as output:
     while block:=source.read(1024*1024):output.write(block)
    files[rel.as_posix()]={'bytes':target.stat().st_size,'sha256':sha(target)}
- manifest=json.loads((dest/'package.manifest.json').read_text())
- if a.esp_only:
+ manifest=json.loads((dest/'package.manifest.json').read_text())if (dest/'package.manifest.json').is_file()else {}
+ if a.kernel_only:
+  kernel=json.loads((dest/'kernel/kernel.json').read_text())
+  assert kernel['mapping_complete']and not kernel['missing']and not kernel['allow_missing']and kernel['stub_symbol']is None
+  assert files['kernel/kernel.macho']['sha256']==kernel['candidate_sha256']
+  assert files['kernel/kernel.macho']['bytes']==kernel['candidate_bytes']
+ elif a.esp_only:
   metadata=json.loads((dest/'batch2-package.json').read_text())
   assert files['esp.img']==metadata['esp']
   kernel=Path(tmp)/'readback-kernel'
@@ -65,4 +77,4 @@ with tempfile.TemporaryDirectory(prefix='b5q-artifact-') as tmp:
   for name,rel in [('kernel.macho','kernel/kernel.macho'),('payload.img','payload/payload.img')]:assert files[rel]==manifest['outputs'][name],name
  index={'run':str(a.run),'commit':info['head_sha'],'artifact':{'id':artifact['id'],'archive_sha256':digest,'github_digest_verified':bool(expected)},'files':files}
  (dest/'transfer-index.json').write_text(json.dumps(index,indent=2)+'\n')
- print(json.dumps({'run':a.run,'artifact_id':artifact['id'],'files':len(files),'outputs':manifest['outputs'],'directory':str(dest)},indent=2))
+ print(json.dumps({'run':a.run,'artifact_id':artifact['id'],'files':len(files),'outputs':manifest.get('outputs',{}),'directory':str(dest)},indent=2))

@@ -255,3 +255,9 @@ with tempfile.TemporaryDirectory(prefix='release-reuse-overlay-')as td:
  assert seen[0]['inputs']['build_metal_overlay']=='false'
  assert seen[0]['inputs']['native_payload_only']=='true' and 'reuse_kernel_run' not in seen[0]['inputs']
  print('PASS kernel-only dispatch reuses installed Metal without skipping the new kernel or payload')
+
+# Bash with nounset must accept the no-overlay kernel-only branch.
+for selected in (False,True):
+ script='set -eu; overlay=(); '+('overlay=(--metal-overlay qualified); 'if selected else '')+'set -- ${overlay[@]+"${overlay[@]}"}; printf "%s" "$#"'
+ assert subprocess.check_output(['bash','-c',script],text=True)==('2'if selected else'0')
+print('PASS nounset shell handles both empty and selected Metal overlay arguments')

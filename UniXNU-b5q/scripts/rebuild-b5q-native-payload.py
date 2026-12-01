@@ -157,7 +157,7 @@ def stage_kernel(source,work):
     print('Reused completed kernel and target objects; kernel inputs unchanged')
 
 
-def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_metal_overlay=None):
+def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_metal_overlay=None,payload_template_ci=None):
     import concurrent.futures,re
     R=Path(__file__).resolve().parents[2];W=Path(work).resolve()
     OLD=R/'artifacts/b5q-mainline-release';BASE=R/'artifacts/b5q-mainline-ci-46309736254'
@@ -177,18 +177,36 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
     assert transfer['commit']==expected['head_sha'] and str(transfer['run'])==str(expected['id'])
     assert transfer['artifact']['github_digest_verified']
     for n,row in transfer['files'].items():assert rec(ci/n)==row,n
-    manifest=json.loads((ci/'package.manifest.json').read_text())
+    payload_source=ci
+    if payload_template_ci is not None:
+        payload_source=Path(payload_template_ci).resolve()
+        source_transfer=json.loads((payload_source/'transfer-index.json').read_text())
+        assert source_transfer['artifact']['github_digest_verified']
+        for name in ['package.manifest.json','payload/payload.img','payload/payload.json',
+                     *[p.relative_to(payload_source).as_posix()for p in (payload_source/'native-system').glob('*.json')]]:
+            assert rec(payload_source/name)==source_transfer['files'][name],name
+        # A failed shell wrapper must never hide a compiler/stack-gate error.
+        jobs=json.loads((W/'ci-jobs.json').read_text())
+        steps=[step for job in jobs for step in job.get('steps',[])]
+        for name in ['Build full-component XNU','Reject kernel stack probes and oversized Iris entry frame']:
+            assert any(step['name']==name and step['conclusion']=='success'for step in steps)
+        assert [step['name']for step in steps if step['conclusion']=='failure']==['Build actual RAM payload and package manifest']
+    manifest=json.loads((payload_source/'package.manifest.json').read_text())
     assert manifest['storage']==json.loads((BASE/'package.manifest.json').read_text())['storage']
     build=manifest['runtime_build']
     assert not build['runtime_rebuilt'] and not build['system_rebuilt']
-    if not build['kernel_recompiled']:
-        reuse=build['kernel_reuse'];assert reuse and reuse['kernel_sha256']==sha(ci/'kernel/kernel.macho')
-        known=R/'artifacts/b5q-dynamic-video-release/ci'
-        original=json.loads((known/'transfer-index.json').read_text())
-        assert reuse['source_commit']==original['commit'] and str(reuse['source_run'])==str(original['run'])
-        assert sha(known/'kernel/kernel.macho')==reuse['kernel_sha256']
-    assert manifest['runtime_build']['reuse']['source_run']==46309736254
-    for n,rel in [('kernel.macho','kernel/kernel.macho'),('payload.img','payload/payload.img')]:assert rec(ci/rel)==manifest['outputs'][n]
+    if payload_template_ci is None:
+        if not build['kernel_recompiled']:
+            reuse=build['kernel_reuse'];assert reuse and reuse['kernel_sha256']==sha(ci/'kernel/kernel.macho')
+            known=R/'artifacts/b5q-dynamic-video-release/ci'
+            original=json.loads((known/'transfer-index.json').read_text())
+            assert reuse['source_commit']==original['commit'] and str(reuse['source_run'])==str(original['run'])
+            assert sha(known/'kernel/kernel.macho')==reuse['kernel_sha256']
+        for n,rel in [('kernel.macho','kernel/kernel.macho'),('payload.img','payload/payload.img')]:assert rec(ci/rel)==manifest['outputs'][n]
+    else:
+        candidate=json.loads((ci/'kernel/kernel.json').read_text())
+        assert rec(ci/'kernel/kernel.macho')==dict(bytes=candidate['candidate_bytes'],sha256=candidate['candidate_sha256'])
+    assert build['reuse']['source_run']==46309736254
     km=json.loads((ci/'kernel/kernel.json').read_text())
     assert km['mapping_complete'] and km['missing']=={} and not km['allow_missing'] and km['stub_symbol']is None
     raw=(ci/'kernel/kernel.macho').read_bytes()
@@ -224,7 +242,7 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
         recorded=[h for n,h in media['sources'].items()if Path(n).name==name]
         assert recorded==[sha(generated/group/name)],name
     # Metadata is reused for provenance only; no System/Data image is recreated.
-    native=ci/'native-system';layout=json.loads((native/'disk.json').read_text())
+    native=payload_source/'native-system';layout=json.loads((native/'disk.json').read_text())
     roles={n:layout[n]['uuid'].lower()for n in ('system','data','preboot','vm','update','hardware','xart')}
     for p in native.glob('*.json'):assert sha(p)==sha(BASE/'native-system'/p.name),p.name
     board=tomllib.loads((R/'UniXNU-b5q/board.toml').read_text());line=' '.join(board['payload']['kernel_args']);assert len(line.encode())<1023
@@ -258,14 +276,27 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
     # Validate the returned archive/source relationship, even though its inputs are unchanged.
     load('returned_gpu_proof',OLD/'full-gpu-proof.py').verify(ci,W)
     fs=load('native_esp_files',R/'scripts/b5q-install/package-usb-dma-esp.py')
-    report=json.loads((ci/'payload/payload.json').read_text());assert report['panic_screen'] and report['kernel_args']==line
+    report=json.loads((payload_source/'payload/payload.json').read_text());assert report['panic_screen'] and report['kernel_args']==line
     with tempfile.TemporaryDirectory(prefix='esp-only-',dir=W)as td:
-        t=Path(td);fat=ci/'payload/payload.img'
+        t=Path(td);fat=payload_source/'payload/payload.img'
         if ramdisk.packed(fat):raw_fat=t/'payload.fat';ramdisk.decode(fat,raw_fat);fat=raw_fat
         run('fsck.fat','-n',fat)
         stage=t/'files';fs.members(fat,stage);boot=stage/'EFI/UniXNU';assets=boot/'Payloads'
         for n,key in [('kernel.macho','payload_kernel_sha256'),('kernel.macho.adt','adt_sha256'),('kernel.macho.trustcache','trust_cache_sha256'),('scratch-data.img','data_ramdisk_sha256')]:assert sha(assets/n)==report[key],n
         assert (assets/'scratch-data.img').read_bytes()==struct.pack('<8sIIQQ',b'DBRDISK1',1,4096,layout['bytes'],0)
+        if payload_template_ci is not None:
+            # Reuse only the payload template's immutable assets. Apply the
+            # official panic-screen and POST seal to the returned new kernel.
+            shutil.copyfile(ci/'kernel/kernel.macho',assets/'kernel.macho')
+            env=dict(os.environ,UNIXNU_XNU_ARCH='arm64e',UNIXNU_IOS_VERSION='27.0',UNIXNU_XNU_TARGET='macosx',
+                UNIXNU_IPSW_BUILD='26C5035r',UNIXNU_UEFI=str(R/'sources/reference-uefi-sheng'),
+                PATH=str(R/'tools/llvm21/usr/lib/llvm-21/bin')+':'+os.environ['PATH'],
+                LD_LIBRARY_PATH=str(R/'tools/llvm21/usr/lib/x86_64-linux-gnu'),PYTHONPATH=str(R/'UniXNU/scripts'))
+            run(sys.executable,R/'UniXNU-b5q/scripts/patch-xnu-entry-probe.py',assets/'kernel.macho','--no-reset','--panic-screen',env=env)
+            run(sys.executable,R/'UniXNU/scripts/seal-source-crypto-kernel.py',assets/'kernel.macho','--kernel-args',line,env=env)
+            adt=assets/'kernel.macho.adt';adt.write_bytes(fixups(adt.read_bytes(),board['payload']['text_fixups'],board['payload']['adt'],board['adt']))
+            menu=boot/'unixnu.toml';menu.write_text(menu_args(menu.read_text(),line))
+
         chosen=fs.adt_nodes((assets/'kernel.macho.adt').read_bytes())['/chosen'][2]
         for n in ('boot-uuid','apfs-preboot-uuid'):assert chosen[n].rstrip(b'\0').decode().lower()==roles['system']
         assert roles['system']in chosen['root-matching'].decode().lower()
@@ -295,6 +326,13 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
         sealed=t/'seal-verify' ;shutil.copyfile(assets/'kernel.macho',sealed)
         run(sys.executable,R/'UniXNU/scripts/seal-source-crypto-kernel.py',sealed,'--kernel-args',line,env=dict(os.environ,UNIXNU_XNU_ARCH='arm64e',UNIXNU_IOS_VERSION='27.0',UNIXNU_XNU_TARGET='macosx'))
         assert sha(sealed)==sha(assets/'kernel.macho')
+        if payload_template_ci is not None:
+            local_payload=W/'payload.img'
+            shutil.copyfile(fat,local_payload)
+            for member in ('kernel.macho','kernel.macho.crypto-hmac.json','kernel.macho.adt','kernel.macho.trustcache'):
+                run('mcopy','-o','-i',local_payload,assets/member,'::/EFI/UniXNU/Payloads/'+member)
+            run('mcopy','-o','-i',local_payload,boot/'unixnu.toml','::/EFI/UniXNU/unixnu.toml')
+            fat=local_payload
         commands=[
           ('linked-PAC','check-stage-linked-PAC.py',['--kernel',assets/'kernel.macho','--out',W/'linked-PAC.json']),
           ('actual-map-cache','check-returned-cache.py',['--ci',ci,'--out',W/'actual-map-cache.json']),
@@ -336,7 +374,7 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
     result=dict(passed=True,status='HOST_VERIFIED_PENDING_HARDWARE',ci_run=expected['id'],commit=expected['head_sha'],esp=rec(esp),members=members,
         fixups=board['payload']['text_fixups'],kernel_args_bytes=len(line.encode()),linked_boot_policy_verified=True,backlight_source_identity_verified=True,
         GPUBundle=str(plugin),GPUBundle_cdhashes=overlay_report['cdhashes'],GPUBundle_transition_cdhashes=overlay_report.get('kept_prior_plugin_cdhashes',[]),GPUBundle_trust=overlay_report,GPUBundle_rebuilt=reuse_metal_overlay is None,firmware_rebuilt=any(j['name']=='b5q UEFI source build' and j['conclusion']=='success' for j in json.loads((W/'ci-jobs.json').read_text())),firmware=rec(fd),loader=rec(loader),loader_source=loader_source,runtime_rebuilt=False,system_Data_rebuilt=False,system_partition_written=False,GPT_written=False,
-        native_UUID_preserved=True,hardware_verified=False)
+        native_UUID_preserved=True,hardware_verified=False,payload_built_locally=payload_template_ci is not None,CI_conclusion=expected['conclusion'])
     (W/'package.json').write_text(json.dumps(result,indent=2)+'\n');print('PASS ESP-only package',esp,flush=True)
 
 
@@ -348,6 +386,7 @@ if __name__=='__main__':
         p.add_argument('ci');p.add_argument('work');p.add_argument('fd');p.add_argument('loader_ci',nargs='?')
         p.add_argument('--keep-prior-plugin-cdhash',action='append',default=[])
         p.add_argument('--reuse-metal-overlay',type=Path)
+        p.add_argument('--payload-template-ci',type=Path,help='Finish local payload from a verified template after successful kernel/stack CI steps')
         a=p.parse_args(sys.argv[2:])
-        package_return(a.ci,a.work,a.fd,a.loader_ci,a.keep_prior_plugin_cdhash,a.reuse_metal_overlay)
+        package_return(a.ci,a.work,a.fd,a.loader_ci,a.keep_prior_plugin_cdhash,a.reuse_metal_overlay,a.payload_template_ci)
     else:main()
