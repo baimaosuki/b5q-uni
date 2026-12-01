@@ -227,6 +227,9 @@ def build_overlay():
     device = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(device/'scripts'))
     from b5q_codesign import inspect_code_directories
+    # A kernel reuse must run the same board source preparation as a fresh
+    # kernel build before comparing the existing addon identity.
+    prepare(tree)
     if not runtime_reusable(tree, a.addon):
         raise ValueError('Installed addon does not match the baseline Metal source')
     if out.exists():

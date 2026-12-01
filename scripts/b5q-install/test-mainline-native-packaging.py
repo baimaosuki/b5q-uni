@@ -105,6 +105,18 @@ import hashlib,subprocess,sys
 sys.path.insert(0,str(R/'UniXNU-b5q/scripts'))
 from b5q_display import pair_overlay_trust as pair_overlay,validate_overlay
 from b5q_display import overlay_frontend,runtime_source_id
+from b5q_display import prepare as prepare_display,runtime_reusable
+with tempfile.TemporaryDirectory(prefix='overlay-baseline-',dir=W)as td:
+ t=Path(td);tree=R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree'
+ (t/'scripts').mkdir();(t/'scripts/addon-add-dir.py').write_bytes((tree/'scripts/addon-add-dir.py').read_bytes())
+ for name in ('AdrenoMetal','GopFramebuffer'):
+  destination=t/'drivers'/name;destination.parent.mkdir(parents=True,exist_ok=True)
+  subprocess.run(['git','clone','--quiet','--shared',str(tree/'drivers'/name),str(destination)],check=True)
+ prepare_display(t)
+ addon=R/'artifacts/b5q-mainline-ci-46309736254/runtime/media-addon.bin'
+ assert runtime_reusable(t,addon)
+ first=runtime_source_id(t);prepare_display(t);assert runtime_source_id(t)==first
+ print('PASS clean reused Metal source reaches installed addon identity through idempotent production preparation')
 with tempfile.TemporaryDirectory(prefix='overlay-git-root-',dir=W)as td:
  t=Path(td);tree=t/'source';component=tree/'drivers/AdrenoMetal';component.mkdir(parents=True)
  (component/'frontend.mm').write_text('before\n')
