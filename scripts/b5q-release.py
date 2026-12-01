@@ -7,6 +7,7 @@ upstream identity checks. No per-review source audit or parallel release tool.
 import argparse
 from datetime import datetime,timezone
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -54,8 +55,16 @@ class Release:
             data=json.dumps(data).encode()if data is not None else None,
             method='POST'if data is not None else 'GET')
         if data is not None:req.add_header('Content-Type','application/json')
-        with urllib.request.urlopen(req,timeout=45)as f:
-            return json.load(f)if f.status not in (201,204)else None
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(req,timeout=45)as f:
+                    return json.load(f)if f.status not in (201,204)else None
+            except (urllib.error.URLError,http.client.IncompleteRead,TimeoutError) as error:
+                # A GET can be repeated safely. Never repeat a dispatch POST
+                # whose response was lost, because it may already be accepted.
+                if data is not None or attempt==3:raise
+                if isinstance(error,urllib.error.HTTPError) and error.code<500:raise
+                time.sleep(2**attempt)
 
     def stage(self,name,callback):
         print('START',name,flush=True);start=time.monotonic();row={'name':name,'passed':False}
