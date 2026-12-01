@@ -4,6 +4,13 @@
 #include <cstdio>
 #include <cstring>
 int main() {
+    // Hot-unplug Source/OTG -> AC Sink: modeE must leave boost before
+    // normal sinkCharge can enable mode5. Preserve high protection bits.
+    {ChargeIo x;x.reg[0][0xb7]=0xae;
+     assert(B5qMax77705::otg(x,false,[](unsigned){}));assert(x.reg[0][0xb7]==0xa4);
+     assert(B5qMax77705::sinkCharge(x,false,p)&&p.eligible&&x.reg[0][0xb7]==0xa5);
+     assert((x.reg[0][0xb7]&0xf0)==0xa0);
+    }
     using namespace B5qFuelGauge;
     for(unsigned raw=0;raw<=65535;raw++) {
         const uint32_t expected=(raw&0xfff)*78125u/1000000+

@@ -1705,9 +1705,9 @@ void roleThread(void *, wait_result_t) {
         if(dpEnabled&&!b5q_dp_link_stop()){
             // Keep the combo lanes and existing controller intact until
             // DP has actually stopped clocks/scanout. A detached cable
-            // still drops our VBUS source immediately.
+            // or a negotiated Sink role still drops our VBUS source immediately.
             B5qMax77705::Cable current;
-            if(!b5q_usb_cable_state(&current)||!current.attached())b5q_usb_otg(false);
+            if(!b5q_usb_cable_state(&current)||!current.attached()||current.power()==1)b5q_usb_otg(false);
             IOLog("B5qDP: combo transition deferred: previous link still owned\n");
             IOSleep(100);continue;
         }

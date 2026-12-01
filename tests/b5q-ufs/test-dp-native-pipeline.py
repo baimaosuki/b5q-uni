@@ -124,3 +124,33 @@ with tempfile.TemporaryDirectory(prefix='b5q-dp-pipeline-')as td:
  t=Path(td);(t/'test.cpp').write_text(h+body+test)
  subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-Wno-missing-field-initializers','-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(R/'UniXNU-b5q/package'),str(t/'test.cpp'),'-o',str(t/'test')],check=True)
  subprocess.run([str(t/'test')],check=True)
+
+# The production ABI helpers must consume the default surface exactly once
+# across failure rollback, stop and free.
+builder=(R/'UniXNU-b5q/scripts/build-b5q-gop-27.py').read_text()
+a=builder.index(' bool installDefaultSurface(');b=builder.index(' void installBootDimensions(',a)
+methods=builder[a:b].replace("{D['surface_root']}",'64').replace('{{','{').replace('}}','}')
+fixture=r'''
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <cstdio>
+constexpr unsigned kLegacyDefaultSurface=16,kIODirectionInOut=3;
+struct IOMemoryDescriptor{unsigned prepared=0,completed=0;void complete(unsigned){assert(prepared>completed);completed++;}}memory;
+struct OSObject{unsigned releases=0;void release(){releases++;}}object,root;
+bool refuse=false;
+OSObject *native_legacy_default_surface_create(OSObject *r,uint32_t w,uint32_t h){assert(r==&root&&w==1920&&h==1080);if(refuse)return nullptr;memory.prepared++;return &object;}
+IOMemoryDescriptor *native_legacy_surface_descriptor(OSObject *s){assert(s==&object);return &memory;}
+struct Family {unsigned char bytes[128]{};METHODS};
+int main(){Family f;OSObject *r=&root;memcpy(f.bytes+64,&r,8);
+ refuse=true;assert(!f.installDefaultSurface(1920,1080));f.releaseDefaultSurface();assert(!memory.completed);
+ refuse=false;assert(f.installDefaultSurface(1920,1080));assert(f.installDefaultSurface(1920,1080));assert(memory.prepared==1);
+ f.releaseDefaultSurface();f.releaseDefaultSurface();assert(memory.completed==1&&object.releases==1);
+ assert(f.installDefaultSurface(1920,1080));f.releaseDefaultSurface();assert(memory.prepared==2&&memory.completed==2&&object.releases==2);
+ puts("PASS production default-surface install/rollback/stop/free idempotence; balanced wire/complete");
+}
+'''.replace('METHODS',methods)
+with tempfile.TemporaryDirectory(prefix='dp-surface-lifetime-')as td:
+ t=Path(td);(t/'test.cpp').write_text(fixture)
+ subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-fsanitize=address,undefined',str(t/'test.cpp'),'-o',str(t/'test')],check=True)
+ subprocess.run([t/'test'],check=True)

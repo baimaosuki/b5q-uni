@@ -178,4 +178,5 @@ int main(void)
   outside[126]=0xb0200000;
   assert(!UsbDmaCoverage(&result.Diagnostics,first,last-first,NULL,0,(UINT8*)outside,64));
   puts("PASS USB actual0x88ba04000+6GiB every4KiB WB-IS, 1GiB/2MiB/4KiB mappings, unmapped holes, held table pool, optional ADT and final-map retry");
+ return 0;
 }

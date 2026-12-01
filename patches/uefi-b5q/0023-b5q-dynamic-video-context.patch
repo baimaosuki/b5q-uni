@@ -1,0 +1,141 @@
+diff --git a/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/MediaDma.c b/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/MediaDma.c
+index d6d7cba..7fc52ae 100644
+--- a/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/MediaDma.c
++++ b/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe/MediaDma.c
+@@ -3,6 +3,7 @@
+ #include <Library/BaseMemoryLib.h>
+ #include <Library/CacheMaintenanceLib.h>
+ #include <Library/DebugLib.h>
++#include <Library/IoLib.h>
+ #include <Library/MemoryAllocationLib.h>
+ #include <Library/UefiBootServicesTableLib.h>
+ #include "../../Include/B5qMediaDma.h"
+@@ -32,31 +33,30 @@ STATIC EFI_STATUS PrepareDomain(B5Q_MEDIA_DMA_RESULT *R)
+  Protocol->Init(&Hal);
+  if(!Hal||!Hal->Create||!Hal->Delete||!Hal->Attach||!Hal->Configure||!Hal->FlushDomain)return EFI_COMPROMISED_DATA;
+  const BOOLEAN Audio=R->Kind==B5Q_MEDIA_AUDIO;
+- // Runtime FDT high bank: [0x8c0000000,0xa00000000). Keep audio low.
+- EFI_PHYSICAL_ADDRESS Base=Audio?0xffffffffULL:0x9ffffffffULL;
+- UINTN Pages=(UINTN)((R->PoolBytes+0x200000)/EFI_PAGE_SIZE);
+- Status=gBS->AllocatePages(AllocateMaxAddress,EfiReservedMemoryType,Pages,&Base);
+- if(EFI_ERROR(Status))return Status;
+- UINT64 Aligned=ALIGN_VALUE(Base,0x200000);
+- const UINT64 Minimum=Audio?0x80000000ULL:0x8c0000000ULL;
+- const UINT64 Limit=Audio?0x100000000ULL:0xa00000000ULL;
+- if(!B5qDmaRangeAllowed(Base,Pages*EFI_PAGE_SIZE)||Base<Minimum||Aligned>Limit-R->PoolBytes){gBS->FreePages(Base,Pages);return EFI_UNSUPPORTED;}
+- UINTN Head=(UINTN)((Aligned-Base)/EFI_PAGE_SIZE),Tail=Pages-Head-(UINTN)(R->PoolBytes/EFI_PAGE_SIZE);
+- if(Head)gBS->FreePages(Base,Head);
+- if(Tail)gBS->FreePages(Aligned+R->PoolBytes,Tail);
+- R->PoolBase=Aligned;
++ if(Audio) {
++  EFI_PHYSICAL_ADDRESS Base=0xffffffffULL;
++  UINTN Pages=(UINTN)((R->PoolBytes+0x200000)/EFI_PAGE_SIZE);
++  Status=gBS->AllocatePages(AllocateMaxAddress,EfiReservedMemoryType,Pages,&Base);
++  if(EFI_ERROR(Status))return Status;
++  UINT64 Aligned=ALIGN_VALUE(Base,0x200000);
++  if(!B5qDmaRangeAllowed(Base,Pages*EFI_PAGE_SIZE)||Base<0x80000000ULL||Aligned>0x100000000ULL-R->PoolBytes){gBS->FreePages(Base,Pages);return EFI_UNSUPPORTED;}
++  UINTN Head=(UINTN)((Aligned-Base)/EFI_PAGE_SIZE),Tail=Pages-Head-(UINTN)(R->PoolBytes/EFI_PAGE_SIZE);
++  if(Head)gBS->FreePages(Base,Head);
++  if(Tail)gBS->FreePages(Aligned+R->PoolBytes,Tail);
++  R->PoolBase=Aligned;
++ }
+  EFI_PHYSICAL_ADDRESS Table=0xffffffffULL;
+- Status=gBS->AllocatePages(AllocateMaxAddress,EfiReservedMemoryType,32,&Table);
++ Status=gBS->AllocatePages(AllocateMaxAddress,EfiReservedMemoryType,Audio?32:1,&Table);
+  if(EFI_ERROR(Status))goto Fail;
+- if(!B5qDmaRangeAllowed(Table,32*EFI_PAGE_SIZE)){gBS->FreePages(Table,32);Status=EFI_UNSUPPORTED;goto Fail;}
+- R->TableBase=Table;R->TableBytes=32*EFI_PAGE_SIZE;
++ if(!B5qDmaRangeAllowed(Table,(Audio?32:1)*EFI_PAGE_SIZE)){gBS->FreePages(Table,Audio?32:1);Status=EFI_UNSUPPORTED;goto Fail;}
++ R->TableBase=Table;R->TableBytes=(Audio?32:1)*EFI_PAGE_SIZE;
+  ZeroMem((VOID*)(UINTN)Table,(UINTN)R->TableBytes);
+- ZeroMem((VOID*)(UINTN)R->PoolBase,(UINTN)R->PoolBytes);
++ if(Audio)ZeroMem((VOID*)(UINTN)R->PoolBase,(UINTN)R->PoolBytes);
+  USB_DMA_TABLES Tables={(VOID*)(UINTN)Table,Table,0,32};
+- R->Map=(Audio?B5qPcieMapPool(&Tables,R->Iova,R->PoolBase,R->PoolBytes):B5qMediaMapPool(&Tables,R->Iova,R->PoolBase,R->PoolBytes))?0:1;
++ R->Map=Audio&&!B5qPcieMapPool(&Tables,R->Iova,R->PoolBase,R->PoolBytes)?1:0;
+  if(R->Map){Status=EFI_COMPROMISED_DATA;goto Fail;}
+- WriteBackDataCacheRange((VOID*)(UINTN)Table,Tables.Used*EFI_PAGE_SIZE);
+- WriteBackDataCacheRange((VOID*)(UINTN)R->PoolBase,(UINTN)R->PoolBytes);
++ WriteBackDataCacheRange((VOID*)(UINTN)Table,Audio?Tables.Used*EFI_PAGE_SIZE:EFI_PAGE_SIZE);
++ if(Audio)WriteBackDataCacheRange((VOID*)(UINTN)R->PoolBase,(UINTN)R->PoolBytes);
+  __asm__ volatile("dsb sy":::"memory");
+  R->Create=Hal->Create(&Domain);
+  if(R->Create||!Domain){Status=EFI_DEVICE_ERROR;goto Fail;}
+@@ -70,7 +70,38 @@ STATIC EFI_STATUS PrepareDomain(B5Q_MEDIA_DMA_RESULT *R)
+  if(R->Attach[0]){Status=EFI_DEVICE_ERROR;goto Fail;}
+  {UINT32 Flush=Hal->FlushDomain(Domain);DEBUG((DEBUG_ERROR,"B5Q-MEDIADMA: kind=%u attach=0 flush=%x\n",R->Kind,Flush));if(Flush){Status=EFI_DEVICE_ERROR;goto Fail;}}
+  R->Attach[1]=Hal->Attach(Domain,Client,Audio?0x0300000e:0x03000005,0);
+- if(!R->Attach[1]){UINT32 Flush=Hal->FlushDomain(Domain);DEBUG((DEBUG_ERROR,"B5Q-MEDIADMA: kind=%u attach=1 flush=%x\n",R->Kind,Flush));if(!Flush)return EFI_SUCCESS;}
++ if(!R->Attach[1]){UINT32 Flush=Hal->FlushDomain(Domain);DEBUG((DEBUG_ERROR,"B5Q-MEDIADMA: kind=%u attach=1 flush=%x\n",R->Kind,Flush));if(!Flush){
++   if(Audio)return EFI_SUCCESS;
++   // Immutable b5q HAL disassembly: Domain+0x30 is a list of attachment
++   // nodes {u32 base at0, u32 bank at0xc, next at0x18}. Never scan streams.
++   UINT8 *Node=*(UINT8 **)((UINT8 *)Domain+0x30);UINTN Seen=0;
++   if(!Node){Status=EFI_COMPROMISED_DATA;goto Fail;}
++   R->SmmuBase=*(UINT32 *)Node;R->CbBank=*(UINT32 *)(Node+0xc);
++   for(;Node&&Seen<8;Node=*(UINT8 **)(Node+0x18),Seen++)
++    if(*(UINT32 *)Node!=R->SmmuBase||*(UINT32 *)(Node+0xc)!=R->CbBank){Status=EFI_UNSUPPORTED;goto Fail;}
++   if(Node||R->SmmuBase!=0x15000000ULL){Status=EFI_UNSUPPORTED;goto Fail;}
++   R->Id0=MmioRead32((UINTN)R->SmmuBase+0x20);
++   R->Id1=MmioRead32((UINTN)R->SmmuBase+0x24);
++   R->Id2=MmioRead32((UINTN)R->SmmuBase+0x28);
++   R->CbPages=1U<<(((R->Id1>>28)&7)+1);
++   if((R->Id1>>31)||R->CbBank>=(R->Id1&255)||R->CbBank<((R->Id1>>16)&255)||
++      !(R->Id1&255)||(R->Id1&255)>R->CbPages){Status=EFI_UNSUPPORTED;goto Fail;}
++   const UINTN Cb=(UINTN)R->SmmuBase+(R->CbPages+R->CbBank)*4096;
++   MmioWrite32(Cb,MmioRead32(Cb)&~1U);
++   __asm__ volatile("dsb sy":::"memory");
++   if(MmioRead32(Cb)&1){Status=EFI_DEVICE_ERROR;goto Fail;}
++   // Use mainline ArmSmmu4KContext.c's stage1/stage2-bypass image for
++   // this HAL-owned bank. XNU receives a frozen snapshot, never GR1 MMIO.
++   const UINTN Gr1=(UINTN)R->SmmuBase+4096;
++   if((MmioRead32(Gr1+R->CbBank*4)&0x30000)!=0x10000 ||
++      !(MmioRead32(Gr1+0x800+R->CbBank*4)&1)){Status=EFI_UNSUPPORTED;goto Fail;}
++   MmioWrite32(Gr1+R->CbBank*4,0x1f300);
++   R->Cbar=MmioRead32(Gr1+R->CbBank*4);R->Cba2r=MmioRead32(Gr1+0x800+R->CbBank*4);
++   R->Asid=(UINT32)(MmioRead64(Cb+0x28)>>48);
++   if(R->Cbar!=0x1f300||R->Cba2r!=1||Hal->FlushDomain(Domain)){Status=EFI_DEVICE_ERROR;goto Fail;}
++   DEBUG((DEBUG_ERROR,"B5Q-MEDIADMA: dynamic VIDEO CB=%u pages=%u idr2=%x empty-root=%lx disabled=1\n",R->CbBank,R->CbPages,R->Id2,R->TableBase));
++   return EFI_SUCCESS;
++  }}
+  Status=EFI_DEVICE_ERROR;
+ Fail:
+  // An attachment failure may leave a hardware reference. Preserve its pool
+@@ -89,10 +120,10 @@ STATIC VOID EFIAPI PrepareMedia(UINT32 Kind,B5Q_MEDIA_DMA_RESULT *Out)
+  if(Kind!=B5Q_MEDIA_AUDIO&&Kind!=B5Q_MEDIA_VIDEO){ZeroMem(Out,sizeof(*Out));Out->PrepareStatus=EFI_INVALID_PARAMETER;return;}
+  UINTN Index=Kind-1;B5Q_MEDIA_DMA_RESULT *R=&mResult[Index];
+  if(!mAttempted[Index]) {
+-  mAttempted[Index]=TRUE;R->Version=1;R->Kind=Kind;
++  mAttempted[Index]=TRUE;R->Version=2;R->Kind=Kind;
+   const BOOLEAN Audio=Kind==B5Q_MEDIA_AUDIO;
+   R->Sid[0]=Audio?0x00801001:0x1940;R->Sid[1]=Audio?0x1061:0x1947;
+-  R->Iova=Audio?0xa0000000ULL:0x40000000ULL;R->PoolBytes=Audio?0x200000ULL:0x20000000ULL;
++  R->Iova=Audio?0xa0000000ULL:0x40000000ULL;R->PoolBytes=Audio?0x200000ULL:0;
+   R->Locate=EFI_NOT_STARTED;R->RetentionStatus=EFI_NOT_STARTED;
+   R->Create=R->Configure=R->Attach[0]=R->Attach[1]=R->Map=B5Q_MEDIA_NOT_RUN;
+   R->PrepareStatus=PrepareDomain(R);
+@@ -102,7 +133,7 @@ STATIC VOID EFIAPI PrepareMedia(UINT32 Kind,B5Q_MEDIA_DMA_RESULT *Out)
+  }
+  *Out=*R;
+ }
+-STATIC B5Q_MEDIA_DMA_PROTOCOL mProtocol={1,PrepareMedia};
++STATIC B5Q_MEDIA_DMA_PROTOCOL mProtocol={2,PrepareMedia};
+ EFI_STATUS InstallB5qMediaDma(EFI_HANDLE ImageHandle)
+ {
+  DEBUG((DEBUG_ERROR,"B5Q-DMA: stock-reserved-guard=before-zero ranges=%u\n",(UINT32)(sizeof(mB5qReservedRanges)/sizeof(mB5qReservedRanges[0]))));
+diff --git a/Platforms/Samsung/b5qPkg/Include/B5qMediaDma.h b/Platforms/Samsung/b5qPkg/Include/B5qMediaDma.h
+index 10dcbec..3f04f29 100644
+--- a/Platforms/Samsung/b5qPkg/Include/B5qMediaDma.h
++++ b/Platforms/Samsung/b5qPkg/Include/B5qMediaDma.h
+@@ -11,8 +11,10 @@ typedef struct {
+  UINT64 Locate;
+  UINT32 Create,Configure,Attach[2],Map,Reserved;
+  UINT64 PoolBase,PoolBytes,Iova,TableBase,TableBytes,PrepareStatus,RetentionStatus;
++ UINT64 SmmuBase;
++ UINT32 CbBank,CbPages,Id0,Id1,Id2,Cbar,Cba2r,Asid;
+ } B5Q_MEDIA_DMA_RESULT;
+ typedef VOID(EFIAPI *B5Q_MEDIA_PREPARE)(UINT32 Kind,OUT B5Q_MEDIA_DMA_RESULT *);
+ typedef struct {UINT64 Revision;B5Q_MEDIA_PREPARE Prepare;} B5Q_MEDIA_DMA_PROTOCOL;
+-STATIC_ASSERT(sizeof(B5Q_MEDIA_DMA_RESULT)==104,"Media DMA wire ABI");
++STATIC_ASSERT(sizeof(B5Q_MEDIA_DMA_RESULT)==144,"Media DMA wire ABI");
+ #endif

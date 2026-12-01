@@ -142,17 +142,17 @@ public:
   if(!IOMobileFramebufferLegacy::start(provider))return false;
   IOWorkLoop *loop=getWorkLoop();fenceTimer=IOTimerEventSource::timerEventSource(this,fenceFired);
   if(!loop||!fenceTimer||loop->addEventSource(fenceTimer)!=kIOReturnSuccess){
-   OSSafeReleaseNULL(fenceTimer);IOMobileFramebufferLegacy::stop(provider);return false;
+   OSSafeReleaseNULL(fenceTimer);releaseDefaultSurface();IOMobileFramebufferLegacy::stop(provider);return false;
   }
-  auto *object=OSMetaClass::allocClassWithName("IODisplay");identity=OSDynamicCast(IOService,object);
+  auto *object=OSMetaClass::allocClassWithName("AppleDisplay");identity=OSDynamicCast(IOService,object);
   if(!identity||!identity->init()||!identity->attach(this)){
    OSSafeReleaseNULL(object);identity=nullptr;loop->removeEventSource(fenceTimer);OSSafeReleaseNULL(fenceTimer);
-   IOMobileFramebufferLegacy::stop(provider);return false;
+   releaseDefaultSurface();IOMobileFramebufferLegacy::stop(provider);return false;
   }
   identity->setProperty("IODisplayEDID",config.edid,config.edidBytes);
   identity->setProperty("DisplayVendorID",uint64_t(config.edid[8]<<8|config.edid[9]),32);
   identity->setProperty("DisplayProductID",uint64_t(config.edid[10]|config.edid[11]<<8),32);
-  identity->setName("B5qExternalDisplayIdentity");live=true;
+  identity->setName("B5qExternalDisplayIdentity");identity->registerService();live=true;
   OriginalLegacyStateRequest state={1,0,0,1,1,{}};applyStateRequest(&state,false);
   native_legacy_set_refresh_properties(this);native_legacy_hotplug_notify(this,1);
   IOLog("B5qDP: IOMFB attached %ux%u refresh_mHz=%u\n",config.mode.width,config.mode.height,config.mode.refreshMilliHz());return true;
@@ -175,10 +175,10 @@ public:
   // stop retains the allocation/context until the DMA owner drains it.
   if(live&&!disconnect()){if(!teardownPinned){retain();teardownPinned=true;}IOLog("B5qDP: IOMFB teardown retained\n");return;}
   if(fenceTimer){fenceTimer->cancelTimeout();if(auto *loop=getWorkLoop())loop->removeEventSource(fenceTimer);OSSafeReleaseNULL(fenceTimer);}
-  if(identity){identity->detach(this);OSSafeReleaseNULL(identity);}IOMobileFramebufferLegacy::stop(provider);
+  if(identity){identity->detach(this);OSSafeReleaseNULL(identity);}releaseDefaultSurface();IOMobileFramebufferLegacy::stop(provider);
   if(teardownPinned){teardownPinned=false;release();}
  }
- void free()override{IOMobileFramebufferLegacy::free();}
+ void free()override{releaseDefaultSurface();IOMobileFramebufferLegacy::free();}
  bool isMainDisplay()override{return false;}
  void registerService(IOOptionBits options=0)override{IOService::registerService(options);}
  bool getRefreshAttributes(uint64_t *words,bool fixed)override{

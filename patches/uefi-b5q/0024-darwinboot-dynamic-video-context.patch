@@ -1,0 +1,70 @@
+diff --git a/DarwinBootPkg/Driver/B5qMediaDma.h b/DarwinBootPkg/Driver/B5qMediaDma.h
+index 10dcbec..3f04f29 100644
+--- a/DarwinBootPkg/Driver/B5qMediaDma.h
++++ b/DarwinBootPkg/Driver/B5qMediaDma.h
+@@ -11,8 +11,10 @@ typedef struct {
+  UINT64 Locate;
+  UINT32 Create,Configure,Attach[2],Map,Reserved;
+  UINT64 PoolBase,PoolBytes,Iova,TableBase,TableBytes,PrepareStatus,RetentionStatus;
++ UINT64 SmmuBase;
++ UINT32 CbBank,CbPages,Id0,Id1,Id2,Cbar,Cba2r,Asid;
+ } B5Q_MEDIA_DMA_RESULT;
+ typedef VOID(EFIAPI *B5Q_MEDIA_PREPARE)(UINT32 Kind,OUT B5Q_MEDIA_DMA_RESULT *);
+ typedef struct {UINT64 Revision;B5Q_MEDIA_PREPARE Prepare;} B5Q_MEDIA_DMA_PROTOCOL;
+-STATIC_ASSERT(sizeof(B5Q_MEDIA_DMA_RESULT)==104,"Media DMA wire ABI");
++STATIC_ASSERT(sizeof(B5Q_MEDIA_DMA_RESULT)==144,"Media DMA wire ABI");
+ #endif
+diff --git a/DarwinBootPkg/Driver/B5qMediaDmaLoader.h b/DarwinBootPkg/Driver/B5qMediaDmaLoader.h
+index 126a83f..2bd5499 100644
+--- a/DarwinBootPkg/Driver/B5qMediaDmaLoader.h
++++ b/DarwinBootPkg/Driver/B5qMediaDmaLoader.h
+@@ -72,7 +72,7 @@ STATIC BOOLEAN FindMediaDmaNode(CONST UINT8 *Data,UINTN Size,UINTN *At,UINTN Dep
+ }
+ STATIC VOID GetMediaDmaResult(CONST CHAR8 *Args,UINT32 Kind,UINT32 Features,B5Q_MEDIA_DMA_RESULT *R)
+ {
+- ZeroMem(R,sizeof(*R));R->Version=1;R->Kind=Kind;
++ ZeroMem(R,sizeof(*R));R->Version=2;R->Kind=Kind;
+  const BOOLEAN Audio=Kind==B5Q_MEDIA_AUDIO;
+  R->Sid[0]=Audio?0x00801001:0x1940;R->Sid[1]=Audio?0x1061:0x1947;
+  R->Locate=R->PrepareStatus=R->RetentionStatus=EFI_NOT_STARTED;
+@@ -81,7 +81,7 @@ STATIC VOID GetMediaDmaResult(CONST CHAR8 *Args,UINT32 Kind,UINT32 Features,B5Q_
+  EFI_GUID Guid=B5Q_MEDIA_DMA_PROTOCOL_GUID;B5Q_MEDIA_DMA_PROTOCOL *Protocol=NULL;
+  EFI_STATUS Status=gBS->LocateProtocol(&Guid,NULL,(VOID**)&Protocol);
+  if(!EFI_ERROR(Status)) {
+-  if(Protocol&&Protocol->Revision==1&&Protocol->Prepare){Protocol->Prepare(Kind,R);return;}
++  if(Protocol&&Protocol->Revision==2&&Protocol->Prepare){Protocol->Prepare(Kind,R);return;}
+   Status=EFI_INCOMPATIBLE_VERSION;
+  }
+  R->PrepareStatus=Status;
+@@ -92,18 +92,21 @@ STATIC VOID WriteMediaDmaResult(UINT8 *Tree,CONST B5Q_MEDIA_DMA_ADT *Adt,
+ {
+  B5Q_MEDIA_DMA_RESULT S=*Result;UINT32 Ready=0;
+  CONST BOOLEAN Audio=Kind==B5Q_MEDIA_AUDIO;
+- UINT64 Bytes=Audio?0x200000ULL:0x20000000ULL,Iova=Audio?0xa0000000ULL:0x40000000ULL;
+- if(S.Version==1&&S.Kind==Kind&&!S.Reserved&&!S.Locate&&!S.Create&&!S.Configure&&
++ const BOOLEAN Common=S.Version==2&&S.Kind==Kind&&!S.Reserved&&!S.Locate&&!S.Create&&!S.Configure&&
+     !S.Attach[0]&&!S.Attach[1]&&!S.Map&&!S.PrepareStatus&&
+-    S.Sid[0]==(Audio?0x00801001U:0x1940U)&&S.Sid[1]==(Audio?0x1061U:0x1947U)&&
+-    S.PoolBytes==Bytes&&S.Iova==Iova&&!(S.PoolBase&0x1fffff)&&
+-    S.PoolBase>=0x80000000ULL&&S.PoolBase<=(Audio?0x100000000ULL:0x1000000000ULL)-Bytes&&
+-    S.TableBytes==0x20000&&S.TableBase&&!(S.TableBase&4095)&&S.TableBase<=0x100000000ULL-S.TableBytes&&
+-    (S.TableBase+S.TableBytes<=S.PoolBase||S.TableBase>=S.PoolBase+S.PoolBytes)) {
+-  BOOLEAN Retained=UsbDmaPagesRetained(Map,Size,Stride,S.PoolBase,S.PoolBytes)&&
+-   UsbDmaPagesRetained(Map,Size,Stride,S.TableBase,S.TableBytes);
++    S.Sid[0]==(Audio?0x00801001U:0x1940U)&&S.Sid[1]==(Audio?0x1061U:0x1947U);
++ BOOLEAN Shape=FALSE;
++ if(Audio)Shape=S.PoolBytes==0x200000&&S.Iova==0xa0000000ULL&&!(S.PoolBase&0x1fffff)&&
++    S.PoolBase>=0x80000000ULL&&S.PoolBase<=0x100000000ULL-S.PoolBytes&&S.TableBytes==0x20000;
++ else Shape=!S.PoolBase&&!S.PoolBytes&&S.Iova==0x40000000ULL&&S.TableBytes==4096&&
++    S.SmmuBase==0x15000000ULL&&!(S.Id1>>31)&&S.CbPages==(1U<<(((S.Id1>>28)&7)+1))&&
++    (S.Id1&255)&&S.CbBank<(S.Id1&255)&&S.CbBank>=((S.Id1>>16)&255)&&
++    S.Cbar==0x1f300&&S.Cba2r==1&&S.Asid<=65535;
++ if(Common&&Shape&&S.TableBase&&!(S.TableBase&4095)&&S.TableBase<=0x100000000ULL-S.TableBytes) {
++  BOOLEAN Retained=UsbDmaPagesRetained(Map,Size,Stride,S.TableBase,S.TableBytes)&&
++   (!Audio||UsbDmaPagesRetained(Map,Size,Stride,S.PoolBase,S.PoolBytes));
+   if(Retained&&!HasExclusions)Retained=
+-   (S.PoolBase+S.PoolBytes<=Owned||S.PoolBase>=Owned+OwnedBytes)&&
++   (!Audio||S.PoolBase+S.PoolBytes<=Owned||S.PoolBase>=Owned+OwnedBytes)&&
+    (S.TableBase+S.TableBytes<=Owned||S.TableBase>=Owned+OwnedBytes);
+   S.RetentionStatus=Retained?EFI_SUCCESS:EFI_COMPROMISED_DATA;Ready=Retained?1:0;
+  }

@@ -45,3 +45,20 @@ with tempfile.TemporaryDirectory(prefix='shared-mainline-', dir=W) as td:
              *['-Wl,--wrap=' + n for n in wraps], cc='cc')
 (W / 'shared-mainline-tests.json').write_text(json.dumps(dict(passed=True, hardware_verified=False,
     checks=checks), indent=2) + '\n')
+
+# Exercise the exact Metal format compatibility helper, with support enabled
+# and disabled, preserving every unrelated format.
+import difflib
+patch=(R/'UniXNU-b5q/patches/tools/b5q-sdr-metal-formats.patch').read_text()
+body='\n'.join(l[1:]for l in patch.splitlines()if l.startswith('+')and not l.startswith('+++'))
+a=body.index('static NSUInteger b5qSdrFormat(');b=body.index('static void b5qPixelFormatSetter(',a)
+code='#include <cassert>\n#include <cstdio>\nusing NSUInteger=unsigned long;\n'+body[a:b]+r'''
+int main(){for(unsigned f=0;f<1024;f++){
+ bool xr=f==550||f==552||f==553||f==554||f==555;
+ assert(b5qSdrFormat(f,false)==(xr?80:f));assert(b5qSdrFormat(f,true)==f);
+ }puts("PASS production SDR Metal fallback:XR10 only, capability gate, every unrelated format preserved");}
+'''
+with tempfile.TemporaryDirectory(prefix='metal-sdr-formats-')as td:
+ t=Path(td);(t/'test.cpp').write_text(code)
+ subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror',str(t/'test.cpp'),'-o',str(t/'test')],check=True)
+ subprocess.run([t/'test'],check=True)

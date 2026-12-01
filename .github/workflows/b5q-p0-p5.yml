@@ -37,6 +37,10 @@ on:
         type: boolean
         required: false
         default: false
+      build_metal_overlay:
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -276,16 +280,28 @@ jobs:
           path: font-reference
           sparse-checkout: Silicon/Silicium/SiliciumPkg/Library/FrameBufferSerialPortLib
           persist-credentials: false
+      - name: Relink signed Photos frontend overlay
+        if: ${{ success() && inputs.build_metal_overlay }}
+        run: |
+          set -euo pipefail
+          work=UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos
+          addon=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["gpu_addon"])' "$work/runtime/generated.json")
+          python3 UniXNU-b5q/scripts/b5q_display.py --tree "$work/tree" --addon "$addon" --out "$GITHUB_WORKSPACE/$work/metal-overlay" 2>&1 | tee "$RUNNER_TEMP/b5q-metal-overlay-console.log"
       - name: Build actual RAM payload and package manifest
         if: success()
         id: payload
         env:
           GITHUB_TOKEN: ${{ github.token }}
           NATIVE_PAYLOAD_ONLY: ${{ inputs.native_payload_only }}
+          BUILD_METAL_OVERLAY: ${{ inputs.build_metal_overlay }}
         run: |
           set -euo pipefail
           if [[ "$NATIVE_PAYLOAD_ONLY" == 'true' ]]; then
-            python3 UniXNU-b5q/scripts/rebuild-b5q-native-payload.py --unixnu UniXNU --device UniXNU-b5q --font-source font-reference --source UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/native-template 2>&1 | tee "$RUNNER_TEMP/b5q-payload-console.log"
+            overlay=()
+            if [[ "$BUILD_METAL_OVERLAY" == 'true' ]]; then
+              overlay=(--metal-overlay UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/metal-overlay)
+            fi
+            python3 UniXNU-b5q/scripts/rebuild-b5q-native-payload.py --unixnu UniXNU --device UniXNU-b5q --font-source font-reference --source UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/native-template "${overlay[@]}" 2>&1 | tee "$RUNNER_TEMP/b5q-payload-console.log"
           else
             python3 UniXNU-b5q/scripts/build-b5q-payload.py --unixnu UniXNU --device UniXNU-b5q --font-source font-reference --data-ramdisk "$B5Q_DATA_SEED" --apfs-container UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/native-system --reuse-addon 2>&1 | tee "$RUNNER_TEMP/b5q-payload-console.log"
           fi
@@ -424,6 +440,7 @@ jobs:
             UniXNU/out/b5q/**/payload/payload.json
             UniXNU/out/b5q/**/runtime/data-seed.json
             UniXNU/out/b5q/**/runtime/generated.json
+            UniXNU/out/b5q/**/metal-overlay/**
             UniXNU/out/b5q/**/runtime/*.bin
             UniXNU/out/b5q/**/runtime/*.bundle
             UniXNU/out/b5q/**/runtime/DarwinBoot.efi
@@ -530,6 +547,8 @@ jobs:
           git -C UniXNU/drivers/DarwinBoot apply "$GITHUB_WORKSPACE/patches/uefi-b5q/0020-darwinboot-pcie-64m.patch"
           git -C uefi-b5q apply "$GITHUB_WORKSPACE/patches/uefi-b5q/0021-b5q-reclaim-and-high-video.patch"
           git -C UniXNU/drivers/DarwinBoot apply "$GITHUB_WORKSPACE/patches/uefi-b5q/0022-darwinboot-high-video.patch"
+          git -C uefi-b5q apply "$GITHUB_WORKSPACE/patches/uefi-b5q/0023-b5q-dynamic-video-context.patch"
+          git -C UniXNU/drivers/DarwinBoot apply "$GITHUB_WORKSPACE/patches/uefi-b5q/0024-darwinboot-dynamic-video-context.patch"
           git -C UniXNU apply "$GITHUB_WORKSPACE/patches/uefi-b5q/0006-unixnu-ramdisk-direct-decompress.patch"
           git -C uefi-b5q submodule update --init --depth 1 Binaries
           UNIXNU_UEFI="$GITHUB_WORKSPACE/uefi-b5q" python3 UniXNU-b5q/scripts/check-b5q-uefi.py

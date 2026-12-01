@@ -102,6 +102,8 @@ def selected(obj,name):
     if obj=='ShengQrtr.o':
         return [('AdspProbe.o','clientReceive'if name=='_linkReceive'else'clientState')]if name in ('_linkReceive','_linkState')else[('QcomQrtr.o','_emit'if name=='_send'else'_qcom_qrtr_receive')]
     if obj=='VideoProbe.o':
+        if any(n in name for n in ('TablePages','kitRead','kitWrite','kitBarrier','publishTable','hostAllocate','hostRelease')):
+            return [('IrisMmu.o',''),('Adreno740-ArmSmmu','')]
         if 'fileRead'in name:return [('QcomMdt.o','_qcom_mdt_')]
         if 'ccRead'in name or 'ccWrite'in name:return [('Sm8550VideoCc.o','_sm8550_video_cc_')]
         if 'primary'in name:return [('ArmCpu.o','interrupt')]
@@ -113,6 +115,17 @@ def selected(obj,name):
         if 'sendToGuest'in name:return [('VtHost.o','')]
     if obj=='iris_vpu_buffer.o'and name.startswith('_iris_vpu'):return [('iris_vpu_buffer.o','_iris_vpu')]
     raise AssertionError(('Callback lacks source route',obj,name))
+# The VIDEO dynamic MMU calls the same qualified ArmSmmu kit linked by GPU.
+archive,=baseline.rglob('libAdreno740.a')
+import tempfile
+with tempfile.TemporaryDirectory(prefix='video-kit-pac-') as td:
+    td=Path(td)
+    members=subprocess.check_output(['/usr/lib/llvm-17/bin/llvm-ar','t',str(archive)],text=True).splitlines()
+    for member in members:
+        if not member.startswith(('ArmSmmu4KLive','ArmSmmu4KProgram')):continue
+        obj=td/member;obj.write_bytes(subprocess.check_output(['/usr/lib/llvm-17/bin/llvm-ar','p',str(archive),member]))
+        scan=pac.scan(obj)
+        for call in calls(scan['instructions'],'Adreno740-ArmSmmu',lambda at,s=scan:owner(s,at)):consumers[call['diversity']].append(call)
 contracts=[]
 for path in paths:
     scan=scans[path.name];defined={n for n,_,kind in scan['symbols']if kind&14}

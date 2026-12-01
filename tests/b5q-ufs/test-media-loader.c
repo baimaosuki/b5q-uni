@@ -14,7 +14,7 @@ static unsigned locates,prepares;static bool missing;
 static void prepare(UINT32 kind,B5Q_MEDIA_DMA_RESULT *r) {
     prepares++;assert(kind==1||kind==2);r->PrepareStatus=7;
 }
-static B5Q_MEDIA_DMA_PROTOCOL protocol={1,prepare};
+static B5Q_MEDIA_DMA_PROTOCOL protocol={2,prepare};
 static EFI_STATUS locate(EFI_GUID *guid,void *unused,void **out) {
     assert(guid->Data1==0x061f797d&&!unused&&!*out);locates++;
     if(missing)return 14;*out=&protocol;return 0;
@@ -36,8 +36,8 @@ int main(void) {
     UINT8 tree[1024]={0};UINTN at=8;UINT32 root[2]={1,1};memcpy(tree,root,8);prop(tree,&at,"name","/",2);
     UINT32 chosen[2]={6,0};memcpy(tree+at,chosen,8);at+=8;prop(tree,&at,"name","chosen",7);
     UINT32 features=63;prop(tree,&at,"b5q-feature-mask",&features,4);
-    prop(tree,&at,"b5q-audio-dma-ready",NULL,4);prop(tree,&at,"b5q-audio-dma-state",NULL,104);
-    prop(tree,&at,"b5q-video-dma-ready",NULL,4);prop(tree,&at,"b5q-video-dma-state",NULL,104);
+    prop(tree,&at,"b5q-audio-dma-ready",NULL,4);prop(tree,&at,"b5q-audio-dma-state",NULL,sizeof(B5Q_MEDIA_DMA_RESULT));
+    prop(tree,&at,"b5q-video-dma-ready",NULL,4);prop(tree,&at,"b5q-video-dma-state",NULL,sizeof(B5Q_MEDIA_DMA_RESULT));
     UINTN length=at,cursor=0;B5Q_MEDIA_DMA_ADT adt[2]={{MAX_UINTN,MAX_UINTN},{MAX_UINTN,MAX_UINTN}};
     assert(FindMediaDmaNode(tree,length,&cursor,0,3,adt)&&cursor==length);
     assert(adt[0].Features==63&&adt[1].Features==63);
@@ -60,9 +60,9 @@ int main(void) {
     }
     for(UINT32 kind=1;kind<=2;kind++) {
         const bool audio=kind==1;
-        result=(B5Q_MEDIA_DMA_RESULT){.Version=1,.Kind=kind,.Sid={audio?0x00801001:0x1940,audio?0x1061:0x1947},
-            .PoolBase=audio?0xc0000000ULL:0x960000000ULL,.PoolBytes=audio?0x200000:0x20000000,.Iova=audio?0xa0000000:0x40000000,
-            .TableBase=0xffe00000,.TableBytes=0x20000};
+        result=(B5Q_MEDIA_DMA_RESULT){.Version=2,.Kind=kind,.Sid={audio?0x00801001:0x1940,audio?0x1061:0x1947},
+            .PoolBase=audio?0xc0000000ULL:0,.PoolBytes=audio?0x200000:0,.Iova=audio?0xa0000000:0x40000000,
+            .TableBase=0xffe00000,.TableBytes=audio?0x20000:4096,.SmmuBase=audio?0:0x15000000,.CbBank=7,.CbPages=128,.Id0=1u<<30,.Id1=0x60000050,.Id2=0x1555,.Cbar=0x1f300,.Cba2r=1,.Asid=7};
         EFI_MEMORY_DESCRIPTOR map[2]={{.Type=EfiReservedMemoryType,.PhysicalStart=result.PoolBase,.NumberOfPages=result.PoolBytes/4096},
             {.Type=EfiReservedMemoryType,.PhysicalStart=result.TableBase,.NumberOfPages=32}};
         UINT32 ready=0;
@@ -79,13 +79,13 @@ int main(void) {
             WriteMediaDmaResult(tree,&adt[kind-1],&bad,map,sizeof(map),sizeof(map[0]),0x8c0000000ULL,0x180000000ULL,true,kind);
             memcpy(&ready,tree+adt[kind-1].Ready,4);assert(!ready);
         }
-        for(unsigned n=0;n<2;n++) {
+        for(unsigned n=audio?0:1;n<2;n++) {
             map[n].Type=EfiBootServicesData;
             WriteMediaDmaResult(tree,&adt[kind-1],&result,map,sizeof(map),sizeof(map[0]),0x8c0000000ULL,0x180000000ULL,true,kind);
             memcpy(&ready,tree+adt[kind-1].Ready,4);assert(!ready);map[n].Type=EfiReservedMemoryType;
         }
         WriteMediaDmaResult(tree,&adt[kind-1],&result,map,sizeof(map),sizeof(map[0]),result.PoolBase,result.PoolBytes,false,kind);
-        memcpy(&ready,tree+adt[kind-1].Ready,4);assert(!ready);
+        memcpy(&ready,tree+adt[kind-1].Ready,4);assert(ready==!audio);
     }
     puts("PASS actual media loader:args/HALmissing/incompatible/failures,allADTtruncations,distinctSIDtuples and retained-only ready; USB regression retained");
 }

@@ -74,14 +74,14 @@ with tempfile.TemporaryDirectory(prefix='native-handoff-', dir=W) as td:
     subprocess.run(['mcopy', '-i', str(R / 'artifacts/b5q-review25-3-5-release/esp.img'),
                     '::/EFI/UniXNU/Payloads/kernel.macho.adt', str(adt)], check=True)
     before = adt.read_bytes()
-    updated = payload_tool.fixups(before, board['payload']['text_fixups'], board['payload']['adt'])
+    updated = payload_tool.fixups(before, board['payload']['text_fixups'], board['payload']['adt'], board['adt'])
     old = esp_tool.adt_nodes(before); new = esp_tool.adt_nodes(updated)
     assert old.keys() == new.keys()
     for path in old:
         a, b = old[path][2], new[path][2]
         assert a.keys() == b.keys()
         for name in a:
-            if path == '/chosen' and name in ('darwinboot-memory-outside', 'darwinboot-memory-outside-kept'):
+            if (path == '/chosen' and name in ('darwinboot-memory-outside', 'darwinboot-memory-outside-kept','b5q-video-dma-state','b5q-audio-dma-state')) or (path == '/product' and name in ('artwork-display-gamut','ideal-screen-colorspace')):
                 continue
             assert a[name] == b[name], (path, name)
     chosen = new['/chosen'][2]; config = board['payload']['adt']
@@ -89,7 +89,10 @@ with tempfile.TemporaryDirectory(prefix='native-handoff-', dir=W) as td:
     expected = b''.join(struct.pack('<QQ', *[int(v, 0) for v in row.split(':')])
                         for row in config['owned_memory_outside_reserved'])
     assert chosen['darwinboot-memory-outside-kept'] == expected
-    assert payload_tool.fixups(updated, board['payload']['text_fixups'], config) == updated
+    assert payload_tool.fixups(updated, board['payload']['text_fixups'], config,board['adt']) == updated
+    assert len(new['/chosen'][2]['b5q-video-dma-state'])==144
+    assert new['/product'][2]['artwork-display-gamut']==b'sRGB\0'
+    assert new['/product'][2]['ideal-screen-colorspace']==b'sRGB\0'
     try:
         payload_tool.fixups(before, board['payload']['text_fixups'], board['payload'])
     except KeyError:
@@ -97,3 +100,35 @@ with tempfile.TemporaryDirectory(prefix='native-handoff-', dir=W) as td:
     else:
         raise AssertionError('wrong board nesting accepted')
 print('PASS deployed native ADT: current outside ranges, UUID/GPU preservation and idempotence')
+
+import hashlib,subprocess,sys
+sys.path.insert(0,str(R/'UniXNU-b5q/scripts'))
+from b5q_display import pair_overlay_trust as pair_overlay,validate_overlay
+with tempfile.TemporaryDirectory(prefix='b5q-overlay2535-')as td:
+ t=Path(td);tree=R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree'
+ spec=importlib.util.spec_from_file_location('overlay_addon_codec',R/'UniXNU/scripts/addon-add-dir.py')
+ codec=importlib.util.module_from_spec(spec);spec.loader.exec_module(codec)
+ from b5q_display import runtime_source_id
+ from b5q_codesign import inspect_code_directories
+ import struct,copy
+ addon=R/'artifacts/b5q-review25-3-4-ci-46422736094/runtime/media-addon.bin'
+ name='NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal'
+ binaries=[body for n,mode,body in codec.read(addon)if n.endswith('/'+name)]
+ assert len(binaries)==1
+ exe=t/name;exe.parent.mkdir(parents=True);exe.write_bytes(binaries[0])
+ dirs=inspect_code_directories(exe.read_bytes())
+ report=dict(passed=True,baseline_metal_source_sha256=runtime_source_id(tree),cdhashes=sorted({d['cdhash']for d in dirs}),
+             files={name:dict(bytes=exe.stat().st_size,sha256=hashlib.sha256(exe.read_bytes()).hexdigest())})
+ meta=t/'overlay.json';meta.write_text(json.dumps(report))
+ trust=t/'trust.bundle';module=struct.pack('<I16sI',2,bytes(16),0);trust.write_bytes(struct.pack('<II',1,8)+module)
+ actual=pair_overlay(R/'UniXNU',tree,t,trust)
+ assert actual['appended_cdhashes']==report['cdhashes'] and actual['original_trust_modules_unchanged']
+ once=trust.read_bytes();assert pair_overlay(R/'UniXNU',tree,t,trust)['appended_cdhashes']==[] and trust.read_bytes()==once
+ def reject():
+  try:validate_overlay(tree,t)
+  except ValueError:return
+  raise AssertionError('corrupt overlay accepted')
+ bad=copy.deepcopy(report);bad['files']['../outside']=bad['files'].pop(name);meta.write_text(json.dumps(bad));reject()
+ meta.write_text(json.dumps(report));raw=bytearray(binaries[0]);raw[4096]^=1;exe.write_bytes(raw);reject()
+ bad=copy.deepcopy(report);bad['files'][name]['sha256']=hashlib.sha256(raw).hexdigest();meta.write_text(json.dumps(bad));reject()
+ print('PASS actual signed arm64e plugin trust append/idempotence, path/hash and signed-page corruption rejection')

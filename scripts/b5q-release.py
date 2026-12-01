@@ -104,7 +104,7 @@ class Release:
 
     def dispatch(self,commit):
         inputs=dict(reuse_runtime_run='46309736254',reuse_runtime_commit='d8dca65ab071d20dc0de33c8a8962a278f373de2',
-            native_payload_only='true',reuse_firmware='false')
+            native_payload_only='true',reuse_firmware='false',build_metal_overlay='true')
         self.api('/actions/workflows/'+self.workflow+'/dispatches',dict(ref='main',inputs=inputs))
         save(self.work/'dispatch.json',dict(commit=commit,inputs=inputs))
         for _ in range(36):
@@ -192,6 +192,11 @@ class Release:
             '--standalone-loader',ci/'runtime/DarwinBoot.efi'))
         self.state.update(status='HOST_VERIFIED_PENDING_HARDWARE',passed=True,
             outputs={n:dict(path=str(self.work/n),bytes=(self.work/n).stat().st_size,sha256=sha(self.work/n))for n in ['boot.img','esp.img']})
+        overlay=self.work/'NativeAdrenoMetal.bundle'
+        if not overlay.is_dir():raise ValueError('Paired GPUBundle is missing')
+        executable=overlay/'Contents/MacOS/NativeAdrenoMetal'
+        self.state['GPUBundle']=dict(path=str(overlay),executable_sha256=sha(executable),
+            files={str(p.relative_to(overlay)):dict(bytes=p.stat().st_size,sha256=sha(p)) for p in sorted(overlay.rglob('*')) if p.is_file()})
         save(self.work/'release.json',self.state);print(json.dumps(self.state['outputs'],indent=2),flush=True)
 
     def execute(self):
@@ -211,8 +216,8 @@ class Release:
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('mode',choices=['start','resume'])
     p.add_argument('--config',default='scripts/b5q-release.json');p.add_argument('--review',default='current')
-    p.add_argument('--work-dir',default='artifacts/b5q-dp-media-release');p.add_argument('--scope');p.add_argument('--checks')
-    p.add_argument('--message',default='b5q: fix DP lifecycle, SDR identity and high video memory')
+    p.add_argument('--work-dir',default='artifacts/b5q-dynamic-video-release');p.add_argument('--scope');p.add_argument('--checks')
+    p.add_argument('--message',default='b5q: fix DP teardown, dynamic VIDEO DMA and SDR Metal compatibility')
     p.add_argument('--run',type=int);p.add_argument('--timeout',type=int,default=21600)
     args=p.parse_args();release=Release(args)
     try:release.execute()

@@ -1,108 +1,108 @@
 #!/usr/bin/env python3
-"""Exercise the production retained-pool allocator and Iris copy/lifetime code."""
+"""Exercise real dynamic Iris MMU/CB ownership and IOSurface lookup lifetimes."""
 from pathlib import Path
-import subprocess,tempfile
+import subprocess,tempfile,sys
 R=Path(__file__).resolve().parents[2]
-source=(R/'UniXNU-b5q/package/B5qVideoMemory.cpp').read_text()
-def function(signature):
-    start=source.index(signature);end=source.index('{',start)+1;depth=1
-    while depth:depth+=(source[end]=='{')-(source[end]=='}');end+=1
-    return source[start:end]
+kit=R/'UniXNU/kits/ArmSmmu4K';iris=R/'sources/UniXNU-sheng/drivers/QcomIris'
+with tempfile.TemporaryDirectory(prefix='b5q-iris-live-')as td:
+ t=Path(td);objects=[]
+ flags=['-O1','-g','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(kit),'-I'+str(iris/'include'),'-I'+str(R/'UniXNU-b5q/package')]
+ for p in [iris/'src/IrisMmu.c',iris/'src/IrisIova.c',*[kit/n for n in ['ArmSmmu4K.c','ArmSmmu4KContext.c','ArmSmmu4KProgram.c','ArmSmmu4KLive.c']]]:
+  obj=t/(p.stem+'.o');subprocess.run(['cc','-std=c11',*flags,'-c',str(p),'-o',str(obj)],check=True);objects.append(str(obj))
+ subprocess.run(['c++','-std=c++17',*flags,'-Wno-misleading-indentation',str(R/'tests/b5q-ufs/test-media-dma.cpp'),*objects,'-o',str(t/'test')],check=True)
+ subprocess.run([t/'test'],check=True)
+
+# Exercise the actual generated host request decoder, including malformed
+# metadata and bounded logging. The installed kernel owns all surface IDs.
+import importlib.util,json,os,sys
+sys.path.insert(0,str(R/'UniXNU-b5q/scripts'))
+from b5q_video import prepare
+def function(text,signature):
+ a=text.index(signature);b=text.index('{',a)+1;depth=1
+ while depth:depth+=(text[b]=='{')-(text[b]=='}');b+=1
+ return text[a:b]
+def run_code(code,suffix='cpp'):
+ with tempfile.TemporaryDirectory(prefix='b5q-2535-test-')as td:
+  t=Path(td);p=t/('test.'+suffix);p.write_text(code)
+  subprocess.run(['c++'if suffix=='cpp'else'cc','-std=c++17'if suffix=='cpp'else'-std=gnu11','-Wall','-Wextra','-Werror','-Wno-format','-Wno-misleading-indentation','-Wno-sign-compare','-fsanitize=address,undefined','-fno-sanitize-recover=all','-no-pie','-I'+str(R/'UniXNU-b5q/package'),'-I'+str(R/'sources/UniXNU-sheng/drivers/QcomIris/kernel'),str(p),'-o',str(t/'test')],check=True)
+  subprocess.run([t/'test'],check=True)
+with tempfile.TemporaryDirectory(prefix='b5q-vt2535-')as td:
+ t=Path(td);(t/'linux').symlink_to(R/'artifacts/b5q-p4-work/target/generated-video/linux',target_is_directory=True)
+ prepare(R/'sources/UniXNU-sheng',R/'sources/UniXNU-sm8550-common/kits/Sm8550Platform',t,fetch=False)
+ source=(t/'VtHost.cpp').read_text();unknown=function(source,'void b5qUnknownMessage(')
+ assert 'replyStatus(c,h,s?-12782:-12903)'in source
+ assert 'lookupSelector=SurfaceCreatePort'in source and 'lookupSelector=SurfaceLookupFromPort'in source
 code=r'''
 #include <cassert>
-#include <cerrno>
+#include <cstdint>
 #include <cstdio>
-#include <cstdlib>
+#include <cstring>
+#include <map>
 #include <vector>
-#include <random>
-#include <algorithm>
-#include "B5qMediaPool.h"
-using Pool=B5qMedia::Pool<2048>;
-Pool *pool;
-constexpr int kIODirectionInOut=0,kIOReturnSuccess=0;
-struct IOMemoryDescriptor {
-    std::vector<uint8_t> data;
-    bool failPrepare=false,failRead=false,failWrite=false;
-    unsigned refs=1,prepares=0,completes=0;
-    IOMemoryDescriptor(size_t n):data(n){}
-    size_t getLength(){return data.size();}
-    int prepare(int){if(failPrepare)return 1;++prepares;return 0;}
-    void complete(int){++completes;}
-    void retain(){++refs;}
-    void release(){assert(refs>1);--refs;}
-    size_t readBytes(size_t at,void *to,size_t n){assert(at<=data.size()&&n<=data.size()-at);if(failRead)return 0;memcpy(to,data.data()+at,n);return n;}
-    size_t writeBytes(size_t at,const void *from,size_t n){assert(at<=data.size()&&n<=data.size()-at);if(failWrite)return 0;memcpy(data.data()+at,from,n);return n;}
-};
-struct QcomIrisBuffer {IOMemoryDescriptor *memory;uint32_t iova;uint64_t offset,bytes;void *cpu,*map;uint64_t clientBytes;};
-void barrier(){}
-void b5q_video_release(QcomIrisBuffer *);
-void b5q_video_pool_log(const char*,uint32_t,uint32_t,uint32_t,uint64_t,uint32_t,int,bool=false);
-template<class... T>void IOLog(const char*,T...){}
-FUNCTIONS
+#include <string>
+#include "B5qUsbHostEvent.h"
+#include "VtWire.h"
+using namespace vtwire;
+std::vector<std::string> messages;
+template<class... T>void IOLog(const char *format,T... values){char line[512];snprintf(line,sizeof line,format,values...);messages.emplace_back(line);}
+UNKNOWN
 int main(){
- void *base=nullptr;assert(!posix_memalign(&base,0x200000,0x20000000));
- Pool p;pool=&p;assert(p.init(base,0x40000000,0x20000000));assert(!p.init(base,0x40000000,0x20000000));
- {Pool bad;assert(!bad.init(base,0xfffff000,0x2000));assert(!bad.init(base,0,0x20001000));assert(!bad.init(base,1,4096));}
- uint32_t bus=0;assert(!p.allocate(UINT64_MAX,4096,&bus));assert(!p.allocate(4096,4097,&bus));assert(!p.allocate(4096,4096,nullptr));
- void *small=p.allocate(4096,4096,&bus);assert(small&&bus==0x40000000);
- void *aligned=p.allocate(4096,0x100000,&bus);assert(aligned&&bus==0x40100000);
- assert(!p.release(static_cast<char*>(small)+1));assert(!p.contains(static_cast<char*>(small)+4095,2));
- assert(p.release(small)&&p.release(aligned)&&p.count==1&&p.used==0);
- std::mt19937 rng(0x8550);struct Allocation {void *p;uint32_t bytes,bus;};std::vector<Allocation> live;
- for(unsigned i=0;i<12000;++i) {
-  if(!live.empty()&&(rng()%3==0)){const size_t at=rng()%live.size();assert(p.release(live[at].p));live.erase(live.begin()+at);}
-  else {
-   uint32_t bytes=(rng()%64+1)*4096,alignment=4096u<<(rng()%5);
-   void *a=p.allocate(bytes,alignment,&bus);if(!a)continue;
-   assert(!(bus&(alignment-1))&&p.contains(a,bytes));
-   for(const auto &b:live)assert(uint64_t(bus)+bytes<=b.bus||uint64_t(b.bus)+b.bytes<=bus);
-   live.push_back({a,bytes,bus});
-  }
- }
- for(auto a:live)assert(p.release(a.p));assert(p.count==1&&p.used==0);
- void *all=p.allocate(0x20000000,4096,&bus);assert(all&&!p.allocate(1,4096,&bus));assert(p.release(all));
- IOMemoryDescriptor memory(16384);for(size_t i=0;i<memory.data.size();++i)memory.data[i]=uint8_t(i);
- QcomIrisBuffer b{};assert(!b5q_video_map(&memory,123,6000,&b));assert(memory.refs==2&&memory.prepares==1);
- assert(b.clientBytes==6000&&b.offset==123&&b.bytes==8192);
- assert(b5q_video_input(&b,6000));assert(!memcmp(static_cast<char*>(b.cpu)+123,memory.data.data()+123,6000));
- memory.data[123]=0xab;assert(b5q_video_input(&b,6000));assert(static_cast<uint8_t*>(b.cpu)[123]==0xab);
- assert(!b5q_video_input(&b,6001));assert(!b5q_video_output(&b,5999,2));assert(!b5q_video_output(&b,UINT64_MAX,1));
- memory.failRead=true;assert(!b5q_video_input(&b,1));memory.failRead=false;
- memset(static_cast<uint8_t*>(b.cpu)+123+10,0xcd,200);assert(b5q_video_output(&b,10,200));
- for(unsigned i=0;i<200;++i)assert(memory.data[123+i]==0xcd);
- memory.failWrite=true;assert(!b5q_video_output(&b,0,1));memory.failWrite=false;
- b5q_video_release(&b);assert(!b.cpu&&memory.refs==1&&memory.completes==1&&p.used==0);
- b5q_video_release(&b);assert(memory.completes==1);
- memory.failPrepare=true;assert(b5q_video_map(&memory,0,6000,&b)==-ENOMEM&&!b.cpu&&p.used==0);
- assert(b5q_video_map(&memory,16385,1,&b)==-EINVAL);assert(b5q_video_map(&memory,1,UINT64_MAX,&b)==-EINVAL);
- assert(!b5q_video_allocate(8193,4096,&b)&&b.bytes==12288&&b.clientBytes==8193);b5q_video_release(&b);
- assert(!b5q_video_input(nullptr,1)&&!b5q_video_output(nullptr,0,1));
- // Repeated partial 4K sessions: pool pressure must unwind to one full extent.
- for(unsigned session=0;session<16;session++){
-  QcomIrisBuffer frames[32]{};unsigned count=0;
-  for(;count<32;count++)if(b5q_video_allocate(3840ull*2160*3,4096,&frames[count]))break;
-  assert(count>16&&count<32&&p.freeLargest()<3840ull*2160*3);
-  for(unsigned i=0;i<count;i++)b5q_video_release(&frames[i]);
-  assert(p.used==0&&p.count==1&&p.freeLargest()==0x20000000);
- }
- // Captured worst-case full queues exceed 512MiB by about1.53MiB;
- // reject cleanly. A live 1080p single-pair demand fits beside wallpaper.
- QcomIrisBuffer concurrent[2]{};
- assert(!b5q_video_allocate(430768128,4096,&concurrent[0]));
- assert(b5q_video_allocate(107704320,4096,&concurrent[1])==-ENOMEM);
- assert(!b5q_video_allocate(70803456,4096,&concurrent[1]));
- assert(b5q_video_allocate(64<<20,4096,&b)==-ENOMEM);
- b5q_video_release(&concurrent[1]);b5q_video_release(&concurrent[0]);
- assert(!p.used&&p.count==1&&p.freeLargest()==0x20000000);
- free(base);
- puts("PASS production512MiBpool:12000fragmentation/overlap/alignment/exhaustion operations; Iris repeated input/output-offset/bounds/wiring/fault lifetime ASanUBSan");
+ uint8_t message[256]{};uint8_t uuid[16]{};Writer writer(message,sizeof message);
+ writer.header(cc("dcap"),FlagRequest,uuid,1);writer.u32(cc(",ver"),6);writer.s32(cc(",cod"),int32_t(cc("hvc1")));
+ Header header;assert(vtwire::header(message,writer.size(),header));b5qUnknownMessage(header,message,writer.size());
+ bool version=false,codec=false;for(const auto &s:messages){version|=s.find("version_valid=1 version=6")!=std::string::npos;codec|=s.find("codec_valid=1 codec=68766331")!=std::string::npos;}assert(version&&codec);
+ messages.clear();for(unsigned i=0;i<20;i++)b5qUnknownMessage(header,message,writer.size());
+ unsigned details=0;for(const auto &s:messages)details+=s.find("request-details")!=std::string::npos;assert(details==15);
+ memset(message,0,sizeof message);Writer tile(message,sizeof message);tile.header(cc("dsts"),FlagRequest,uuid,2);
+ assert(vtwire::header(message,tile.size(),header));b5qUnknownMessage(header,message,tile.size());
+ puts("PASS production Hub control/failed-status/no-cookie reads, four dequeue TRBs/bounds and real VT version/codec parser/bounds");
 }
-'''
-code=code.replace('FUNCTIONS','\n'.join(function(n)for n in [
-    'void b5q_video_pool_log(', 'bool copyBounds(', 'int b5q_video_allocate(', 'int b5q_video_map(',
-    'void b5q_video_release(', 'bool b5q_video_input(', 'bool b5q_video_output(']))
-with tempfile.TemporaryDirectory(prefix='b5q-video-pool-')as td:
-    td=Path(td);(td/'test.cpp').write_text(code)
-    subprocess.run(['c++','-std=c++17','-O1','-g','-Wall','-Wextra','-Werror','-Wno-misleading-indentation',
-        '-fsanitize=address,undefined','-fno-omit-frame-pointer','-I'+str(R/'UniXNU-b5q/package'),str(td/'test.cpp'),'-o',str(td/'test')],check=True)
-    subprocess.run([str(td/'test')],check=True)
+'''.replace('UNKNOWN',unknown)
+run_code(code)
+
+# Run the actual generated lookup with macOS's cache-hit marker and a
+# distinct client. The fixture changes only the IOUserClient boundary.
+lookup=function(source,'bool lookupSurface(')
+view=source[source.index('struct SurfaceView {'):source.index('constexpr uint32_t LockResultBytes')]
+code=r'''
+#include <cstdint>
+#include <cstring>
+#include <cassert>
+#include <cstdlib>
+#include <cstdio>
+struct IOUserClient {unsigned kind=0;bool closed=false;void clientClose(){assert(!closed);closed=true;}void release(){delete this;}};
+struct OSString{const char *getCStringNoCopy(){return "guest";}};
+#define OSDynamicCast(type,value) static_cast<type*>(nullptr)
+#define OSSafeReleaseNULL(p) do{if(p){(p)->release();p=nullptr;}}while(0)
+constexpr int kIOReturnSuccess=0,kIOReturnBadArgument=-1;
+using IOReturn=int;using mach_port_name_t=unsigned;
+constexpr unsigned SurfaceLookup=4,SurfaceLookupFromPort=0x22,SurfaceCreatePort=0x23,LockResultBytes=0xc68;
+static unsigned drops,creates,lookups;static bool badFresh;static unsigned wantedPlanes=2;
+void *IOMallocZero(unsigned n){return calloc(1,n);}void IOFree(void *p,unsigned){free(p);}
+void bzero(void *p,unsigned n){memset(p,0,n);}void failed(unsigned,int){}
+void *current_task(){return nullptr;}void *get_task_ipcspace(void*){return nullptr;}
+void mach_port_deallocate(void*,unsigned port){assert(port==99);drops++;}
+int proc_selfpid(){return 501;}void proc_name(int,char *p,int){strcpy(p,"guest");}
+const char *kIOUserClientCreatorKey="creator";
+template<class...T>void IOLog(const char*,T...){}template<class...T>void trace(const char*,T...){}
+IOUserClient *openSurfaceClient(void*){creates++;return new IOUserClient{2,false};}
+int surfaceMethod(IOUserClient *client,unsigned selector,const uint64_t*,unsigned,uint64_t *out,unsigned,void *result,unsigned bytes){
+ if(selector==SurfaceCreatePort){*out=99;return 0;}assert(bytes==0xc68);lookups++;
+ auto u64=[&](unsigned at,uint64_t v){memcpy((char*)result+at,&v,8);};
+ auto u32=[&](unsigned at,uint32_t v){memcpy((char*)result+at,&v,4);};
+ if(client->kind!=2){u64(0,UINT64_MAX);u32(0x18,7);return 0;}
+ u64(0,0x40000000);u64(0x20,16384);u32(0x18,7);u32(0x48,0x34323076);u32(0x58,badFresh?0:wantedPlanes);
+ for(unsigned p=0;p<2;p++){unsigned at=0x88+p*0x98;u64(at,128);u64(at+8,p?32:64);u64(at+0x18,p?8192:0);u64(at+0x20,128);}return 0;
+}
+VIEW
+LOOKUP
+int main(){IOUserClient client{},holder{1,false};SurfaceView v;
+ assert(lookupSurface(&client,7,v,&holder)&&v.planes==2&&v.base==0x40000000&&v.lookupLease&&creates==1&&drops==2);
+ assert(v.plane[1].offset==8192&&v.plane[0].bytesPerRow==128&&!v.lookupLease->closed);
+ v.lookupLease->clientClose();v.lookupLease->release();v={};
+ badFresh=true;assert(!lookupSurface(&client,7,v,&holder)&&!v.lookupLease&&creates==2&&drops==4);
+ assert(!lookupSurface(&client,7,v));
+ puts("PASS actual IOSurface lookup: selector22 cache-hit marker, full reply retry, exact plane offsets and retained mapping lease; invalid planes rejected");
+}
+'''.replace('VIEW',view).replace('LOOKUP',lookup)
+run_code(code)

@@ -43,9 +43,9 @@ using B5qDp::Block;
 uint64_t tick=0;uint64_t nowUs(){return tick;}
 template<class...Args>void log(const char *,Args...args){((void)args,...);}
 #define IOLog(...) log(__VA_ARGS__)
-bool canStop=true,attached=true;unsigned transitions=0,powerOffs=0,sleeps=0;
+unsigned ccPower=2;bool canStop=true,attached=true;unsigned transitions=0,powerOffs=0,sleeps=0;
 bool b5q_dp_link_stop(){return canStop;}
-bool b5q_usb_cable_state(B5qMax77705::Cable *c){c->valid=true;c->cc0=attached?0x41:0;return true;}
+bool b5q_usb_cable_state(B5qMax77705::Cable *c){c->valid=true;c->cc0=attached?uint8_t(0x40|ccPower):0;return true;}
 bool b5q_usb_otg(bool value){assert(!value);powerOffs++;return true;}
 void IOSleep(unsigned ms){assert(ms==100);sleeps++;}
 constexpr unsigned kIOServiceSynchronous=1;
@@ -117,6 +117,7 @@ int main(){unsigned cases=0;
  }
  {Owner o;auto p=port();o.poolPass=false;o.update(p);assert(!o.accepted&&!o.io.opens);o.poolPass=true;tick+=1000000;o.startPass=false;o.update(p);assert(!o.accepted);o.startPass=true;tick+=1000000;o.update(p);assert(o.accepted);cases++;}
  {Owner o;IOService display;o.display=&display;display.disconnectPass=false;auto closes=o.io.closes;assert(!o.stop()&&o.display==&display&&o.io.closes==closes);display.disconnectPass=true;assert(o.stop()&&!o.display&&display.released==1);cases++;}
+ ccPower=1;attached=true;canStop=false;unsigned previousPowerOffs=powerOffs;roleTransition(true);assert(powerOffs==previousPowerOffs+1);cases++;
  printf("PASS actual native DP Owner %u attach/HPD/polarity/linkloss/retry/failure/stop-retention cases\n",cases);
 }
 '''

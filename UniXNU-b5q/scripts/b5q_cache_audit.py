@@ -46,6 +46,31 @@ images={};off,n=struct.unpack_from('<II',main,448)
 for i in range(n):
  va,_,_,po,_=struct.unpack_from('<3Q2I',main,off+i*32);name=main[po:main.find(b'\0',po)].decode();images[name]=va
 cs=Cs(CS_ARCH_ARM64,CS_MODE_ARM);cs.detail=True;cs.skipdata=True
+def exports(image):
+ va=images[image];n,size=struct.unpack('<II',read(va+16,8));cmds=read(va+32,size);off=0;trie=link=None
+ for _ in range(n):
+  cmd,length=struct.unpack_from('<II',cmds,off)
+  if cmd==0x19 and cmds[off+8:off+24].rstrip(b'\0')==b'__LINKEDIT':link=struct.unpack_from('<4Q',cmds,off+24)
+  if cmd==0x80000033:trie=struct.unpack_from('<II',cmds,off+8)
+  if cmd==0x80000022:trie=struct.unpack_from('<II',cmds,off+40)
+  off+=length
+ if not link or not trie:raise ValueError('No export trie')
+ data=read(link[0]+trie[0]-link[2],trie[1]);out={}
+ def u(at):
+  value=shift=0
+  while True:
+   byte=data[at];at+=1;value|=(byte&127)<<shift;shift+=7
+   if not byte&128:return value,at
+ def walk(at,name):
+  size,p=u(at);end=p+size
+  if size:
+   flags,q=u(p)
+   if not flags&8:address,q=u(q);out[name]=va+address
+  p=end;count=data[p];p+=1
+  for _ in range(count):
+   end=data.index(0,p);edge=data[p:end].decode();p=end+1;child,p=u(p);walk(child,name+edge)
+ walk(0,'');return out
+
 if __name__=='__main__':
  print('region',hex(region),'images',len(images),'maps',len(maps))
  for name,va in images.items():

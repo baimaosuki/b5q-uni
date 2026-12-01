@@ -126,8 +126,10 @@ header = f'''// SPDX-License-Identifier: BSD-2-Clause-Patent
 // callers authenticate the owned subclass's entries. Only qualified base prototypes may be called from source.
 #pragma once
 #include <IOKit/IOService.h>
+#include <IOKit/IOMemoryDescriptor.h>
 #include <libkern/libkern.h>
 extern "C" OSObject *native_legacy_default_surface_create(OSObject *,uint32_t,uint32_t);
+extern "C" IOMemoryDescriptor *native_legacy_surface_descriptor(OSObject *);
 struct OriginalLegacySwapRequest;
 struct OriginalLegacyStateRequest {{uint32_t skipRequested,requested,skipPowered,powered;uint8_t changed;uint8_t pad[11];}};
 static constexpr unsigned kLegacyVsyncClients={D['vsync_clients']};
@@ -152,6 +154,14 @@ public:
   // Transfer the factory reference to the family; its stop path releases this field.
   memcpy(self+kLegacyDefaultSurface,&surface,sizeof(surface));
   return true;
+ }}
+ // Remove our field before base stop/free: the factory's prepare has one
+ // matching complete here. A second rollback sees null and does nothing.
+ void releaseDefaultSurface() {{
+  auto self=reinterpret_cast<unsigned char *>(this);OSObject *surface=nullptr;
+  memcpy(&surface,self+kLegacyDefaultSurface,sizeof(surface));
+  if(surface) {{OSObject *empty=nullptr;memcpy(self+kLegacyDefaultSurface,&empty,sizeof(empty));
+   if(auto *memory=native_legacy_surface_descriptor(surface))memory->complete(kIODirectionInOut);surface->release();}}
  }}
  void installBootDimensions(uint32_t width,uint32_t height) {{
   memcpy(reinterpret_cast<unsigned char *>(this)+{D['width']},&width,4);memcpy(reinterpret_cast<unsigned char *>(this)+{D['height']},&height,4);
@@ -383,6 +393,9 @@ extern "C" OSObject *native_legacy_default_surface_create(OSObject *root,uint32_
     printf("b5q-fb: default surface %p status 0x%x valid %u %ux%u stride %llu bytes %llu\\n",
            surface,status,valid,width,height,stride,bytes);
     if(!valid){surface->release();return nullptr;}
+    // The original family teardown completes this descriptor. IOSurface
+    // allocation alone did not wire it, causing _wireCount on failed start.
+    if(memory->prepare(kIODirectionInOut)!=kIOReturnSuccess){surface->release();return nullptr;}
     return surface;
 }
 extern "C" uint64_t native_legacy_surface_allocation(OSObject *surface) {

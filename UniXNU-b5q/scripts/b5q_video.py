@@ -1,8 +1,4 @@
-"""Reuse pinned QcomIris with a retained firmware DMA pool on Samsung b5q.
-
-No ArmSmmu4KLive/IrisMmu/Sm8550AppsSmmu implementation is selected. Client
-planes use explicit bounded copies through the retained coherent pool.
-"""
+"""Pinned QcomIris dynamic memory with a firmware-owned VIDEO context bank only."""
 import hashlib,json,os,subprocess
 from pathlib import Path
 from b5q_adsp import REVISION,replace
@@ -26,52 +22,68 @@ def prepare(reference,soc,out,fetch=True):
     text=replace(text,'#include <kern/thread.h>',
         '#include <kern/thread.h>\nextern "C" kern_return_t clear_wait(thread_t,wait_result_t);', 'clear_wait private declaration')
     text=replace(text,'#include "QcomIrisDevice.h"','#include "QcomIrisDevice.h"\n#include "B5qVideoMemory.h"','retained memory API')
-    for header in ('Sm8550AppsSmmu.h','ArmSmmu4KLive.h','QcomIrisMmu.h'):
-        text=replace(text,'#include "'+header+'"\n','','remove EL1 domain header '+header)
-    begin=text.index('// ---- table pages of the VPU domain:')
-    end=text.index('struct Video {',begin);text=text[:begin]+text[end:]
-    text=replace(text,'Window vpu, gcc, videocc, smmu, rsc;','Window vpu, gcc, videocc, rsc;','remove SMMU window')
-    text=replace(text,'    struct sm8550_apps_smmu_domain domain;\n    struct qcom_iris_mmu mmu;\n    TablePages tables;\n','','remove live domain state')
-    begin=text.index('uint32_t smmuRead(');end=text.index('// ---- secure world calls:',begin);text=text[:begin]+text[end:]
-    for line in ('constexpr uint16_t kSids[2] = {0x1940, 0x1947};\n','constexpr unsigned kPollBudget = 1000;\n'):
-        text=replace(text,line,'','remove unused domain constants')
+    text=replace(text,'#include "Sm8550AppsSmmu.h"','#include "B5qVideoContext.h"','owned context handoff')
+    text=replace(text,'    struct sm8550_apps_smmu_domain domain;','    B5qVideoContext::View domain;','firmware context identity')
+    begin=text.index('uint32_t smmuRead(');end=text.index('// ---- secure world calls:',begin)
+    text=text[:begin]+r"""// Physical I/O is bounded to the single already-owned 4KiB CB page.
+int kitRead32(void *,size_t at,uint32_t *value){
+ if(v.domain.snapshot(at,*value))return 0;
+ if(!v.domain.cb(at,4))return 1;
+ *value=rd(v.smmu,at-v.domain.offset());return 0;
+}
+int kitRead64(void *,size_t at,uint64_t *value){
+ if(!v.domain.cb(at,8))return 1;
+ *value=*reinterpret_cast<volatile uint64_t *>(v.smmu.va+at-v.domain.offset());return 0;
+}
+int kitWrite32(void *,size_t at,uint32_t value){
+ if(v.domain.verifyRoute(at,value))return 0; // immutable HAL route, no MMIO store
+ if(!v.domain.cb(at,4))return 1;
+ wr(v.smmu,at-v.domain.offset(),value);return 0;
+}
+int kitWrite64(void *,size_t at,uint64_t value){
+ if(!v.domain.cb(at,8))return 1;
+ *reinterpret_cast<volatile uint64_t *>(v.smmu.va+at-v.domain.offset())=value;barrier();return 0;
+}
+int kitBarrier(void *){barrier();return 0;}
+
+"""+text[end:]
+    text=replace(text,'constexpr uint16_t kSids[2] = {0x1940, 0x1947};\n','','HAL owns stream routing')
     text=replace(text,'/sm8550/sheng/vpu30_4v.mbn','/sm8550/b5q/vpu30_4v.mbn','original Samsung VPU file')
     text=replace(text,'void fail(int step, int error) {native_video_stats[1] = error; native_video_stats[0] = -step;}',
         'void fail(int step, int error) {native_video_stats[1] = error; native_video_stats[0] = -step; IOLog("B5qVideo: stage=-%d error=%d\\n",step,error);}', 'failure evidence')
-    text=replace(text,'    native_video_stats[15] = (int32_t)v.mmu.last_status;\n    native_video_stats[16] = (int32_t)(v.mmu.iova.allocated / 4096);',
-        '    native_video_stats[15] = 0;\n    native_video_stats[16] = (int32_t)(b5q_video_memory_used() / 4096);','retained pool accounting')
-    begin=text.index('// ---- memory for the VPU ----');end=text.index('int QcomIrisDeviceSend(',begin)
-    text=text[:begin]+'''// ---- firmware-retained memory, no live EL1 SMMU operations ----
-}  // namespace
-bool QcomIrisDeviceReady(void) {return __atomic_load_n(&v.ready, __ATOMIC_ACQUIRE);}
-IOLock *QcomIrisDeviceLock(void) {return v.lock;}
-struct qcom_iris_core *QcomIrisDeviceCore(void) {return QcomIrisDeviceReady() ? &v.core : nullptr;}
-int QcomIrisDeviceAllocate(uint64_t bytes,QcomIrisBuffer *b) {
-    const int e=b5q_video_allocate(bytes,4096,b);
-    if(!e)native_video_stats[17]=native_video_stats[17]+1;
-    return e;
-}
-int QcomIrisDeviceMap(IOMemoryDescriptor *m,uint64_t at,uint64_t bytes,QcomIrisBuffer *b) {
-    const int e=b5q_video_map(m,at,bytes,b);
-    if(!e)native_video_stats[17]=native_video_stats[17]+1;
-    return e;
-}
-void QcomIrisDeviceRelease(QcomIrisBuffer *b) {
-    if(b&&b->cpu)native_video_stats[17]=native_video_stats[17]-1;
-    b5q_video_release(b);
-}
-''' +text[end:]
     text=replace(text,'        !mapWindow(v.videocc, SM8550_VIDEO_CC_BASE, SM8550_VIDEO_CC_SIZE) || !mapWindow(v.smmu, SM8550_APPS_SMMU_BASE, SM8550_APPS_SMMU_SIZE))',
-        '        !mapWindow(v.videocc, SM8550_VIDEO_CC_BASE, SM8550_VIDEO_CC_SIZE))','no apps SMMU mapping')
-    begin=text.index('    // The domain: bank, ASID and slots picked,');end=text.index('    uint8_t *base = static_cast<uint8_t *>(v.uc.cpu);',begin)
-    text=text[:begin]+'''    if(!b5q_video_memory_init()){fail(StDomain,-ENXIO);return false;}
-    native_video_stats[0]=StDomain;
-    // Firmware HFI requires a 1 MiB aligned queue/SFR region.
-    const uint32_t region=qcom_iris_uc_region_size();
-    if(const int error=b5q_video_allocate(region,1u<<20,&v.uc)){fail(StQueues,error);return false;}
-''' +text[end:]
-    text=replace(text,'    if (start() && qcom_iris_video_publish) qcom_iris_video_publish();',
-        '    if (start() && qcom_iris_video_publish) {IOLog("B5qVideo: stage=ready retained-WBIS=1\\n"); qcom_iris_video_publish();}', 'observed setup success')
+        '        !mapWindow(v.videocc, SM8550_VIDEO_CC_BASE, SM8550_VIDEO_CC_SIZE))','no global SMMU mapping')
+    begin=text.index('    // The domain: bank, ASID and slots picked,');end=text.index('    native_video_stats[0] = StDomain;',begin)
+    text=text[:begin]+r"""    // UEFI already owns/routed VIDEO; never pick or route any stream here.
+    {
+        if(!b5q_video_memory_init(&v.domain.state)||!mapWindow(v.smmu,v.domain.physical(),4096)){
+            fail(StDomain,-ENXIO);return false;
+        }
+        static const uint8_t oas[6]={32,36,40,42,44,48};
+        const unsigned code=(v.domain.state.id2>>4)&15,output=code<6?oas[code]:0;
+        if(output<36 || rd(v.smmu,0)&1){fail(StDomain,-ENOTSUP);return false;}
+        v.tables.limit=UINT64_C(1)<<output;
+        v.tables.provider={&v.tables,TablePages::allocate,TablePages::find,TablePages::overlaps};
+        const qcom_iris_mmu_memory memory={nullptr,hostAllocate,hostRelease};
+        const ArmSmmu4KLiveVisibility visibility={nullptr,publishTable};
+        int rc=qcom_iris_mmu_prepare(&v.mmu,&memory,&v.tables.provider,&visibility,output);
+        const ArmSmmu4KIo kit={nullptr,size_t(v.domain.state.cbPages)*8192,kitRead32,kitRead64,kitWrite32,kitWrite64,kitBarrier};
+        if(!rc)rc=qcom_iris_mmu_program(&v.mmu,&kit,v.domain.state.cbBank,v.domain.state.asid,kPollBudget);
+        native_video_stats[2]=int32_t(v.domain.state.cbBank|v.domain.state.asid<<8|output<<24);
+        if(rc){fail(StDomain,rc);return false;}
+        IOLog("B5qVideo: dynamic-CB enabled bank=%u map-bytes=4096 reserved-video-bytes=0\n",v.domain.state.cbBank);
+    }
+"""+text[end:]
+    # Keep the upstream pageable/scatter-backed allocation and balanced
+    # prepare/map/unmap/complete lifecycle; only propagate client bounds.
+    text=replace(text,'*b = {memory, iova, 0, bytes, memory->getBytesNoCopy(), nullptr};',
+        '*b = {memory, iova, 0, bytes, memory->getBytesNoCopy(), nullptr,bytes};','allocated logical bounds')
+    text=replace(text,'*b = {memory, iova, first, end - first, nullptr, nullptr};',
+        '*b = {memory, iova, first, end - first, nullptr, nullptr,length};','mapped logical bounds')
+    text=replace(text,'if (start() && qcom_iris_video_publish) qcom_iris_video_publish();',
+        'if(start()&&qcom_iris_video_publish){IOLog("B5qVideo: stage=ready dynamic-pages=1\\n");qcom_iris_video_publish();}','dynamic startup')
+    text=replace(text,'IODeleteData(self->pages, Page, self->capacity)','IOFreeData(self->pages,sizeof(Page)*self->capacity)','table metadata SDK deallocation')
+    text=replace(text,'IODeleteData(segments, struct qcom_iris_segment, count)','IOFreeData(segments,sizeof(struct qcom_iris_segment)*count)','scatter metadata SDK deallocation')
     # IONewZero/IODelete are supported by both the module SDK and native XNU.
     # Native XNU still selects its typed allocator for these object types.
     for typename in ('QcomMdtImage','QcomIrisBuffer'):
@@ -106,17 +118,9 @@ void QcomIrisDeviceRelease(QcomIrisBuffer *b) {
     text=replace(text,'    PE_parse_boot_argn("sheng-video", &enabled, sizeof enabled);','    enabled=B5qFeatures::option("sheng-video",B5qFeatures::Video);','video menu selection')
     destination=out/'VideoProbe.cpp';destination.write_text(text)
     media=(iris/'kernel/IrisMedia.cpp').read_text()
-    media=replace(media,'#include "QcomIrisDevice.h"','#include "QcomIrisDevice.h"\n#include "B5qVideoMemory.h"','bounded copies')
-    media=replace(media,'    if (f->error) flags |= BufFlagError;',
-        '''    const bool copied=f->data_offset<=slot.length && f->data_size<=slot.length-f->data_offset &&
-        b5q_video_output(&slot.map,f->data_offset,f->data_size);
-    if (f->error || !copied) flags |= BufFlagError;''','copy decoded picture before delivery')
-    media=replace(media,'noteBuffer(m, TypeCaptureMplane, f->index, slot, f->data_size, flags, f->timestamp);',
-        'noteBuffer(m, TypeCaptureMplane, f->index, slot, copied?f->data_size:0, flags, f->timestamp);','failed copy never returns stale picture')
+    media=replace(media,'#include "QcomIrisDevice.h"','#include "QcomIrisDevice.h"\n#include "B5qVideoMemory.h"','dynamic allocation telemetry')
     media=replace(media,'if (slot.mapped && slot.memory != memory) unmapSlot(slot);',
         'if (slot.mapped && (slot.memory != memory || slot.length != need)) unmapSlot(slot);','remap resized planes')
-    media=replace(media,'else if ((cacheSync(memory, b->plane.bytesused), false)) r = Einval;',
-        'else if (!b5q_video_input(&slot.map,b->plane.bytesused)) r = Eio;','copy every queued bitstream')
     media=replace(media,'                    if (QcomIrisDeviceMap(memory, 0, need, &slot.map)) r = Enomem;',
         '                    b5q_video_pool_log(input?"OUTPUT-before":"CAPTURE-before",m->id,m->width,m->height,need,4096,0);\n                    const int allocation=QcomIrisDeviceMap(memory,0,need,&slot.map);\n                    b5q_video_pool_log(input?"OUTPUT-after":"CAPTURE-after",m->id,m->width,m->height,need,4096,allocation,allocation!=0);\n                    if(allocation)r=Enomem;', 'session pool pressure before/after')
     media=replace(media,'        m->used = false;',
@@ -220,6 +224,38 @@ void failOutstanding(Session *s,int32_t error){
                 id,lookupSelector,lookupSelector==SurfaceCreatePort?"CreatePort":lookupSelector==SurfaceLookupFromPort?"LookupFromPort":"SurfaceLookup",
                 status,pid,name,creator?creator->getCStringNoCopy():"unknown",n);
         }''','bounded surface failure owner')
+    # 26C5035r IOSurfaceClientLookupFromMachPort returns the same0xc68
+    # layout as selector4. base==-1 is a client-cache hit, not an empty
+    # surface; Apple's client resolves it from its own cached object.
+    host=replace(host,'struct SurfaceView {','struct SurfaceView {\n    IOUserClient *lookupLease=nullptr;','lookup lifetime')
+    host=replace(host,'    bool good = status == kIOReturnSuccess;',r"""    uint64_t replyBase=0;uint32_t replyPlanes=0;
+    memcpy(&replyBase,result,8);memcpy(&replyPlanes,result+0x58,4);
+    if(status==kIOReturnSuccess && (replyBase==UINT64_MAX||replyPlanes!=2) && holder){
+        // Obtain an uncached reply through a distinct retained client in
+        // this guest task. Keep that client until all session mappings end.
+        IOUserClient *fresh=openSurfaceClient(current_task());
+        if(fresh&&fresh!=client){
+            uint64_t port=0;const uint64_t input[2]={id,0};
+            IOReturn retry=surfaceMethod(holder,SurfaceCreatePort,input,2,&port,1,nullptr,0);
+            if(retry==kIOReturnSuccess){
+                bzero(result,LockResultBytes);
+                retry=surfaceMethod(fresh,SurfaceLookupFromPort,&port,1,nullptr,0,result,LockResultBytes);
+                mach_port_deallocate(get_task_ipcspace(current_task()),mach_port_name_t(port));
+            }
+            memcpy(&replyBase,result,8);memcpy(&replyPlanes,result+0x58,4);
+            if(retry==kIOReturnSuccess&&replyBase!=UINT64_MAX&&replyPlanes==2){view.lookupLease=fresh;fresh=nullptr;status=retry;}
+            else status=retry==kIOReturnSuccess?kIOReturnBadArgument:retry;
+            if(fresh){fresh->clientClose();fresh->release();}
+        }else if(fresh)fresh->release();
+    }
+    bool good = status == kIOReturnSuccess;""",'resolve cache-hit replies without inventing planes')
+    host=replace(host,'    IOFree(result, LockResultBytes);',
+        '    if(!good&&view.lookupLease){view.lookupLease->clientClose();OSSafeReleaseNULL(view.lookupLease); }\n    IOFree(result, LockResultBytes);','failed surface lookup closes temporary lease')
+    cache='if (surface && s->knownCount < 48) s->known[s->knownCount++] = {surfaces[0], view};'
+    assert host.count(cache)==2
+    host=host.replace(cache,'if(surface){if(s->knownCount<48)s->known[s->knownCount++]={surfaces[0],view};else if(view.lookupLease){view.lookupLease->clientClose();OSSafeReleaseNULL(view.lookupLease);surface=false;}}')
+    host=replace(host,'        s->knownCount = 0;',
+        '        for(unsigned i=0;i<s->knownCount;i++){auto *lease=s->known[i].view.lookupLease;if(lease){lease->clientClose();lease->release();s->known[i].view.lookupLease=nullptr;}}\n        s->knownCount = 0;','lease release after session unmaps')
     details=r'''    static uint32_t typedCount[2];
     if(h.type==cc("dcap")||h.type==cc("dsts")){
         const unsigned which=h.type==cc("dsts"),t=__atomic_add_fetch(&typedCount[which],1,__ATOMIC_RELAXED);
@@ -257,11 +293,11 @@ void failOutstanding(Session *s,int32_t error){
             if hashlib.sha256(data).hexdigest()!=digest:raise ValueError('Iris dependency SHA mismatch: '+path)
             p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
     linux=out/'linux/drivers/media/platform/qcom/iris'
-    c=[p for p in sorted((iris/'src').glob('*.c'))if p.name!='IrisMmu.c']
+    c=sorted((iris/'src').glob('*.c'))
     sources=[destination,out/'IrisMedia.cpp',package/'VideoToolboxProbe.cpp',out/'VtHost.cpp',
         iris/'kernel/VtParavirt.cpp',*c,linux/'iris_vpu_buffer.c',soc/'Sm8550VideoCc.c']
     (out/'sources.json').write_text(json.dumps(dict(reference_revision=REVISION,hardware_verified=False,
         source_sha256={str(p):hashlib.sha256(p.read_bytes()).hexdigest()for p in sources},
-        excluded=['IrisMmu.c','Sm8550AppsSmmu.c','ArmSmmu4KLive'],
-        memory='UEFI retained128MiBWBIS; original b5q DTS both nonsecure CBs dma-coherent; explicit client copies'),indent=2)+'\n')
-    return sources,[out,iris/'include',iris/'kernel',iris/'shim',linux,soc,package]
+        excluded=['Sm8550AppsSmmu.c'],
+        memory='UEFI-owned single VIDEO CB; upstream pageable/scatter allocations and ArmSmmu4KLive; no fixed video pool'),indent=2)+'\n')
+    return sources,[out,soc.parent/'ArmSmmu4K',iris/'include',iris/'kernel',iris/'shim',linux,soc,package]

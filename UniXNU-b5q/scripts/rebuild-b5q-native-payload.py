@@ -18,7 +18,7 @@ def sha(path):
     with Path(path).open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 
 
-def fixups(data,rules,options=None):
+def fixups(data,rules,options=None,properties=None):
     """Update selected board handoff properties; preserve native volume identities."""
     replacements={'text-fixups':b''.join(r.encode()+b'\0' for r in rules)}
     if options is not None:
@@ -26,6 +26,12 @@ def fixups(data,rules,options=None):
         replacements['darwinboot-memory-outside-kept']=b''.join(
             struct.pack('<QQ',*[int(v,0) for v in row.split(':')])
             for row in options['owned_memory_outside_reserved'])
+    replacements={('/chosen',k):v for k,v in replacements.items()}
+    if properties:
+        for key in ('b5q-audio-dma-state','b5q-video-dma-state'):
+            replacements[('/chosen',key)]=bytes.fromhex(properties['chosen']['bytes'][key])
+        for key,value in properties['product']['string'].items():
+            replacements[('/product',key)]=value.encode()+b'\0'
     edits=[]
     def walk(at,parent=None):
         count,children=struct.unpack_from('<II',data,at);at+=8;props={};items=[]
@@ -34,14 +40,13 @@ def fixups(data,rules,options=None):
             assert name not in props and n<=len(data)-at
             props[name]=data[at:at+n];items.append((name,begin,at,n));at+=(n+3)&~3
         name=props['name'].rstrip(b'\0').decode();here='/' if parent is None else parent.rstrip('/')+'/'+name
-        if here=='/chosen':
-            for name,begin,value,n in items:
-                if name in replacements:edits.append((begin,value+((n+3)&~3),name))
+        for name,begin,value,n in items:
+            if (here,name) in replacements:edits.append((begin,value+((n+3)&~3),(here,name)))
         for _ in range(children):at=walk(at,here)
         return at
     assert walk(0)==len(data) and {n for _,_,n in edits}==set(replacements)
-    for begin,end,name in sorted(edits,reverse=True):
-        body=replacements[name]
+    for begin,end,key in sorted(edits,reverse=True):
+        body=replacements[key];name=key[1]
         data=data[:begin]+struct.pack('<32sI',name.encode(),len(body))+body+bytes((-len(body))%4)+data[end:]
     return data
 
@@ -59,6 +64,7 @@ def menu_args(text,line):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for n in ('unixnu','device','source','font-source'):p.add_argument('--'+n,type=Path,required=True)
+    p.add_argument('--metal-overlay',type=Path)
     a=p.parse_args();core,device,source=a.unixnu.resolve(),a.device.resolve(),a.source.resolve()
     sys.path[:0]=[str(core/'scripts'),str(device/'scripts')]
     from unixnu.cli import parser,prepare
@@ -95,27 +101,32 @@ def main():
             assert sha(assets/n)==report[key],n
         assert sha(assets/'kernel.macho.trustcache')==inputs['trust_cache']['sha256']
         assert sha(assets/'scratch-data.img')==inputs['data_ramdisk']['sha256']
+        overlay_report=None
+        if a.metal_overlay:
+            from b5q_display import pair_overlay_trust as pair
+            overlay_report=pair(ctx.tree,ctx.tree,a.metal_overlay,assets/'kernel.macho.trustcache')
         shutil.copyfile(ctx.work/'kernel/kernel.macho',assets/'kernel.macho')
         env=dict(os.environ,**kernel.version_env({},ctx),UNIXNU_UEFI=str(a.font_source.resolve()))
         run(sys.executable,ctx.tree/'scripts/patch-xnu-entry-probe.py',assets/'kernel.macho','--no-reset','--panic-screen',env=env)
         run(sys.executable,ctx.tree/'scripts/seal-source-crypto-kernel.py',assets/'kernel.macho','--kernel-args',line,env=env)
-        adt=assets/'kernel.macho.adt';adt.write_bytes(fixups(adt.read_bytes(),ctx.board['payload']['text_fixups'],ctx.board['payload']['adt']))
+        adt=assets/'kernel.macho.adt';adt.write_bytes(fixups(adt.read_bytes(),ctx.board['payload']['text_fixups'],ctx.board['payload']['adt'],ctx.board['adt']))
         menu=boot/'unixnu.toml';menu.write_text(menu_args(menu.read_text(),line))
         shutil.copyfile(image,target)
-        for n in ('kernel.macho','kernel.macho.crypto-hmac.json','kernel.macho.adt'):
+        for n in ('kernel.macho','kernel.macho.crypto-hmac.json','kernel.macho.adt','kernel.macho.trustcache'):
             path=assets/n
             if path.is_file():run('mcopy','-o','-i',target,path,'::/EFI/UniXNU/Payloads/'+n)
         run('mcopy','-o','-i',target,menu,'::/EFI/UniXNU/unixnu.toml')
         report.update(kernel_sha256=sha(ctx.work/'kernel/kernel.macho'),payload_kernel_sha256=sha(assets/'kernel.macho'),
             adt_sha256=sha(adt),kernel_args=line,payload_sha256=sha(target),payload_bytes=target.stat().st_size,
-            native_template_source=template,system_rebuilt=False,runtime_rebuilt=False)
+            native_template_source=template,system_rebuilt=False,runtime_rebuilt=False,
+            trust_cache_sha256=sha(assets/'kernel.macho.trustcache'),metal_overlay=overlay_report)
     (out/'payload.json').write_text(json.dumps(report,indent=2)+'\n');payload.finish_build(ctx)
     native=ctx.work/'native-system';shutil.copytree(source/'native-system',native,dirs_exist_ok=True)
     modules=feeds.resolve(ctx);plan=patches.plan(ctx,modules)
     manifest=pipeline.write_manifest(ctx,modules,plan,{'kernel.macho':ctx.work/'kernel/kernel.macho','payload.img':target})
     data=json.loads(manifest.read_text());data['storage']=prior['storage'];data['hardware_tested']=False
     data['runtime_build']=dict(source='SHA-verified completed runtime and native payload',reuse=template,
-        kernel_recompiled=True,runtime_rebuilt=False,system_rebuilt=False)
+        kernel_recompiled=True,runtime_rebuilt=False,system_rebuilt=False,metal_overlay=report.get('metal_overlay'))
     manifest.write_text(json.dumps(data,indent=2)+'\n')
     print('Built current native payload; unchanged real System/Data/addon/trust/UUID reused')
 
@@ -164,7 +175,7 @@ def package_return(ci,work,fd):
     media=json.loads(next(ci.rglob('media-build.json')).read_text())
     backlight_sources={n:h for n,h in media['sources'].items()if n.endswith('B5qBacklight.cpp')}
     assert len(backlight_sources)==1 and next(iter(backlight_sources.values()))==sha(R/'UniXNU-b5q/package/B5qBacklight.cpp')
-    for marker in [b'B5qAudio: prepare stage=ADSP-wait',b'B5qAudio: prepare stage=container-open',b'B5qAudio: prepare stage=service-register',b'qcom-dwc3: host-ir-bridge',b'ir1Delivered=',b'B5qBattery: charger-ro',b'B5qVideo: pool op=',b'allocation-error=',b'B5qDP: train-cr',b'B5qDP: train-phy',b'B5qDP: train-clock',b'B5qBattery: charge-policy',b'B5qVM: stage=swap-mount',b'B5qVM: swap phase=',b'B5qDP: dpu-busy',b'host-input-context',b'host-descriptor8',b'B5qVideo: unknown-message',b'B5qVideo: requirement-total']:
+    for marker in [b'B5qAudio: prepare stage=ADSP-wait',b'B5qAudio: prepare stage=container-open',b'B5qAudio: prepare stage=service-register',b'qcom-dwc3: host-ir-bridge',b'ir1Delivered=',b'B5qBattery: charger-ro',b'B5qVideo: dynamic op=',b'allocation-error=',b'B5qDP: train-cr',b'B5qDP: train-phy',b'B5qDP: train-clock',b'B5qBattery: charge-policy',b'B5qVM: stage=swap-mount',b'B5qVM: swap phase=',b'B5qDP: dpu-busy',b'host-input-context',b'host-descriptor8',b'B5qVideo: unknown-message',b'B5qVideo: requirement-total']:
         assert marker in raw,('missing new linked diagnostic',marker)
     for name in ['B5qAudioBoard.cpp','B5qVideoMemory.cpp','B5qDaily.cpp']:
         recorded=[h for n,h in media['sources'].items()if Path(n).name==name]
@@ -184,6 +195,14 @@ def package_return(ci,work,fd):
     assert sha(addon)==sha(BASE/'runtime'/addon.name)==json.loads((native/'build-inputs.json').read_text())['addon_sha256']
     assert runtime_reusable(R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree',addon)
     assert sha(ci/'runtime/DarwinBoot.efi')!=sha(BASE/'runtime/DarwinBoot.efi'),'new media loader was not rebuilt'
+    from b5q_display import validate_overlay
+    overlay_meta,=ci.rglob('overlay.json');overlay=overlay_meta.parent
+    tree=R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree'
+    overlay_report=validate_overlay(tree,overlay)
+    plugin=W/'NativeAdrenoMetal.bundle'
+    shutil.copytree(overlay/'NativeAdrenoMetal.bundle',plugin,dirs_exist_ok=True)
+    assert b'native-metal: SDR layer format' in (plugin/'Contents/MacOS/NativeAdrenoMetal').read_bytes()
+
     # Validate the returned archive/source relationship, even though its inputs are unchanged.
     load('returned_gpu_proof',OLD/'full-gpu-proof.py').verify(ci,W)
     fs=load('native_esp_files',R/'scripts/b5q-install/package-usb-dma-esp.py')
@@ -200,6 +219,12 @@ def package_return(ci,work,fd):
         assert roles['system']in chosen['root-matching'].decode().lower()
         assert chosen['text-fixups'].rstrip(b'\0').decode().split('\0')==board['payload']['text_fixups']
         verify_gpu_firmware(chosen)
+        assert len(chosen['b5q-video-dma-state'])==144 and len(chosen['b5q-audio-dma-state'])==144
+        product=fs.adt_nodes((assets/'kernel.macho.adt').read_bytes())['/product'][2]
+        for key in ('artwork-display-gamut','ideal-screen-colorspace'):assert product[key]==b'sRGB\0'
+        trust=(assets/'kernel.macho.trustcache').read_bytes()
+        for cdhash in overlay_report['cdhashes']:assert bytes.fromhex(cdhash) in trust,'plugin CDHash absent from paired ESP'
+
         assert len(chosen['darwinboot-memory-outside'])==16*board['payload']['adt']['owned_memory_outside_ranges']
         expected_kept=b''.join(struct.pack('<QQ',*[int(v,0)for v in row.split(':')]) for row in board['payload']['adt']['owned_memory_outside_reserved'])
         assert chosen['darwinboot-memory-outside-kept']==expected_kept
@@ -246,7 +271,7 @@ def package_return(ci,work,fd):
         (W/'native-log-proof.txt').write_text(proof)
     result=dict(passed=True,status='HOST_VERIFIED_PENDING_HARDWARE',ci_run=expected['id'],commit=expected['head_sha'],esp=rec(esp),members=members,
         fixups=board['payload']['text_fixups'],kernel_args_bytes=len(line.encode()),linked_boot_policy_verified=True,backlight_source_identity_verified=True,
-        firmware_rebuilt=True,firmware=rec(fd),runtime_rebuilt=False,system_Data_rebuilt=False,system_partition_written=False,GPT_written=False,
+        GPUBundle=str(plugin),GPUBundle_cdhashes=overlay_report['cdhashes'],firmware_rebuilt=True,firmware=rec(fd),runtime_rebuilt=False,system_Data_rebuilt=False,system_partition_written=False,GPT_written=False,
         native_UUID_preserved=True,hardware_verified=False)
     (W/'package.json').write_text(json.dumps(result,indent=2)+'\n');print('PASS ESP-only package',esp,flush=True)
 

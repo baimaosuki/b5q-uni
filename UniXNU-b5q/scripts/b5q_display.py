@@ -141,3 +141,166 @@ def runtime_reusable(tree,addon):
     stamps=[json.loads(data) for name,mode,data in rows
             if name.endswith('/NativeAdrenoMetal.bundle/Contents/Resources/gpu-build.json')]
     return len(stamps)==1 and stamps[0].get('target')=='macos27' and stamps[0].get('metal_source_sha256')==runtime_source_id(tree)
+
+import struct,sys,argparse,re
+from b5q_codesign import inspect_code_directories
+
+
+def sha(path):
+    with Path(path).open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
+
+def validate_overlay(tree, overlay):
+    overlay = Path(overlay)
+    report = json.loads((overlay/'overlay.json').read_text())
+    if not report['passed'] or report['baseline_metal_source_sha256'] != runtime_source_id(tree):
+        raise ValueError('Overlay baseline source identity differs')
+    for name, row in report['files'].items():
+        path = Path(name)
+        if path.is_absolute() or '..' in path.parts or path.parts[0] != 'NativeAdrenoMetal.bundle':
+            raise ValueError('Invalid overlay member path')
+        if sha(overlay/path) != row['sha256'] or (overlay/path).stat().st_size != row['bytes']:
+            raise ValueError('Overlay file identity differs: '+name)
+    bundle = overlay/'NativeAdrenoMetal.bundle'
+    actual = {str(f.relative_to(overlay)) for f in bundle.rglob('*') if f.is_file()}
+    if actual != set(report['files']) or any(f.is_symlink() for f in bundle.rglob('*')):
+        raise ValueError('Unrecorded overlay member or symlink')
+    exe = bundle/'Contents/MacOS/NativeAdrenoMetal'
+    raw = exe.read_bytes()
+    magic,cpu,subtype = struct.unpack_from('<III',raw)
+    if (magic,cpu,subtype&0xffffff) != (0xfeedfacf,0x100000c,2):
+        raise ValueError('Overlay is not arm64e')
+    dirs = inspect_code_directories(raw)
+    if any(raw[d['offset']+39] != 12 for d in dirs):
+        raise ValueError('Overlay signature page size differs from 4 KiB')
+    hashes = sorted({d['cdhash'] for d in dirs})
+    if not dirs or not all(d['page_hashes_valid'] for d in dirs) or hashes != report['cdhashes']:
+        raise ValueError('Overlay signature identity differs')
+    return report
+
+
+def pair_overlay_trust(core, tree, overlay, trust):
+    report = validate_overlay(tree, overlay)
+    device = Path(__file__).resolve().parents[1]
+    path = device/'scripts/pair-b5q-seed-trust.py'
+    spec = importlib.util.spec_from_file_location('b5q_overlay_trust', path)
+    codec = importlib.util.module_from_spec(spec); spec.loader.exec_module(codec)
+    trust = Path(trust)
+    before, known = codec.modules(trust.read_bytes())
+    missing = sorted(set(report['cdhashes'])-known)
+    if missing:
+        augmented = trust.with_name(trust.name+'.overlay')
+        subprocess.run([sys.executable,str(Path(core)/'scripts/trust-append-module.py'),
+                        str(trust),str(augmented),*missing],check=True)
+        after, actual = codec.modules(augmented.read_bytes())
+        if after[:-1] != before or actual != known | set(missing):
+            raise ValueError('Original trust modules changed')
+        shutil.move(augmented,trust)
+    return dict(report, appended_cdhashes=missing, original_trust_modules_unchanged=True)
+
+
+def load(path):
+    spec = importlib.util.spec_from_file_location(path.stem.replace('-', '_'), path)
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    return mod
+
+
+def build_overlay():
+    p = argparse.ArgumentParser(description="Relink the qualified Metal frontend overlay")
+    p.add_argument('--tree', type=Path, required=True)
+    p.add_argument('--addon', type=Path, required=True)
+    p.add_argument('--out', type=Path, required=True)
+    a = p.parse_args(); tree, out = a.tree.resolve(), a.out.resolve()
+    device = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(device/'scripts'))
+    from b5q_codesign import inspect_code_directories
+    if not runtime_reusable(tree, a.addon):
+        raise ValueError('Installed addon does not match the baseline Metal source')
+    if out.exists():
+        raise ValueError('Use a new overlay output directory')
+    out.mkdir(parents=True)
+    codec = load(tree/'scripts/addon-add-dir.py')
+    bundle = out/'NativeAdrenoMetal.bundle'
+    prefix = 'NativeAdrenoMetal.bundle/'
+    for name, mode, data in codec.read(a.addon):
+        if prefix not in name:
+            continue
+        rel = Path(name.split(prefix, 1)[1])
+        if rel.is_absolute() or '..' in rel.parts:
+            raise ValueError('Invalid addon member')
+        target = bundle/rel; target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data); target.chmod(mode & 0o777)
+    resources = bundle/'Contents/Resources'
+    old = json.loads((resources/'gpu-build.json').read_text())
+    code = bundle/'Contents/MacOS'; turnip = code/'libvulkan_freedreno.dylib'
+    turnip_hash = sha(turnip)
+    def run(*args, **kw):
+        return subprocess.run(list(map(str, args)), check=True, **kw)
+    # Official builder validates the exact translator patch prefix, fixtures,
+    # toolchain and bridge identity before accepting an existing Rust archive.
+    run(sys.executable, tree/'scripts/build-adreno-metal-bridge.py', '--target', 'macos27', '--reuse-current')
+    bridge = tree/'build/adreno-metal-bridge/macos27/libadreno_metal_bridge.a'
+    identity = json.loads(bridge.with_suffix('.a.json').read_text())['identity']
+    if (identity['runtime'], identity['component']) != (old['runtime'], old['bridge_component']):
+        raise ValueError('Overlay Rust runtime differs from installed runtime')
+    sdk = subprocess.check_output(['xcrun','--sdk','macosx','--show-sdk-path'], text=True).strip()
+    patch = device/'patches/tools/b5q-sdr-metal-formats.patch'
+    baseline = runtime_source_id(tree)
+    with tempfile.TemporaryDirectory(prefix='b5q-metal-overlay-', dir=out) as td:
+        temp = Path(td); component = temp/'drivers/AdrenoMetal'
+        shutil.copytree(tree/'drivers/AdrenoMetal', component, ignore=shutil.ignore_patterns('.git'))
+        run('git','-C',component,'apply','--check',patch)
+        run('git','-C',component,'apply',patch)
+        new_id = runtime_source_id(temp)
+        base = ['xcrun','clang','-target','arm64e-apple-macos27.0','-isysroot',sdk,
+                '-O2','-g','-Wall','-Wextra','-Werror','-fstack-protector-strong',
+                '-DNATIVE_METAL_BUILD_ID="'+new_id+'"']
+        vk = tree/'.cache/mesa-work/include'
+        objcopy = shutil.which('llvm-objcopy') or '/opt/homebrew/opt/llvm/bin/llvm-objcopy'
+        renamed = temp/'libadreno_metal_bridge_pac.a'
+        renames = {'_pthread_create':'_nmb_pac_pthread_create','__tlv_atexit':'_nmb_pac_tlv_atexit',
+                   '_atexit':'_nmb_pac_atexit','___cxa_atexit':'_nmb_pac_cxa_atexit',
+                   '__dyld_register_func_for_add_image':'_nmb_pac_dyld_register_func_for_add_image',
+                   '__Unwind_Backtrace':'_nmb_pac_Unwind_Backtrace','_dlsym':'_nmb_pac_dlsym'}
+        run(objcopy,*['--redefine-sym='+k+'='+v for k,v in renames.items()],bridge,renamed)
+        boundary = temp/'RustPacBoundary.o'; pm4 = temp/'AdrenoPM4.o'
+        run(*base,'-std=c11','-I',vk,'-c',component/'bridge/RustPacBoundary.c','-o',boundary)
+        run(*base,'-std=c11','-c',tree/'kits/AdrenoPM4/AdrenoPM4.c','-o',pm4)
+        run(sys.executable,tree/'scripts/gen-turnip-smoke-shaders.py')
+        (tree/'build/turnip-smoke/TurnipReplay.h').unlink(missing_ok=True)
+        exe = code/'NativeAdrenoMetal'; linkmap = out/'NativeAdrenoMetal.map'
+        run(*['xcrun','clang++',*base[2:]],'-std=c++17','-fobjc-arc','-Wno-deprecated-declarations','-bundle',
+            '-I',tree/'drivers/Adreno740','-I',tree/'kits/AdrenoPM4','-I',vk,'-I',tree/'build/turnip-smoke',
+            '-x','objective-c++',component/'NativeAdrenoMetalPlugin.mm',component/'NativeBridgeMetalFrontend.mm',
+            '-x','none',pm4,renamed,boundary,'-Wl,-map,'+str(linkmap),'-Wl,-dead_strip',
+            '-lobjc','-framework','Foundation','-framework','Metal','-framework','IOSurface',
+            '-F',sdk+'/System/Library/PrivateFrameworks','-framework','IOGPU','-framework','IOKit','-o',exe)
+        run(sys.executable,tree/'scripts/rust-pac-rewrite.py',exe,linkmap,renamed.name)
+        run('strip','-x',exe)
+        # Match the upstream builder: debug symbols are build evidence, not
+        # executable members of the signed GPUBundle.
+        symbols=code/'NativeAdrenoMetal.dSYM'
+        if symbols.exists():
+            shutil.move(symbols,out/'NativeAdrenoMetal.dSYM')
+        assert runtime_source_id(tree) == baseline
+        old.update(metal_source_sha256=new_id, baseline_metal_source_sha256=baseline)
+        (resources/'gpu-build.json').write_text(json.dumps(old,indent=2)+'\n')
+        run('codesign','--force','--sign','-','--pagesize','4096','--identifier','org.blu-sharky.NativeAdrenoMetal',bundle)
+        run('codesign','--verify','--strict',bundle)
+        detail = subprocess.run(['codesign','--display','--verbose=4',str(bundle)],capture_output=True,text=True,check=True).stderr
+        assert re.search(r'^Page size=4096$',detail,re.M)
+        dirs = inspect_code_directories(exe.read_bytes())
+        assert dirs and all(d['page_hashes_valid'] for d in dirs)
+        assert sha(turnip) == turnip_hash
+    files = {str(f.relative_to(out)):dict(sha256=sha(f),bytes=f.stat().st_size)
+             for f in sorted(bundle.rglob('*')) if f.is_file()}
+    (out/'overlay.json').write_text(json.dumps(dict(passed=True,hardware_verified=False,
+        target='/Library/GPUBundles/NativeAdrenoMetal.bundle',files=files,
+        cdhashes=sorted({d['cdhash'] for d in dirs}),CodeDirectories=dirs,
+        baseline_metal_source_sha256=baseline,metal_source_sha256=new_id,
+        bridge_sha256=sha(bridge),runtime=identity['runtime'],
+        Turnip_unchanged=True,turnip_sha256=turnip_hash),indent=2)+'\n')
+    print('PASS signed frontend overlay; Rust runtime, Turnip and base source unchanged')
+
+
+if __name__ == "__main__":
+    build_overlay()
