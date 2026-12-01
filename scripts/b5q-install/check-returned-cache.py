@@ -7,12 +7,34 @@ from b5q_abi import macho,object_symbols
 spec=importlib.util.spec_from_file_location('pac',R/'scripts/b5q-install/check-proctop-pac.py');pac=importlib.util.module_from_spec(spec);spec.loader.exec_module(pac)
 p=argparse.ArgumentParser();p.add_argument('--ci',type=Path);p.add_argument('--out',type=Path,required=True);a=p.parse_args()
 paths={}
-for name,folder in [('B5qAudioDma.o','b5q-p4-work/target'),('B5qVideoMemory.o','b5q-p4-work/target'),('B5qWifiBoard.o','b5q-p3-work/board-target'),('B5qDpLink.o','b5q-p5-work/target'),('NativeAdrenoGmuService.o','b5q-v33b-fix-work/gmu-mmio-target')]:
+for name,folder in [('B5qAudioDma.o','b5q-p4-work/target'),('VideoProbe.o','b5q-p4-work/target'),('B5qWifiBoard.o','b5q-p3-work/board-target'),('B5qDpLink.o','b5q-p5-work/target'),('NativeAdrenoGmuService.o','b5q-v33b-fix-work/gmu-mmio-target')]:
  if a.ci:paths[name],=a.ci.rglob(name)
  else:paths[name]=R/'artifacts'/folder/name
 proof={}
 for name,path in paths.items():
  scan=pac.scan(path);ins=scan['instructions'];direct=[]
+ if name=='VideoProbe.o':
+  # Dynamic video uses the client's normal pageable descriptor directly;
+  # no separately mapped Copyback staging pool exists any more.
+  raw=path.read_bytes();relocations={}
+  for seg in macho(raw)['segments']:
+   for sec in seg['sections']:
+    off,count=struct.unpack_from('<II',raw,sec['command_offset']+56)
+    for i in range(count):
+     at,bits=struct.unpack_from('<II',raw,off+i*8)
+     if bits>>27&1:relocations[sec['va']+at]=scan['symbols'][bits&0xffffff][0]
+  calls=[]
+  for i,x in enumerate(ins):
+   if x.mnemonic=='bl' and 'inTaskWithOptions' in relocations.get(x.address,''):
+    previous=ins[max(0,i-6):i]
+    if any(k.mnemonic=='mov'and k.op_str=='w1, #0x23'for k in previous):
+     assert any(k.mnemonic=='mov'and k.op_str=='w3, #0x1000'for k in previous)
+     calls.append(hex(x.address))
+  imports={n for n,_,k in scan['symbols']if k==1}
+  assert calls and {'_qcom_iris_mmu_map','_qcom_iris_mmu_unmap'}<=imports
+  proof[name]=dict(sha256=scan['sha256'],pageable_allocation_sites=calls,
+      options='InOut | Pageable (0x23)',alignment=4096,client_memory_direct=True,static_pool=False)
+  continue
  expected=0x101 if name=='NativeAdrenoGmuService.o'else 0x301
  for i,x in enumerate(ins):
   if x.mnemonic=='mov'and x.op_str in (f'w1, #{hex(expected)}',f'x1, #{hex(expected)}'):
@@ -43,4 +65,4 @@ for name,path in paths.items():
   assert calls,(name,'pool call does not supply Copyback')
   direct=[dict(caller_options_sites=calls,cache='0x300 Copyback',callee=symbol,map_options='cache|1',map_slot_PAC='IA3ed6')]
  proof[name]=dict(sha256=scan['sha256'],direct=direct)
-a.out.write_text(json.dumps(dict(passed=True,hardware_verified=False,actual_CI_objects=bool(a.ci),objects=proof),indent=2)+'\n');print('PASS actual arm64e Audio/Video/WiFi/DP NormalWB +GMU MMIOInhibit map arguments and authenticated IOMemoryDescriptor.map call')
+a.out.write_text(json.dumps(dict(passed=True,hardware_verified=False,actual_CI_objects=bool(a.ci),objects=proof),indent=2)+'\n');print('PASS actual arm64e Audio/WiFi/DP NormalWB, direct pageable Video and GMU MMIOInhibit mapping')

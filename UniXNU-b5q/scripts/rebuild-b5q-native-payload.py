@@ -141,7 +141,8 @@ def stage_kernel(source,work):
     if not transfer['artifact']['github_digest_verified']:raise ValueError('Unverified kernel artifact')
     allowed={'UniXNU-b5q/scripts/b5q_display.py','UniXNU-b5q/scripts/rebuild-b5q-native-payload.py',
              'UniXNU-b5q/porting.toml','.github/workflows/b5q-p0-p5.yml',
-             'scripts/b5q-release.py','scripts/b5q-install/test-mainline-native-packaging.py'}
+             'scripts/b5q-release.py','scripts/b5q-install/test-mainline-native-packaging.py',
+             'scripts/b5q-install/check-returned-cache.py','scripts/b5q-install/check-stage-returned-objects.py'}
     changed=set(subprocess.check_output(['git','-C',str(root),'diff','--name-only',transfer['commit'],'HEAD'],text=True).splitlines())
     if changed-allowed:raise ValueError('Kernel inputs changed: '+str(sorted(changed-allowed)))
     for name,row in transfer['files'].items():
