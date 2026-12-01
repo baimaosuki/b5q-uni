@@ -78,3 +78,21 @@ with tempfile.TemporaryDirectory(prefix='b5q-adsp-stage-') as td:
  subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror',str(t/'stage.cpp'),'-o',str(t/'stage')],check=True)
  subprocess.run([str(t/'stage')],check=True)
  print('PASS generated ADSP stage: 159113 channel notifications produce one transition log; real state changes remain visible')
+
+with tempfile.TemporaryDirectory(prefix='b5q-audio-timeline-') as td:
+ t=Path(td);prepare_service(R/'sources/UniXNU-sheng',t/'generated');text=(t/'generated/AudioProbe.cpp').read_text()
+ a,b=function_span(text,'void syncPlayback()');sync=text[a:b]
+ code=r"""
+#include <cassert>
+#include <cstdint>
+constexpr unsigned kInFlight=4,kPeriodFrames=480,kLeadFrames=14400;constexpr int64_t kDriftLimit=1440;
+struct {uint64_t out_anchor_host=12345;uint32_t lead_frames=kLeadFrames;} control;
+struct {uint64_t done=0,first=0,next=0;decltype(control)*ctl=&control;}gAudio;
+int64_t gBaseLead;int32_t native_audio_sync[5]={0,INT32_MAX,INT32_MIN,0,0};uint64_t now;uint64_t framesNow(){return now;}
+SYNC
+int main(){for(unsigned run=0;run<100;run++){gAudio.first=gAudio.done=run*10000;gAudio.next=gAudio.first+4;
+ for(unsigned n=0;n<256;n++){gAudio.done++;now=(gAudio.done-gAudio.first)*480;gAudio.next++;syncPlayback();
+ assert(control.lead_frames==kLeadFrames&&control.out_anchor_host==12345);}}}
+""".replace('SYNC',sync)
+ (t/'timeline.cpp').write_text(code);subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',str(t/'timeline.cpp'),'-o',str(t/'timeline')],check=True);subprocess.run([str(t/'timeline')],check=True)
+ print('PASS actual syncPlayback: 100 starts/256 periods retain fixed lead and anchor across period eight and drift resync')

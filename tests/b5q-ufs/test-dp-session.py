@@ -17,6 +17,7 @@ struct Io {
  std::map<std::pair<Block,unsigned>,uint32_t> regs;
  std::vector<uint8_t> fifo,reply,edid;std::vector<unsigned> trainedRates;
  uint64_t now=0,detachAt=~0ULL;unsigned segment=0,offset=0,rx=0,starts=0,rate=0;
+ uint32_t mainReady=0;unsigned resetsOn=0,resetsOff=0;bool resetHigh=false;
  unsigned nackAt=0,dropAbove=0,slowUs=0,auxControl=0,powerAccesses=0;uint32_t auxState=0;
  uint8_t power=0xa2,revision=0x14;
  bool pending=false,online=true,clockFault=false,haltFault=false,pllFault=false,videoFault=false,eqOnly=false,corruptEdid=false,auxClosed=false,auxOnly=false;
@@ -26,7 +27,7 @@ struct Io {
   if(!auxOnly)return;
   // A real MMIO whitelist, for reads as well as writes. In particular a
   // diagnostic or failure path may not speculatively read Link or Pixel.
-  if(b==Block::Ahb){assert(off==0||off==0x10||off==0x20);return;}
+  if(b==Block::Ahb){assert(off==0||off==0x10||off==0x14||off==0x20);return;}
   if(b==Block::Aux){assert(off>=0x30&&off<=0x58&&!(off&3));return;}
   if(b==Block::DispCc){assert(off==0x81bc||off==0x81c0||off==0x8058);return;}
   if(b==Block::Phy){assert(off==0xe4||off==0x18||off==0x1c||(off>=0x20&&off<=0x58&&!(off&3)));assert(!writing||off!=0x18||value!=2);return;}
@@ -56,12 +57,18 @@ struct Io {
   if(b==Block::Pll&&off==0x1f8)return pllFault?0:1;
   if(b==Block::Pll&&off==0x1d0)return pllFault?0:3;
   if(b==Block::Phy&&off==0xe4)return auxClosed?0:(pllFault?0:3);
-  if(b==Block::Link&&off==0x40){uint32_t p=regs[{b,4}];return p==128?(videoFault?0:1):p<<3;}
+  if(b==Block::Link&&off==0x40){uint32_t p=regs[{b,4}];if(mainReady==0x8001)return p==128&&videoFault?0:mainReady;return p==128?(videoFault?0:0x8001):p<<3;}
   return regs[{b,off}];
  }
  void write(Block b,unsigned off,uint32_t value){
   allowed(b,off,true,value);
   regs[{b,off}]=value;
+  if(b==Block::Ahb&&off==0x10){
+   if(value&1)resetHigh=true;
+   else if(resetHigh){resetHigh=false;if(regs[{Block::DispCc,0x8040}]&1){mainReady=0;resetsOn++;}else resetsOff++;}
+  }
+  if(b==Block::Link&&off==4&&value==128)mainReady=0x8001;
+
   if(b==Block::DispCc&&branch(off)){
    // Parent rate/PLL must not be changed while an old link clock is live.
    regs[{b,off}]&=~(1u<<31);return;
@@ -115,6 +122,12 @@ int main(){unsigned cases=0;
   const unsigned starts=io.starts;assert(!s.train(148500)&&s.error==LinkError::Training&&!s.trained);
   assert(io.trainedRates.empty()&&io.starts>=starts&&!s.auxOn);cases++;}
 
+
+ {Io io;Session<Io>s(io);assert(s.discover(4,false)&&!io.resetsOff&&s.train()&&io.resetsOn);
+  assert(s.video()&&s.streaming&&io.mainReady==0x8001);const auto before=io.now;assert(s.stopVideo()&&!s.streaming&&!s.clock.pixelOwned);
+  assert(io.now-before>=2000&&io.regs[std::make_pair(Block::Link,4u)]==256&&io.regs[std::make_pair(Block::Pixel,0x7cu)]==2);
+  const auto resets=io.resetsOn;assert(s.stopLink()&&io.resetsOn==resets+1&&io.mainReady==0&&!io.resetsOff);
+  assert(s.train()&&s.video()&&s.stop()&&io.mainReady==0&&!io.resetsOff);cases++;}
  for(unsigned route:{2,4})for(bool reverse:{false,true}){
   Io io;Session<Io> s(io);assert(s.discover(route,reverse)&&s.auxOn&&s.modes.count==2&&s.edidBytes==256);
   assert(io.power==0xa1&&s.sinkPowered);

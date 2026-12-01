@@ -11,6 +11,7 @@
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOUserClient.h>
+#include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <libkern/c++/OSArray.h>
 #include <libkern/c++/OSData.h>
@@ -36,6 +37,25 @@ extern "C" OSObject *native_legacy_ioav_color(uint32_t,uint32_t,uint32_t,uint32_
 extern "C" void native_legacy_swap_info_dispatch(void *,void *);
 extern "C" IOReturn nativeSendAsyncResult(io_user_reference_t *,IOReturn,io_user_reference_t *,uint32_t,IOOptionBits)
  __asm("__ZN12IOUserClient28sendAsyncResult64WithOptionsEPyiS0_jj");
+// IOMobileFramebuffer caches the DT display list once per process. Publish
+// this implemented endpoint before launchd, independent of cable presence.
+static IOService *externalProvider;
+extern "C" bool b5q_dp_display_prepare_provider(){
+ if(externalProvider)return true;
+ auto *parent=IOService::getResourceService();auto *dt=IORegistryEntry::fromPath("/arm-io",gIODTPlane);
+ auto *nub=new IOService;const char type[]="display-subsystem";
+ auto *kind=OSData::withBytes(type,sizeof type);
+ bool attached=false,started=false,tree=false;
+ const bool ok=parent&&dt&&nub&&kind&&nub->init()&&nub->setProperty("device_type",kind)&&
+  (attached=nub->attach(parent))&&(started=nub->start(parent))&&
+  (tree=nub->attachToParent(dt,gIODTPlane));
+ if(ok){nub->setName("dp-display",gIODTPlane);nub->setName("B5qDisplayPort");nub->setProperty("B5qExternalDisplay",true);externalProvider=nub;}
+ else if(nub){if(tree)nub->detachFromParent(dt,gIODTPlane);if(started)nub->stop(parent);if(attached)nub->detach(parent);nub->release();}
+ OSSafeReleaseNULL(kind);OSSafeReleaseNULL(dt);return ok;
+}
+extern "C" IOService *b5q_dp_display_copy_provider(){
+ if(!b5q_dp_display_prepare_provider())return nullptr;externalProvider->retain();return externalProvider;
+}
 class B5qDpDisplay:public IOMobileFramebufferLegacy {
  OSDeclareDefaultStructors(B5qDpDisplay)
  B5qDpDisplayConfig config;
@@ -45,7 +65,7 @@ class B5qDpDisplay:public IOMobileFramebufferLegacy {
  B5qDp::Modes parsedModes;
  IOTimerEventSource *fenceTimer;
  IOService *identity;
- bool live,kicking,rekick,fenceCaptured,teardownPinned;
+ bool live,kicking,rekick,fenceCaptured,teardownPinned,resourcesStopped;
  uint32_t closing,hotplugPublished,firstUserClient,swapRefusals,disconnectFailures;
  const OriginalLegacySwapRequest *validated[8],*offered,*fenceFor;
  uint64_t generation,offeredTag,frames,retired,pendingSwapTime;
@@ -244,11 +264,14 @@ public:
   return status==kIOReturnSuccess||disconnectFailed("run-action",loop,status);
  }
  void stop(IOService *provider)override{
+  if(resourcesStopped)return;
   // Normal teardown is preceded by successful disconnect. Unexpected
   // stop retains the allocation/context until the DMA owner drains it.
   if(live&&!disconnect()){if(!teardownPinned){retain();teardownPinned=true;}IOLog("B5qDP: IOMFB teardown retained\n");return;}
+  resourcesStopped=true;
   if(fenceTimer){fenceTimer->cancelTimeout();if(auto *loop=getWorkLoop())loop->removeEventSource(fenceTimer);OSSafeReleaseNULL(fenceTimer);}
-  if(identity){identity->detach(this);OSSafeReleaseNULL(identity);}releaseDefaultSurface();IOMobileFramebufferLegacy::stop(provider);
+  if(identity){identity->terminate(kIOServiceSynchronous);if(identity->getProvider()==this)identity->detach(this);OSSafeReleaseNULL(identity);}
+  releaseDefaultSurface();IOMobileFramebufferLegacy::stop(provider);
   if(teardownPinned){teardownPinned=false;release();}
  }
  void free()override{releaseDefaultSurface();IOMobileFramebufferLegacy::free();}

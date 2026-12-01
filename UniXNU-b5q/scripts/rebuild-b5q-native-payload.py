@@ -157,6 +157,32 @@ def stage_kernel(source,work):
     print('Reused completed kernel and target objects; kernel inputs unchanged')
 
 
+def pair_audio_hal(ci, work, trust_path):
+    """Pair a returned signed HAL without changing any upstream trust module."""
+    import re
+    from b5q_codesign import inspect_code_directories
+    ci,work,trust_path=Path(ci),Path(work),Path(trust_path)
+    metadata=ci/'audio-hal/report.json'
+    if not metadata.exists():return None
+    report=json.loads(metadata.read_text());bundle=ci/'audio-hal/B5qAudio.driver'
+    if not report.get('built') or report.get('target')!='arm64e-apple-macos27.0':
+        raise ValueError('Unqualified native HAL build')
+    files={p.relative_to(bundle).as_posix():p for p in bundle.rglob('*') if p.is_file()}
+    if set(files)!=set(report['files']) or any(p.is_symlink() for p in bundle.rglob('*')):
+        raise ValueError('Unexpected native HAL members')
+    for name,path in files.items():
+        if hashlib.sha256(path.read_bytes()).hexdigest()!=report['files'][name]:
+            raise ValueError('Native HAL file mismatch: '+name)
+    exe=bundle/'Contents/MacOS/B5qAudio';cdhash=report['cdhash']
+    if not re.fullmatch('[0-9a-f]{40}',cdhash) or {row['cdhash'] for row in inspect_code_directories(exe.read_bytes())}!={cdhash}:
+        raise ValueError('Native HAL signature/CDHash mismatch')
+    updated=trust_path.with_suffix('.audio-trustcache')
+    subprocess.run([sys.executable,str(Path(__file__).resolve().parents[2]/'UniXNU/scripts/trust-append-module.py'),str(trust_path),str(updated),cdhash],check=True)
+    updated.replace(trust_path)
+    shutil.copytree(bundle,work/'B5qAudio.driver',dirs_exist_ok=True)
+    return report
+
+
 def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_metal_overlay=None,payload_template_ci=None):
     import concurrent.futures,re
     R=Path(__file__).resolve().parents[2];W=Path(work).resolve()
@@ -284,7 +310,7 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
         stage=t/'files';fs.members(fat,stage);boot=stage/'EFI/UniXNU';assets=boot/'Payloads'
         for n,key in [('kernel.macho','payload_kernel_sha256'),('kernel.macho.adt','adt_sha256'),('kernel.macho.trustcache','trust_cache_sha256'),('scratch-data.img','data_ramdisk_sha256')]:assert sha(assets/n)==report[key],n
         assert (assets/'scratch-data.img').read_bytes()==struct.pack('<8sIIQQ',b'DBRDISK1',1,4096,layout['bytes'],0)
-        if payload_template_ci is not None:
+        if payload_template_ci is not None or (ci/'audio-hal/report.json').exists():
             # Reuse only the payload template's immutable assets. Apply the
             # official panic-screen and POST seal to the returned new kernel.
             shutil.copyfile(ci/'kernel/kernel.macho',assets/'kernel.macho')
@@ -315,9 +341,11 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
         from b5q_display import pair_overlay_trust
         overlay_report=pair_overlay_trust(R/'UniXNU',tree,overlay,trust_path,
             keep_prior_plugin_cdhash=keep_prior_plugin_cdhash)
+        audio_report=pair_audio_hal(ci,W,trust_path)
         trust=trust_path.read_bytes()
         for cdhash in overlay_report['overlay_cdhashes']:
             assert bytes.fromhex(cdhash) in trust,'plugin CDHash absent from paired ESP'
+        if audio_report:assert bytes.fromhex(audio_report['cdhash']) in trust
 
 
         assert len(chosen['darwinboot-memory-outside'])==16*board['payload']['adt']['owned_memory_outside_ranges']
@@ -326,7 +354,7 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
         sealed=t/'seal-verify' ;shutil.copyfile(assets/'kernel.macho',sealed)
         run(sys.executable,R/'UniXNU/scripts/seal-source-crypto-kernel.py',sealed,'--kernel-args',line,env=dict(os.environ,UNIXNU_XNU_ARCH='arm64e',UNIXNU_IOS_VERSION='27.0',UNIXNU_XNU_TARGET='macosx'))
         assert sha(sealed)==sha(assets/'kernel.macho')
-        if payload_template_ci is not None:
+        if payload_template_ci is not None or audio_report:
             local_payload=W/'payload.img'
             shutil.copyfile(fat,local_payload)
             for member in ('kernel.macho','kernel.macho.crypto-hmac.json','kernel.macho.adt','kernel.macho.trustcache'):
@@ -374,7 +402,11 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
     result=dict(passed=True,status='HOST_VERIFIED_PENDING_HARDWARE',ci_run=expected['id'],commit=expected['head_sha'],esp=rec(esp),members=members,
         fixups=board['payload']['text_fixups'],kernel_args_bytes=len(line.encode()),linked_boot_policy_verified=True,backlight_source_identity_verified=True,
         GPUBundle=str(plugin),GPUBundle_cdhashes=overlay_report['cdhashes'],GPUBundle_transition_cdhashes=overlay_report.get('kept_prior_plugin_cdhashes',[]),GPUBundle_trust=overlay_report,GPUBundle_rebuilt=reuse_metal_overlay is None,firmware_rebuilt=any(j['name']=='b5q UEFI source build' and j['conclusion']=='success' for j in json.loads((W/'ci-jobs.json').read_text())),firmware=rec(fd),loader=rec(loader),loader_source=loader_source,runtime_rebuilt=False,system_Data_rebuilt=False,system_partition_written=False,GPT_written=False,
-        native_UUID_preserved=True,hardware_verified=False,payload_built_locally=payload_template_ci is not None,CI_conclusion=expected['conclusion'])
+        native_UUID_preserved=True,hardware_verified=False,payload_built_locally=payload_template_ci is not None or audio_report is not None,CI_conclusion=expected['conclusion'])
+    if audio_report:
+        result['AudioHAL']=dict(path=str(W/'B5qAudio.driver'),cdhash=audio_report['cdhash'],
+            executable=rec(W/'B5qAudio.driver/Contents/MacOS/B5qAudio'),installation_required=True,
+            destination='/Library/Audio/Plug-Ins/HAL/B5qAudio.driver')
     (W/'package.json').write_text(json.dumps(result,indent=2)+'\n');print('PASS ESP-only package',esp,flush=True)
 
 

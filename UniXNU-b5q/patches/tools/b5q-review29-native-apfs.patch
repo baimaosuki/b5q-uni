@@ -1212,7 +1212,7 @@ index 0000000..9a642d9
 +    if name.startswith(('Library/', 'Applications/')):
 +        return name
 +    if name.startswith('GPUBundles/'):
-+        return 'Library/' + name
++        return None  # Native System is the sole sandbox-compatible bundle location
 +    return 'private/var/ngpu/' + name
 +
 +
@@ -1746,7 +1746,7 @@ new file mode 100644
 index 0000000..48a9372
 --- /dev/null
 +++ b/scripts/tests/test_macos_container.py
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,202 @@
 +import importlib.util
 +import json
 +from pathlib import Path
@@ -1941,6 +1941,7 @@ index 0000000..48a9372
 +            self.assertEqual(addon_path('Library/LaunchDaemons/wifi.plist', False), 'Library/LaunchDaemons/wifi.plist')
 +            self.assertEqual(addon_path('GPUBundles/Metal.bundle/Contents/MacOS/Metal', True),
 +                             'System/Library/Extensions/Metal.bundle/Contents/MacOS/Metal')
++            self.assertIsNone(addon_path('GPUBundles/Metal.bundle/Contents/MacOS/Metal', False))
 +            file.write_bytes(pack('../escape'))
 +            with self.assertRaisesRegex(ValueError, 'path'):
 +                addon_entries(file)

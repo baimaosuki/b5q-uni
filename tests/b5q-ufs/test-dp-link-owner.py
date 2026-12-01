@@ -52,13 +52,14 @@ uint64_t tick=0;uint64_t nowUs(){return tick;}
 std::vector<std::string> logs;
 template<class...Args>void log(const char *fmt,Args...args){char text[1024];if constexpr(sizeof...(args))snprintf(text,sizeof(text),fmt,args...);else snprintf(text,sizeof(text),"%s",fmt);logs.emplace_back(text);}
 #define IOLog(...) log(__VA_ARGS__)
+#define OSSafeReleaseNULL(p) do{if(p)(p)->release();p=nullptr;}while(0)
 unsigned ccPower=2;bool canStop=true,attached=true;unsigned transitions=0,powerOffs=0,sleeps=0;
 bool b5q_dp_link_stop(){return canStop;}
 bool b5q_usb_cable_state(B5qMax77705::Cable *c){c->valid=true;c->cc0=attached?uint8_t(0x40|ccPower):0;return true;}
 bool b5q_usb_otg(bool value){assert(!value);powerOffs++;return true;}
 void IOSleep(unsigned ms){assert(ms==100);sleeps++;}
 constexpr unsigned kIOServiceSynchronous=1;
-struct IOService{bool disconnectPass=true;unsigned released=0;IOService *getProvider(){return nullptr;}void detach(IOService *){}void release(){released++;}void terminate(unsigned){}void *getWorkLoop(){return this;}};
+struct IOService{bool disconnectPass=true;unsigned released=0;IOService *getProvider(){return nullptr;}void detach(IOService *){}void release(){released++;}void stop(IOService *){}void terminate(unsigned){}void *getWorkLoop(){return this;}};
 bool b5q_dp_display_disconnect(IOService *p){return p->disconnectPass;}
 void b5q_dp_lid_online(bool){}
 void IOLockLock(int*){}void IOLockUnlock(int*){}

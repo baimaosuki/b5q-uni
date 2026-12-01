@@ -54,13 +54,26 @@ template<class Io>struct Session {
    if(!s.phy.configure(rate,lanes,s.reverse)||!s.phy.enable())return false;
    s.linkClocksOwned=true;
    if(!s.clock.link())return false;
-   s.linkRegistersOwned=true;return s.controller.source(lanes);
+   if(!s.phy.lateInit(lanes,s.reverse))return false;
+   s.linkRegistersOwned=true;if(!s.controller.source(lanes))return false;
+   // Samsung configures the source before global reset; reset does not
+   // require a second MAINLINK enable. Clear state before the first TPS.
+   s.controller.reset();return s.controller.pattern(0);
   }
   bool levels(unsigned voltage,unsigned pre,unsigned rate){return connected()&&s.phy.levels(voltage,pre,rate,s.io.read(Block::Ahb,0));}
   bool pattern(unsigned p){return s.linkRegistersOwned?(p==0?s.controller.pattern(0):connected()&&s.controller.pattern(p)):p==0;}
  };
+ bool stopVideo(){
+  if(streaming){trace("stop-video-idle");controller.pushIdle();controller.dto(true);streaming=false;}
+  return clock.stopPixel();
+ }
  bool stopLink(){
-  if(linkRegistersOwned){trace("stop-link-controller");controller.stop();linkRegistersOwned=false;}
+  if(!stopVideo())return false;
+  if(linkRegistersOwned){
+   trace("stop-link-controller");controller.stop();
+   // Global reset must be observed while the link clock still runs.
+   trace("stop-link-reset");controller.reset();linkRegistersOwned=false;
+  }
   if(linkClocksOwned){
    trace("stop-link-clocks");if(!clock.stopLink(true))return false;
    linkClocksOwned=false;
@@ -74,7 +87,6 @@ template<class Io>struct Session {
   if(!clocksOwned&&!auxClocksOwned&&!linkClocksOwned&&!phyLinkOwned&&
      !linkRegistersOwned&&!rateOwned&&!auxOn&&!sinkPowered&&!trained&&!streaming)return true;
   bool powerOk=true,clockOk=true;
-  if(linkRegistersOwned){trace("stop-controller");controller.stop();linkRegistersOwned=false;}
   if(sinkPowered){trace("stop-sink-power");if(io.connected())powerOk=sinkPower(false);sinkPowered=false;}
   clockOk=stopLink();
   // On a failed clock halt, retain AUX and the PLL vote for a safe retry.
@@ -111,7 +123,7 @@ template<class Io>struct Session {
   if(!io.connected())return fail(LinkError::Detached);
   if(routeLanes!=2&&routeLanes!=4)return fail(LinkError::Caps);
   trace("clock-aux");discoverStep=1;clocksOwned=auxClocksOwned=true;if(!clock.aux())return fail(LinkError::Clock);
-  trace("ctrl-reset");controller.reset();trace("phy-aux-setup");phy.auxSetup(reverse);
+  trace("phy-reset");controller.phyReset();trace("phy-aux-setup");phy.auxSetup(reverse);
   const uint32_t old=io.read(Block::Aux,0x30);
   io.write(Block::Aux,0x30,old|2);io.delay(1000);io.write(Block::Aux,0x30,(old&~2u)|1);
   io.write(Block::Aux,0x3c,0xffff);io.write(Block::Aux,0x40,0xffff);auxOn=true;aux.segmentUsed=false;

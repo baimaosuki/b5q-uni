@@ -57,6 +57,22 @@ template<class Io>struct Phy {
   if(!wait(Block::Pll,0x1f8,1,2)||!wait(Block::Pll,0x1d0,1,3)||!wait(Block::Pll,0x1d0,2,4))return false;
   w(Block::Phy,0x10,0x19);return wait(Block::Phy,0xe4,1,5)&&wait(Block::Phy,0xe4,2,6);
  }
+ bool lateInit(unsigned lanes,bool reverse){
+  if((lanes!=1&&lanes!=2&&lanes!=4)||!io.connected())return false;
+  // Samsung dp_catalog_ctrl_late_phy_init, after the link clock starts.
+  const unsigned driver0=lanes==1&&reverse?0x13:0x10;
+  const unsigned driver1=lanes==1&&!reverse?0x13:0x10;
+  const unsigned bias0=lanes==4?0x3f:reverse?(lanes==1?0x3e:0x3f):0x15;
+  const unsigned bias1=lanes==4?0x3f:reverse?0x15:(lanes==1?0x3e:0x3f);
+  w(Block::Tx0,0x58,driver0);w(Block::Tx0,0x54,bias0);
+  w(Block::Tx1,0x58,driver1);w(Block::Tx1,0x54,bias1);
+  w(Block::Phy,0x10,0x18);io.delay(2000);w(Block::Phy,0x10,0x19);
+  if(!wait(Block::Phy,0xe4,2,7))return false;
+  for(auto block:txBlocks)w(block,0x5c,0x0a);
+  for(auto block:txBlocks)w(block,0x14,0x27);
+  for(auto block:txBlocks)w(block,0x0c,0x20);
+  return true;
+ }
  void disable(){w(Block::Phy,0x18,2);}
  bool levels(unsigned voltage,unsigned pre,unsigned rate,uint32_t version){
   if(voltage>3||pre>3||voltage+pre>3)return false;

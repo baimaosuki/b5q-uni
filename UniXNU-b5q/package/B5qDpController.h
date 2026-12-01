@@ -14,6 +14,9 @@ template<class Io>struct Controller {
   const uint32_t old=io.read(Block::Ahb,0x10);
   io.write(Block::Ahb,0x10,old|1);io.delay(1000);io.write(Block::Ahb,0x10,old&~1u);
  }
+ void phyReset(){io.write(Block::Ahb,0x14,5);io.delay(1000);io.write(Block::Ahb,0x14,0);}
+ void pushIdle(){w(4,1u<<8);io.delay(2000);}
+ void dto(bool ack){io.write(Block::Pixel,0x7c,ack?2u:io.read(Block::Pixel,0x7c)&~2u);}
  bool pattern(unsigned p){
   if(p!=0&&p!=1&&p!=2&&p!=3&&p!=7)return false;
   w(4,0);if(!p)return true;const unsigned bit=p==7?3:p-1;w(4,1u<<bit);
@@ -50,6 +53,7 @@ template<class Io>struct Controller {
   w(0x24,(uint32_t(m.vSync)<<16)|(uint32_t(!m.vPositive)<<31)|m.hSync|(uint32_t(!m.hPositive)<<15));
   w(0x28,(uint32_t(m.height)<<16)|m.width);
   io.write(Block::Pixel,0x14,io.read(Block::Pixel,0x14)&~(1u<<4)); // no widebus.
+  dto(false);
   w(0x30,tu.boundary);w(0x4c,tu.size);w(0x34,tu.moderation);return true;
  }
  bool video(){

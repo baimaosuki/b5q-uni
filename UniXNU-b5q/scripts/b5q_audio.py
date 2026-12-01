@@ -192,6 +192,10 @@ void cacheClean(const void *p,size_t bytes){
         '    const bool graphsReady=openGraphs();\n    IOLog("B5qAudio: prepare stage=AudioReach-graphs ok=%u step=%d status=%d\\n",graphsReady,native_audio_stats[0],native_audio_stats[1]);\n    if(!graphsReady)return;', 'graph first failure context')
     text=replace(text,'    return sheng_audio_service_start();',
         '    const bool registered=sheng_audio_service_start();\n    IOLog("B5qAudio: prepare stage=service-register ok=%u service=%d\\n",registered,native_audio_service[0]);\n    return registered;', 'service registration result')
+    # Keep the published scheduling lead fixed for each output run. Measuring
+    # DSP drift must not move CoreAudio's clock backwards at period eight.
+    text=replace(text,'        gAudio.ctl->lead_frames = (uint32_t)(want < (int64_t)kLeadFrames ? kLeadFrames : want > 24000 ? 24000 : want);',
+        '        (void)want; // diagnostics only: lead_frames is fixed at publication', 'stable published playback lead')
     probe=out/'AudioProbe.cpp';probe.write_text(text)
     for term in ['0x15000000','Cs35','SmmuBypass','kResetPin','kI2sPins','micBringUp','kLowBuffer']:
         if term in text:raise ValueError('Unadapted audio hardware input: '+term)
@@ -242,6 +246,8 @@ def prepare_hal(reference,out):
         '    if(!gControl)return kAudioHardwareNotRunningError;\n    if(o!=kDevice||!info||!main||frames>SHENG_AUDIO_RING_FRAMES||!isfinite(info->mOutputTime.mSampleTime)||info->mOutputTime.mSampleTime<0||info->mOutputTime.mSampleTime>(Float64)(1ULL<<52))return kAudioHardwareIllegalOperationError;\n    // The play position now,', 'bound native HAL input before ring access/conversion')
     text=replace(text,'    do {seq = gControl->out_seq; anchor = gControl->out_anchor_host;} while ((seq & 1) || seq != gControl->out_seq);',
         '    unsigned tries=0;\n    do {if(++tries>32)return kAudioHardwareNotRunningError;seq = gControl->out_seq; anchor = gControl->out_anchor_host;} while ((seq & 1) || seq != gControl->out_seq);', 'failed seqlock writer cannot trap the audio thread')
+    text=replace(text,'case kAudioDevicePropertyLatency: REPLY(UInt32, latencyFrames());',
+        'case kAudioDevicePropertyLatency: REPLY(UInt32, 4 * SHENG_AUDIO_PERIOD_FRAMES);', 'hardware latency excludes scheduling safety lead')
     generated=out/'ShengAudioPlugIn.c';generated.write_text(text)
     info=plistlib.loads((reference/'hal/Info.plist').read_bytes());info.update(CFBundleIdentifier='org.unixnu.b5q.audio',CFBundleExecutable='B5qAudio',CFBundleName='B5qAudio',CFBundleSupportedPlatforms=['MacOSX'],LSMinimumSystemVersion='27.0');info.pop('MinimumOSVersion')
     (out/'Info.plist').write_bytes(plistlib.dumps(info))

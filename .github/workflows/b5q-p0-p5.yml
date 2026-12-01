@@ -314,6 +314,12 @@ jobs:
           work=UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos
           addon=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["gpu_addon"])' "$work/runtime/generated.json")
           python3 UniXNU-b5q/scripts/b5q_display.py --tree "$work/tree" --addon "$addon" --out "$GITHUB_WORKSPACE/$work/metal-overlay" 2>&1 | tee "$RUNNER_TEMP/b5q-metal-overlay-console.log"
+      - name: Build signed stereo HAL with stable playback latency
+        if: success()
+        run: |
+          set -euo pipefail
+          work=UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos
+          UNIXNU_TREE="$GITHUB_WORKSPACE/$work/tree" python3 UniXNU-b5q/scripts/build-b5q-audio-hal.py "$work/audio-hal" macos27
       - name: Build actual RAM payload and package manifest
         if: success()
         id: payload
@@ -440,6 +446,7 @@ jobs:
             ${{ runner.temp }}/b5q-stage-data/owner-trust.bundle
             ${{ runner.temp }}/b5q-stage-data/original-ipsw-trust.bundle
             UniXNU/out/b5q/**/payload/payload.img
+            UniXNU/out/b5q/**/audio-hal/**
             UniXNU/out/b5q/**/device-tree/hardware.dtb
             UniXNU/out/b5q/**/tree/build/apple-key-store-state/*.o
             UniXNU/out/b5q/**/tree/build/adreno740/NativeAdrenoGmuService.o

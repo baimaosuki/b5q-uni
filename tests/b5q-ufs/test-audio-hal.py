@@ -57,6 +57,12 @@ int main(void){gControl=(void*)page;gControl->out_anchor_host=4000;clockNow=4040
  AudioObjectPropertyAddress prop={kAudioDevicePropertyStreams,kAudioObjectPropertyScopeInput,0};UInt32 n=999;
  assert(!propertyData(kDevice,&prop,0,NULL,sizeof(list),&n,list)&&!n);
  prop.mScope=kAudioObjectPropertyScopeOutput;assert(!propertyData(kDevice,&prop,0,NULL,sizeof(list),&n,list)&&n==4&&list[0]==kOutStream);
+ gControl->lead_frames=30*SHENG_AUDIO_PERIOD_FRAMES;
+ prop.mSelector=kAudioDevicePropertyLatency;UInt32 hardware=0,safety=0;
+ assert(!propertyData(kDevice,&prop,0,NULL,4,&n,&hardware)&&hardware==4*SHENG_AUDIO_PERIOD_FRAMES);
+ prop.mSelector=kAudioDevicePropertySafetyOffset;
+ assert(!propertyData(kDevice,&prop,0,NULL,4,&n,&safety)&&safety==32*SHENG_AUDIO_PERIOD_FRAMES);
+ assert(hardware+safety==36*SHENG_AUDIO_PERIOD_FRAMES);
  prop.mSelector=kAudioStreamPropertyPhysicalFormat;AudioStreamBasicDescription fmt={0};assert(!propertyData(kOutStream,&prop,0,NULL,sizeof(fmt),&n,&fmt)&&fmt.mChannelsPerFrame==2&&fmt.mSampleRate==48000&&fmt.mBitsPerChannel==32);
  assert(propertyData(kInStream,&prop,0,NULL,sizeof(fmt),&n,&fmt)==kAudioHardwareBadObjectError);
  prop.mSelector=kAudioDevicePropertyDeviceCanBeDefaultDevice;prop.mScope=kAudioObjectPropertyScopeInput;UInt32 value=1;assert(!propertyData(kDevice,&prop,0,NULL,4,&n,&value)&&!value);

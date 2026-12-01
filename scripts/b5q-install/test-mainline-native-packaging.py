@@ -261,3 +261,102 @@ for selected in (False,True):
  script='set -eu; overlay=(); '+('overlay=(--metal-overlay qualified); 'if selected else '')+'set -- ${overlay[@]+"${overlay[@]}"}; printf "%s" "$#"'
  assert subprocess.check_output(['bash','-c',script],text=True)==('2'if selected else'0')
 print('PASS nounset shell handles both empty and selected Metal overlay arguments')
+
+# Apply the production native-container tool patch in a clean pinned checkout.
+with tempfile.TemporaryDirectory(prefix='native-layout-', dir=W) as td:
+ t=Path(td)
+ subprocess.run(['git','clone','--quiet','--shared','--no-checkout',str(R/'UniXNU'),str(t/'tools')],check=True)
+ subprocess.run(['git','-C',str(t/'tools'),'checkout','--quiet','--detach','47657585'],check=True)
+ subprocess.run(['git','-C',str(t/'tools'),'apply',str(R/'UniXNU-b5q/patches/tools/b5q-review29-native-apfs.patch')],check=True)
+ fresh=load('native_layout_fresh',t/'tools/scripts/macos_container.py')
+ for name in ('GPUBundles/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal',
+              'GPUBundles/NativeAdrenoMetal.bundle/Contents/Info.plist'):
+  assert fresh.addon_path(name,False) is None
+  assert fresh.addon_path(name,True)=='System/Library/Extensions/'+name.split('/',1)[1]
+ subprocess.run([sys.executable,'-m','unittest','discover','-s',str(t/'tools/scripts/tests'),'-p','test_macos_container.py'],env=dict(os.environ,PYTHONPATH=str(t/'tools/scripts')),check=True)
+ print('PASS fresh native APFS patch application and System-only GPUBundle layout')
+
+# Reuse the signed fixture to verify the separately returned HAL is paired
+# before it is offered for installation; upstream trust bytes remain intact.
+with tempfile.TemporaryDirectory(prefix='native-hal-pair-',dir=W) as td:
+ t=Path(td);ci=t/'ci';bundle=ci/'audio-hal/B5qAudio.driver'
+ exe=bundle/'Contents/MacOS/B5qAudio';exe.parent.mkdir(parents=True);exe.write_bytes(binaries[0])
+ (bundle/'Contents/Info.plist').write_bytes(b'plist')
+ dirs=inspect_code_directories(exe.read_bytes());cdhash=dirs[0]['cdhash']
+ report=dict(built=True,target='arm64e-apple-macos27.0',cdhash=cdhash,
+    files={p.relative_to(bundle).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in bundle.rglob('*') if p.is_file()})
+ (ci/'audio-hal/report.json').write_text(json.dumps(report))
+ trust=t/'trust';trust.write_bytes(baseline)
+ result=payload_tool.pair_audio_hal(ci,t/'out',trust)
+ modules,known=trust_codec.modules(trust.read_bytes())
+ assert result['cdhash']==cdhash and cdhash in known and modules[:-1]==originals
+ assert (t/'out/B5qAudio.driver/Contents/MacOS/B5qAudio').read_bytes()==binaries[0]
+ exe.write_bytes(b'corrupt');before=trust.read_bytes()
+ try:payload_tool.pair_audio_hal(ci,t/'out',trust)
+ except ValueError:assert trust.read_bytes()==before
+ else:raise AssertionError('corrupt HAL accepted')
+ print('PASS paired HAL signature/hash validation and upstream TrustCache preservation')
+
+# Run the actual mount-time stale-Data migration helper with VFS ownership,
+# read-only System and empty-directory checks; no on-disk bundle is deleted.
+patch=(R/'UniXNU-b5q/patches/xnu/b5q-native-vm-volume.patch').read_text()
+added='\n'.join(line[1:] for line in patch.splitlines() if line.startswith('+') and not line.startswith('+++'))
+a=added.index('static void\nb5q_native_gpu_system_view(');b=added.index('\nvolatile int b5q_native_vm_volume_status',a)
+helper=added[a:b]
+fixture=r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <errno.h>
+#define NULLVP NULL
+#define VNODE_LOOKUP_NOFOLLOW 1
+#define AT_FDCWD -2
+#define UIO_SYSSPACE 1
+#define CAST_USER_ADDR_T(v) ((uintptr_t)(v))
+#define VREG 1
+#define VATTR_INIT(v) memset(v,0,sizeof(*(v)))
+#define VATTR_WANTED(v,field) ((void)(v))
+#define VATTR_SET(v,field,value) ((v)->field=(value))
+#define VATTR_IS_SUPPORTED(v,field) ((v)->supported)
+typedef void *vfs_context_t;typedef uintptr_t user_addr_t;enum uio_seg{dummy};
+struct mount{bool readonly;};typedef struct mount *mount_t;
+struct vnode{mount_t mount;bool directory;unsigned uid,mode,refs;uint64_t children;bool supported;};typedef struct vnode *vnode_t;
+struct vnode_attr{unsigned va_uid,va_gid,va_mode;uint64_t va_nchildren;bool supported;};
+struct mount rootMount,dataMount,foreign;
+struct vnode systemNode,sourceNode,emptyNode;vnode_t rootvnode=&systemNode;
+unsigned links,creates;int failure,missing;
+vfs_context_t vfs_context_kernel(void){return 0;}
+bool vfs_isrdonly(mount_t mp){return mp->readonly;}
+mount_t vnode_mount(vnode_t v){return v->mount;}
+unsigned vnode_vtype(vnode_t v){return v->directory?2:VREG;}
+bool vnode_isdir(vnode_t v){return v->directory;}
+int vnode_lookup(const char *path,int flags,vnode_t *out,vfs_context_t ctx){
+ assert(flags==VNODE_LOOKUP_NOFOLLOW&&!ctx);unsigned stage;
+ if(strstr(path,"/System/Library/Extensions/")){stage=1;*out=&systemNode;}
+ else if(strstr(path,"/Library/GPUBundles")){stage=2;*out=&sourceNode;}
+ else {assert(strstr(path,"/no-bundles"));stage=3;*out=&emptyNode;}
+ if(missing==(int)stage){*out=0;return ENOENT;}(*out)->refs++;return 0;
+}
+void vnode_put(vnode_t v){assert(v->refs);v->refs--;}
+int vnode_getattr(vnode_t v,struct vnode_attr *va,vfs_context_t ctx){assert(!ctx);va->va_uid=v->uid;va->va_mode=v->mode;va->va_nchildren=v->children;va->supported=v->supported;return 0;}
+int mkdir1at(vfs_context_t ctx,user_addr_t p,struct vnode_attr *va,int at,enum uio_seg seg){
+ assert(!ctx&&strstr((const char*)p,"/System/Volumes/Data/private/var/ngpu/no-bundles")&&va->va_uid==0&&va->va_gid==0&&va->va_mode==0755&&at==AT_FDCWD&&seg==UIO_SYSSPACE);creates++;return failure;
+}
+int vnode_setasfirmlink(vnode_t source,vnode_t target){assert(source==&sourceNode&&target==&emptyNode&&target->mount==&dataMount&&rootMount.readonly);links++;return 0;}
+HELPER
+void reset(void){rootMount=(struct mount){true};dataMount=(struct mount){false};foreign=(struct mount){false};
+ systemNode=(struct vnode){&rootMount,false,0,0755,0,0,true};sourceNode=(struct vnode){&dataMount,true,0,0755,0,0,true};emptyNode=sourceNode;links=creates=0;missing=0;failure=EEXIST;}
+int main(void){for(unsigned test=0;test<13;test++){
+ reset();if(test==1)systemNode.mount=&foreign;if(test==2)rootMount.readonly=false;
+ if(test==3)sourceNode.mount=&foreign;if(test==4)sourceNode.uid=501;if(test==5)sourceNode.mode=0777;
+ if(test==6)emptyNode.uid=501;if(test==7)emptyNode.mode=0777;if(test==8)emptyNode.children=1;
+ if(test==9)emptyNode.supported=false;if(test==10)missing=1;if(test==11)missing=2;if(test==12)failure=EROFS;
+ b5q_native_gpu_system_view(&dataMount);assert(links==(test==0));assert(!systemNode.refs&&!sourceNode.refs&&!emptyNode.refs);
+ }puts("PASS mount-time stale GPU search migration: System-only path, fail-closed ownership/emptiness and vnode balance");}
+'''.replace('HELPER',helper)
+with tempfile.TemporaryDirectory(prefix='native-gpu-view-',dir=W) as td:
+ t=Path(td);(t/'test.c').write_text(fixture)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-fsanitize=address,undefined','-no-pie',t/'test.c','-o',t/'test'],check=True)
+ subprocess.run([t/'test'],check=True)

@@ -26,6 +26,7 @@ extern "C" bool b5q_usb_cable_state(B5qMax77705::Cable *);
 extern kmod_info_t g_kernel_kmod_info;
 extern "C" bool b5q_usb_dp_phy_ready(void);
 extern "C" void b5q_dp_display_static_init(void) __asm__("__GLOBAL__sub_I_B5qDpDisplay.cpp");
+extern "C" IOService *b5q_dp_display_copy_provider();
 namespace {
 using B5qDp::Block;
 void barrier(){asm volatile("dsb sy":::"memory");}
@@ -293,7 +294,7 @@ struct Owner {
   bool arm(B5qDp::Presentation *){return b5q_dp_irq_start(&owner,Owner::frame);}
   bool disarm(){return b5q_dp_irq_stop();}
   bool video(){return owner.session.video();}
-  bool stopVideo(){if(owner.session.streaming){owner.session.controller.stop();owner.session.streaming=false;}return true;}
+  bool stopVideo(){return owner.session.stopVideo();}
   void notify(uint32_t,uint64_t){}
  } scan{*this};
  Owner():session(io){}
@@ -385,9 +386,7 @@ struct Owner {
    IOLog("B5qDP: scanout-detail video_stage=%u clk_failed=%u clk_last=%08x ctrl_failed=%u ctrl_last=%08x streaming=%u\n",
     session.videoStage,session.clock.failed,session.clockLast,session.controller.failed,session.controller.last,session.streaming);
    failure("presentation-begin");drain(this);return false;}
-  provider=new IOService;
-  if(!provider||!provider->init()||!provider->attach(IOService::getPlatform()))return failure("provider");
-  provider->setName("B5qDisplayPort");
+  provider=b5q_dp_display_copy_provider();if(!provider)return failure("provider");
   auto &config=displayConfig;config.mode=m;config.edidBytes=session.edidBytes;
   memcpy(config.edid,session.edid,config.edidBytes);config.context=this;config.present=present;config.drain=drain;
   io.trace("iomfb");
@@ -416,8 +415,9 @@ struct Owner {
   accepted=false;
   if(display&&!b5q_dp_display_disconnect(display))return stopFailed("display-disconnect");
   if(!display&&!drain(this))return stopFailed("scanout-drain");
-  if(display){display->terminate(kIOServiceSynchronous);display->release();display=nullptr;}
-  if(provider){if(provider->getProvider())provider->detach(provider->getProvider());provider->release();provider=nullptr;}
+  if(display){display->stop(provider);display->terminate(kIOServiceSynchronous);if(display->getProvider()==provider)display->detach(provider);display->release();display=nullptr;}
+  // The pre-boot DT endpoint persists; only the connected framebuffer dies.
+  OSSafeReleaseNULL(provider);
   if(!session.stop())return stopFailed("session");
   pool.close();dma={};
   if(!io.close())return stopFailed("hardware-close");

@@ -3,7 +3,7 @@ Native APFS: validated Data swap policy and bounded real swap-file diagnostics.
 diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
 --- a/bsd/vfs/vfs_syscalls.c
 +++ b/bsd/vfs/vfs_syscalls.c
-@@ -389,6 +389,68 @@
+@@ -389,6 +389,109 @@
  	return error;
  }
  
@@ -13,6 +13,46 @@ diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
 + * Reuse its firmlink on the completed Data mount, before apfs_boot_util
 + * returns to launchd's enable-swap task. No on-disk System change is made. */
 +static int mkdir1at(vfs_context_t, user_addr_t, struct vnode_attr *, int, enum uio_seg);
++
++/* Retire the old Data search directory in the live namespace only after
++ * verifying the real System bundle. No root-volume write or sandbox grant.
++ * This runs before the Data mount returns to apfs_boot_util/launchd. */
++static void
++b5q_native_gpu_system_view(mount_t mp)
++{
++    vfs_context_t ctx = vfs_context_kernel();
++    vnode_t system = NULLVP, source = NULLVP, empty = NULLVP;
++    struct vnode_attr va;
++    int error = vnode_lookup("/System/Library/Extensions/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal", VNODE_LOOKUP_NOFOLLOW, &system, ctx);
++    if (!error && (vnode_vtype(system) != VREG || vnode_mount(system) != vnode_mount(rootvnode) || !vfs_isrdonly(vnode_mount(system)))) error = EXDEV;
++    if (error) goto out;
++    error = vnode_lookup("/System/Volumes/Data/Library/GPUBundles", VNODE_LOOKUP_NOFOLLOW, &source, ctx);
++    if (error == ENOENT) {error = 0; goto out;}
++    if (!error && (!vnode_isdir(source) || vnode_mount(source) != mp)) error = EXDEV;
++    if (error) goto out;
++    VATTR_INIT(&va); VATTR_WANTED(&va, va_uid); VATTR_WANTED(&va, va_mode);
++    error = vnode_getattr(source, &va, ctx);
++    if (!error && (va.va_uid != 0 || (va.va_mode & 022))) error = EPERM;
++    if (error) goto out;
++    VATTR_INIT(&va); VATTR_SET(&va, va_uid, 0); VATTR_SET(&va, va_gid, 0); VATTR_SET(&va, va_mode, 0755);
++    error = mkdir1at(ctx, CAST_USER_ADDR_T("/System/Volumes/Data/private/var/ngpu/no-bundles"), &va, AT_FDCWD, UIO_SYSSPACE);
++    if (error == EEXIST) error = 0;
++    if (!error) error = vnode_lookup("/System/Volumes/Data/private/var/ngpu/no-bundles", VNODE_LOOKUP_NOFOLLOW, &empty, ctx);
++    if (!error && (!vnode_isdir(empty) || vnode_mount(empty) != mp)) error = EXDEV;
++    if (!error) {
++        VATTR_INIT(&va); VATTR_WANTED(&va, va_uid); VATTR_WANTED(&va, va_mode);
++        VATTR_WANTED(&va, va_nchildren);
++        error = vnode_getattr(empty, &va, ctx);
++        if (!error && (!VATTR_IS_SUPPORTED(&va, va_nchildren) || va.va_nchildren)) error = ENOTEMPTY;
++        if (!error && (va.va_uid != 0 || (va.va_mode & 022))) error = EPERM;
++    }
++    if (!error) error = vnode_setasfirmlink(source, empty);
++out:
++    if (empty) vnode_put(empty);
++    if (source) vnode_put(source);
++    if (system) vnode_put(system);
++    printf("B5qRuntime: Metal System-only search status=%d\n", error);
++}
 +volatile int b5q_native_vm_volume_status = -1;
 +static void
 +b5q_native_vm_after_mount(mount_t mp)
@@ -23,6 +63,7 @@ diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
 +	    !native_owner_root_accepted || vfs_isrdonly(mp) ||
 +	    strcmp(vfs_statfs(mp)->f_fstypename, "apfs") ||
 +	    strcmp(vfs_statfs(mp)->f_mntonname, "/System/Volumes/Data")) return;
++	b5q_native_gpu_system_view(mp);
 +	vfs_context_t ctx = vfs_context_kernel();
 +	vnode_t source = NULLVP, target = NULLVP, data = NULLVP;
 +	int error = vnode_lookup("/System/Volumes/VM", 0, &source, ctx);

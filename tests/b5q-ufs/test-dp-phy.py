@@ -56,6 +56,19 @@ int main(){unsigned cases=0;
   if(writes!=original.writes){fprintf(stderr,"trace sizes actual=%zu original=%zu\n",writes.size(),original.writes.size());for(unsigned n=0;n<writes.size()&&n<original.writes.size();n++)if(writes[n]!=original.writes[n]){fprintf(stderr,"PLL mismatch %u actual=%x/%x expected=%x/%x\n",n,std::get<1>(writes[n]),std::get<2>(writes[n]),std::get<1>(original.writes[n]),std::get<2>(original.writes[n]));break;}assert(false);}
   cases++;
  }
+
+ for(unsigned lanes:{1u,2u,4u})for(bool reverse:{false,true}){
+  Io io;io.regs[{Block::Phy,0xe4}]=2;Phy<Io> phy(io);assert(phy.lateInit(lanes,reverse)&&io.elapsed==2000);
+  const unsigned d0=lanes==1&&reverse?0x13:0x10,d1=lanes==1&&!reverse?0x13:0x10;
+  const unsigned b0=lanes==4?0x3f:reverse?(lanes==1?0x3e:0x3f):0x15,b1=lanes==4?0x3f:reverse?0x15:(lanes==1?0x3e:0x3f);
+  const std::vector<std::tuple<Block,unsigned,uint32_t>> expected={
+   {Block::Tx0,0x58,d0},{Block::Tx0,0x54,b0},{Block::Tx1,0x58,d1},{Block::Tx1,0x54,b1},
+   {Block::Phy,0x10,0x18},{Block::Phy,0x10,0x19},
+   {Block::Tx0,0x5c,0xa},{Block::Tx1,0x5c,0xa},{Block::Tx0,0x14,0x27},{Block::Tx1,0x14,0x27},{Block::Tx0,0xc,0x20},{Block::Tx1,0xc,0x20}};
+  assert(io.writes==expected);cases++;
+ }
+ {Io io;Phy<Io> phy(io);assert(!phy.lateInit(3,false)&&io.writes.empty());
+  assert(!phy.lateInit(4,false)&&phy.failed==7&&io.elapsed==12000&&io.writes.size()==6);cases++;}
  for(unsigned fault=0;fault<5;fault++){Io io;io.regs[{Block::Pll,0x1f8}]=1;io.regs[{Block::Pll,0x1d0}]=3;io.regs[{Block::Phy,0xe4}]=3;
   io.failedBlock=fault<3?Block::Pll:Block::Phy;io.failedOff=fault==0?0x1f8:fault<3?0x1d0:0xe4;
   Phy<Io>phy(io);assert(!phy.enable()&&io.elapsed==10000);cases++;}

@@ -53,6 +53,7 @@ template<class Io>struct Clock {
   io.write(Block::DispCc,off,io.read(Block::DispCc,off)&~1u);
   for(unsigned us=0;us<1000;us+=10){last=io.read(Block::DispCc,off);if(last&(1u<<31))return true;io.delay(10);}failed=off;return false;
  }
+ bool stopPixel(){if(!pixelOwned)return true;if(!disableBranch(0x8050))return false;pixelOwned=false;return true;}
  bool stopLink(bool ownedOnly=false){
   // Original dp_ctrl_disable_link_clock: drop child branches before PLL.
   const bool pixel=(!ownedOnly||pixelOwned)?disableBranch(0x8050):true;

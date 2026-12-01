@@ -35,7 +35,7 @@ struct IOService {
  bool init(){return true;}bool attach(IOService *p){parent=p;attached=true;return true;}
  IOService *getProvider(){return parent;}void detach(IOService *){parent=nullptr;attached=false;}
  void setName(const char*){}void retain(){refs++;}void release(){assert(refs);if(!--refs)delete this;}
- void terminate(unsigned){}void *getWorkLoop(){return this;}static IOService *getPlatform(){static IOService p;return &p;}
+ void stop(IOService *){}void terminate(unsigned){}void *getWorkLoop(){return this;}static IOService *getPlatform(){static IOService p;return &p;}
 };
 struct OSMetaClass{static void *preModLoad(const char*){return (void*)1;}static int postModLoad(void*){return 0;}};
 struct{const char *name="test";}g_kernel_kmod_info;void b5q_dp_display_static_init(){}
@@ -64,6 +64,7 @@ B5qDpFrameCallback irqCallback=nullptr;void *irqContext=nullptr;
 bool b5q_dp_irq_start(void *p,B5qDpFrameCallback cb){assert(!irqContext);irqContext=p;irqCallback=cb;return true;}
 bool b5q_dp_irq_stop(){if(!drainOk)return false;irqContext=nullptr;irqCallback=nullptr;return true;}
 IOService *b5q_dp_display_create(IOService *provider,const B5qDpDisplayConfig *c){assert(provider&&c);displayConfig=*c;publications++;auto *p=new IOService;p->attach(provider);return p;}
+IOService *b5q_dp_display_copy_provider(){static IOService provider;provider.retain();return &provider;}
 bool b5q_dp_display_disconnect(IOService*){return displayConfig.drain(displayConfig.context);}
 void b5q_dp_display_frame(IOService *,uint64_t tag,uint32_t,uint64_t){if(tag)completedTags++;}
 struct Hardware{
@@ -92,7 +93,7 @@ template<class Io>struct Session {
  bool stop(){streaming=trained=false;selected={};return true;}
  bool discover(unsigned n,bool){lanes=n;modes={};modes.clear();return modes.advertisedVic(16)&&modes.advertisedVic(97)&&modes.advertisedVic(4);}
  bool train(uint32_t below=0,uint32_t=0){assert(modes.count==2);const auto *m=modes.best(lanes,caps.rate,below);if(!m)return false;selected=*m;trained=true;return true;}
- bool video(){streaming=true;return true;}
+ bool video(){streaming=true;return true;}bool stopVideo(){streaming=false;return true;}
 };
 }
 '''
