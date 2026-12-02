@@ -98,6 +98,20 @@ int main(){unsigned cases=0;B5qDpPortState out{};
   assert(b5q_dp_port_poll(&out)&&enables==before);cases++;
  }
 
+ // Exhaust bounded status requests with HPD low, then accept a genuinely
+ // late Attention interrupt without reopening Alt Mode or changing lanes.
+ reset();active(out);replies[6]=packet(6,2);pdInterrupt=16;
+ assert(b5q_dp_port_poll(&out)&&out.configured&&!out.hpd);
+ replies[0x10]=packet(0x10,2);
+ for(unsigned i=0;i<6;i++){nowMs+=500;assert(b5q_dp_port_poll(&out)&&out.configured&&!out.hpd);}
+ assert(dpStatusAttempts==6);const unsigned requestsAfterSix=requests.size();
+ nowMs+=60000;assert(b5q_dp_port_poll(&out)&&requests.size()==requestsAfterSix);
+ const auto lateGeneration=out.generation;const auto lateLanes=out.lanes;
+ replies[6]=packet(6,2|128|256);pdInterrupt=16;
+ assert(b5q_dp_port_poll(&out)&&out.configured&&out.hpd&&out.hpdIrq&&out.lanes==lateLanes&&out.generation==lateGeneration);
+ assert(requests.size()==requestsAfterSix&&enables==1&&!disables);
+ assert(b5q_dp_port_poll(&out)&&out.hpd&&!out.hpdIrq);cases++;
+
  // Real board event lengths must allow a second ModeVDO, and keep its
  // objectposition through Enter and Configure on later polls.
  reset();replies[3]=packet(3,2|(4u<<8),4);put32(replies[3].data()+12,5|64|(28u<<16));

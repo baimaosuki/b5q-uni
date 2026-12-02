@@ -1608,6 +1608,17 @@ void deviceStats() {
     native_usb_stats[26]=gGlobals.va[0x70c/4];
     native_usb_stats[28]=gGlobals.va[0x40c/4];
     native_usb_stats[31]=gGlobals.va[0x408/4];
+    // Event/IRQ totals and DSTS frame numbers keep changing while idle.
+    // Report lifecycle changes immediately, activity totals every 30 seconds.
+    const uint32_t state[]={gGlobals.va[0x704/4],native_usb_stats[12],native_usb_stats[13],gIrqStormed,
+        native_usb_stats[19],__atomic_load_n(&gDeviceStackAllowed,__ATOMIC_ACQUIRE),
+        __atomic_load_n(&gXdciDesired,__ATOMIC_ACQUIRE),native_usb_stats[20],
+        gController?uint32_t(gController->getPowerState()):0u};
+    static uint32_t previous[sizeof(state)/sizeof(state[0])];static bool valid;
+    static uint64_t reportedAt;uint64_t heartbeat;
+    nanoseconds_to_absolutetime(30000000000ull,&heartbeat);const uint64_t now=mach_absolute_time();
+    if(valid&&!memcmp(state,previous,sizeof(state))&&now-reportedAt<heartbeat)return;
+    memcpy(previous,state,sizeof(state));valid=true;reportedAt=now;
     IOLog("qcom-dwc3: device dctl=%x dsts=%x events=%x evsz=%x on=%u off=%u irq=%u storm=%u\n",
           gGlobals.va[0x704/4],native_usb_stats[26],native_usb_stats[28],native_usb_stats[31],
           native_usb_stats[12],native_usb_stats[13],native_usb_stats[11],gIrqStormed);

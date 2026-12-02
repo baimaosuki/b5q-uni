@@ -229,10 +229,11 @@ void failOutstanding(Session *s,int32_t error){
     # 26C5035r IOSurfaceClientLookupFromMachPort returns the same0xc68
     # layout as selector4. base==-1 is a client-cache hit, not an empty
     # surface; Apple's client resolves it from its own cached object.
-    lease=r'''// Copies of a reply or mapped frame share its lookup client. Close exactly
-// once after the cache and every active borrower release it, including uncached replies.
+    lease=r'''// One successful lookup on an otherwise empty client owns one handle.
+// Selector1 releases its mapped IOSurfaceClient before clientClose. Cache,
+// reply and actual Iris mappings share this lease until the last DMA owner ends.
 class B5qLookupLease {
-    struct State { IOUserClient *client; uint32_t refs; };
+    struct State { IOUserClient *client; uint32_t id,refs; void (*releaseHandle)(IOUserClient *,uint32_t); };
     State *state=nullptr;
 public:
     B5qLookupLease()=default;
@@ -243,18 +244,30 @@ public:
         reset();state=next;return *this;
     }
     ~B5qLookupLease(){reset();}
+    // Transfer ownership under a state lock without invoking IOKit teardown.
+    void swap(B5qLookupLease &other){State *old=state;state=other.state;other.state=old;}
     void reset(){State *old=state;state=nullptr;if(old&&__atomic_sub_fetch(&old->refs,1,__ATOMIC_ACQ_REL)==0){
+        old->releaseHandle(old->client,old->id);
         old->client->clientClose();OSSafeReleaseNULL(old->client);delete old;
     }}
     IOUserClient *client()const{return state?state->client:nullptr;}
-    bool adopt(IOUserClient *client){reset();if(!client)return false;state=new State{client,1};return state!=nullptr;}
+    bool adopt(IOUserClient *client,uint32_t id,void (*releaseHandle)(IOUserClient *,uint32_t)){
+        reset();if(!client||!id||!releaseHandle)return false;state=new State{client,id,1,releaseHandle};return state!=nullptr;
+    }
     explicit operator bool()const{return state!=nullptr;}
     uint32_t borrowers()const{return state?__atomic_load_n(&state->refs,__ATOMIC_ACQUIRE):0;}
 };
 '''
     (out/'B5qVideoLookupLease.h').write_text('#pragma once\n#include <IOKit/IOMemoryDescriptor.h>\n#include "B5qIrisUserClient.h"\n'+lease+'\nint b5q_iris_media_qbuf(unsigned,uint32_t,void *,IOMemoryDescriptor *,const B5qLookupLease &);\n')
     host=replace(host,'#include "B5qIrisUserClient.h"','#include "B5qIrisUserClient.h"\n#include "B5qVideoLookupLease.h"','global shared lease API')
-    host=replace(host,'struct SurfaceView {','struct SurfaceView {\n    B5qLookupLease lookupLease;','lookup lifetime')
+    release=r'''void b5qSurfaceRelease(IOUserClient *client,uint32_t id){
+    const uint64_t input=id;const IOReturn status=surfaceMethod(client,1,&input,1,nullptr,0,nullptr,0);
+    if(status){static uint32_t failures;const auto n=__atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+        if(n<=4||!(n%1024))IOLog("B5qVideo: surface-release selector=1 id=%u status=%x failures=%u\n",id,status,n);}
+}
+'''
+    host=replace(host,'bool lookupSurface(IOUserClient *client,',release+'\nbool lookupSurface(IOUserClient *client,','verified selector1 owns the successful lookup reference')
+    host=replace(host,'struct SurfaceView {','struct SurfaceView {\n    B5qLookupLease lookupLease;uint8_t poolUuid[16]={};','lookup lifetime')
     media=replace(media,'#include "IrisMedia.h"','#include "IrisMedia.h"\n#include "B5qVideoLookupLease.h"','shared media lease')
     media=replace(media,'struct Slot {','struct Slot {\n    B5qLookupLease lookupLease;','lease follows actual VPU mapping')
     media=replace(media,'    if (slot.mapped) QcomIrisDeviceRelease(&slot.map);',
@@ -274,55 +287,51 @@ public:
     media+='\n'+signature+' { return b5q_iris_media_qbuf(device,session,v4l2_buffer,memory,B5qLookupLease{}); }\n'
     (out/'IrisMedia.cpp').write_text(media)
     host=replace(host,'return iris_media_qbuf(s->device, s->v4l2, &b, m.buffer ? static_cast<IOMemoryDescriptor *>(m.buffer) : m.memory);','return b5q_iris_media_qbuf(s->device,s->v4l2,&b,m.buffer ? static_cast<IOMemoryDescriptor *>(m.buffer) : m.memory,m.lookupLease);','media mapping owns lease through all success/error paths')
-    host=replace(host,'    bool good = status == kIOReturnSuccess;',r"""    uint64_t replyBase=0;uint32_t replyPlanes=0;
-    memcpy(&replyBase,result,8);memcpy(&replyPlanes,result+0x58,4);
-    if(status==kIOReturnSuccess && (replyBase==UINT64_MAX||replyPlanes!=2) && holder){
-        // Obtain an uncached reply through a distinct retained client in
-        // this guest task. Keep that client until all session mappings end.
-        IOUserClient *fresh=openSurfaceClient(current_task());
-        if(fresh&&fresh!=client){
-            uint64_t port=0;const uint64_t input[2]={id,0};
-            IOReturn retry=surfaceMethod(holder,SurfaceCreatePort,input,2,&port,1,nullptr,0);
-            if(retry==kIOReturnSuccess){
-                bzero(result,LockResultBytes);
-                retry=surfaceMethod(fresh,SurfaceLookupFromPort,&port,1,nullptr,0,result,LockResultBytes);
-                mach_port_deallocate(get_task_ipcspace(current_task()),mach_port_name_t(port));
-            }
-            memcpy(&replyBase,result,8);memcpy(&replyPlanes,result+0x58,4);
-            if(retry==kIOReturnSuccess&&replyBase!=UINT64_MAX&&replyPlanes==2&&view.lookupLease.adopt(fresh)){fresh=nullptr;status=retry;}
-            else status=retry==kIOReturnSuccess?kIOReturnBadArgument:retry;
-            if(fresh){fresh->clientClose();fresh->release();}
-        }else if(fresh)fresh->release();
-    }
-    bool good = status == kIOReturnSuccess;""",'resolve cache-hit replies without inventing planes')
+    host=replace(host,'    uint8_t *result = static_cast<uint8_t *>(IOMallocZero(LockResultBytes));',r'''    // A distinct client makes lookup ownership unambiguous: neither touch
+    // the guest's own reference nor accumulate all IDs on s->surfaces.
+    IOUserClient *caller=client;client=openSurfaceClient(current_task());
+    if(!client||client==caller){OSSafeReleaseNULL(client);return false;}
+    uint8_t *result = static_cast<uint8_t *>(IOMallocZero(LockResultBytes));''','one owned lookup client per leased surface')
+    host=replace(host,'    if (!result) return false;',
+        '    if(!result){client->clientClose();client->release();return false;}','allocation failure closes unused lookup client')
+    host=replace(host,'    bool good = status == kIOReturnSuccess;',r'''    uint64_t replyBase=0;uint32_t acquiredId=0;
+    memcpy(&replyBase,result,8);memcpy(&acquiredId,result+0x18,4);
+    // base==-1 is an existing-handle marker, not a new lookup reference.
+    // A newly opened client must return the full 0xc68-byte layout.
+    const bool acquired=status==kIOReturnSuccess&&replyBase!=UINT64_MAX&&acquiredId;
+    const bool leased=acquired&&view.lookupLease.adopt(client,acquiredId,b5qSurfaceRelease);
+    bool good=leased;
+    if(acquired&&!leased){const uint64_t input=acquiredId;surfaceMethod(client,1,&input,1,nullptr,0,nullptr,0);}''','successful lookup owns a balanced selector1 reference')
     host=replace(host,'    IOFree(result, LockResultBytes);',
-        '    if(!good)view.lookupLease.reset();\n    IOFree(result, LockResultBytes);','failed surface lookup closes temporary lease')
+        '    if(!good)view.lookupLease.reset();\n    if(!leased){client->clientClose();client->release();}\n    IOFree(result, LockResultBytes);','failed surface lookup closes temporary lease')
     host=replace(host,'struct Mapped {','struct Mapped {\n    B5qLookupLease lookupLease;','mapped surface lease ownership')
     host=replace(host,'    m.memory = memory;','    m.memory = memory;\n    m.lookupLease=view.lookupLease;','retain direct surface until unmap')
     host=replace(host,'        m.memory = nullptr;','        m.memory = nullptr;\n        m.lookupLease.reset();','failed scatter closes direct lease')
     host=replace(host,'    m.bytes = nullptr;\n}',
         '    m.lookupLease.reset();\n    m.bytes = nullptr;\n}','clear direct mapped ownership after unwiring')
-    host=replace(host,'    struct { uint32_t id; SurfaceView view; } known[48];','    struct { uint32_t id=0; SurfaceView view; uint64_t lastUsed=0; } known[256];\n    uint64_t knownSequence=0,knownReplaced=0,knownUncached=0;','known cache use order')
+    host=replace(host,'    struct { uint32_t id; SurfaceView view; } known[48];','    struct { uint32_t id=0; SurfaceView view; uint64_t lastUsed=0; } known[48];\n    uint64_t knownSequence=0,knownReplaced=0,knownUncached=0;','mainline-sized known cache')
     hit='if (s->known[i].id == surfaces[0]) { view = s->known[i].view; surface = true; }'
     if host.count(hit)!=2:raise ValueError('surface cache lookup shape changed')
     host=host.replace(hit,'if(s->known[i].id==surfaces[0]){s->known[i].lastUsed=++s->knownSequence;view=s->known[i].view;surface=true;}')
-    remember=r'''// Called under surfaceLock. No slot may lose its client while mapped;
-// temporary reply/encoder borrowers also protect it through their lease reference.
-void b5qRememberSurface(Session *s,uint32_t id,const SurfaceView &view){
-    unsigned at=s->knownCount;
-    if(at<256)++s->knownCount;
+    remember=r'''// Called under surfaceLock with an empty retirement slot owned by the caller.
+// Only transfer the evicted reference here; the caller releases it after unlocking.
+void b5qRememberSurface(Session *s,uint32_t id,const SurfaceView &view,B5qLookupLease &retired){
+    constexpr unsigned capacity=sizeof(s->known)/sizeof(s->known[0]);
+    unsigned at=0;while(at<s->knownCount&&s->known[at].id)++at;
+    if(at<s->knownCount){} // Reuse a hole without recording an eviction.
+    else if(at<capacity)++s->knownCount;
     else{
-        uint64_t oldest=UINT64_MAX;at=256;
-        for(unsigned i=0;i<256;i++){
+        uint64_t oldest=UINT64_MAX;at=capacity;
+        for(unsigned i=0;i<capacity;i++){
             const auto &entry=s->known[i];bool active=entry.view.lookupLease.borrowers()>1;
             if(!active&&entry.lastUsed<oldest){oldest=entry.lastUsed;at=i;}
         }
-        if(at==256){
+        if(at==capacity){
             const uint64_t n=++s->knownUncached;
             if(n==1||!(n%64))IOLog("B5qVideo: known-cache session=%u replaced=%llu uncached=%llu active-all=1\n",s->v4l2,s->knownReplaced,n);
             return; // The caller's view owns this non-cached lease, never a hard failure.
         }
-        s->known[at].view.lookupLease.reset();
+        retired.swap(s->known[at].view.lookupLease);
         const uint64_t n=++s->knownReplaced;
         if(n==1||!(n%64))IOLog("B5qVideo: known-cache session=%u replaced=%llu uncached=%llu active-all=0\n",s->v4l2,n,s->knownUncached);
     }
@@ -333,13 +342,87 @@ void b5qRememberSurface(Session *s,uint32_t id,const SurfaceView &view){
     host=replace(host,'int queueEncodeFrame(Session *s,',remember+'int queueEncodeFrame(Session *s,','bounded surface cache')
     cache='if (surface && s->knownCount < 48) s->known[s->knownCount++] = {surfaces[0], view};'
     assert host.count(cache)==2
-    host=host.replace(cache,'if(surface)b5qRememberSurface(s,surfaces[0],view);')
-    host=replace(host,'        s->knownCount = 0;',
-        '        for(unsigned i=0;i<s->knownCount;i++)s->known[i].view.lookupLease.reset();\n        s->replySurface={};\n        for(auto &frame:s->frames)frame.view={};\n        s->knownCount = 0;','lease release after session unmaps')
-    host=replace(host,'    s->replyHasSurface = false;','    s->replyHasSurface = false;\n    s->replySurface={};','release consumed temporary reply')
-    host=replace(host,'    f->frame = INT64_MIN;','    f->frame = INT64_MIN;\n    f->view={};','retired encoder frame releases lease')
+    host=host.replace(cache,'if(surface)b5qRememberSurface(s,surfaces[0],view,retiredCache);')
+    # The reply path also holds c->listLock, and the encoder caller holds
+    # c->lock. Keep their retirement slots in vt_host_message until both gates end.
+    host=replace(host,'    Client *c = static_cast<Client *>(host);\n    Header h;',
+        '    B5qLookupLease retiredCache,retiredReply;\n    Client *c = static_cast<Client *>(host);\n    Header h;', 'message retirements outlive all client/session locks')
+    encode='int queueEncodeFrame(Session *s, const uint8_t *m, uint32_t n, const uint32_t *surfaces, unsigned surfaceCount)'
+    host=replace(host,encode,encode[:-1]+',B5qLookupLease &retiredCache,B5qLookupLease &retiredReply)', 'encoder eviction is released outside caller lock')
+    host=replace(host,'queueEncodeFrame(s, m, n, surfaces, surfaceCount)',
+        'queueEncodeFrame(s,m,n,surfaces,surfaceCount,retiredCache,retiredReply)', 'caller owns encoder retirements')
+    host=replace(host,'    f.view = view;',
+        '    retiredReply.swap(f.view.lookupLease);\n    f.view = view;', 'overwritten encoder slot transfers its old handle before assignment')
+    marker=host.index('        if (h.type == cc("Dbuf") && !error && surfaceCount')
+    reply=host[marker:]
+    reply=replace(reply,'            IOLockUnlock(s->surfaceLock);',r'''            if(surface){
+                memcpy(view.poolUuid,uuid.value,16);
+                for(unsigned i=0;i<s->knownCount;i++)if(s->known[i].id==view.id)memcpy(s->known[i].view.poolUuid,uuid.value,16);
+            }
+            IOLockUnlock(s->surfaceLock);''','associate Dbuf pool UUID with its owned lookup')
+    host=host[:marker]+reply
+    host=replace(host,'            if (surface) { s->replySurface = view; memcpy(s->replyUuid, uuid.value, 16); }',
+        '            retiredReply.swap(s->replySurface.lookupLease);\n            s->replySurface={};\n            if(surface){s->replySurface=view;memcpy(s->replyUuid,uuid.value,16);}',
+        'reply replacement detaches its old lease under session lock, releases after client list unlock')
+    host=replace(host,'void forgetSurfaces(Session *s, const uint8_t (*uuids)[16], unsigned count) {',r'''void forgetSurfaces(Session *s, const uint8_t (*uuids)[16], unsigned count) {
+    // Dfub returns ownership to the pool. Remove only these cache holds;
+    // in-flight Iris mappings retain their lease until successful unmap.
+    B5qLookupLease retired[sizeof(s->known)/sizeof(s->known[0])+1];unsigned used=0;
+    IOLockLock(s->surfaceLock);
+    for(unsigned u=0;u<count;u++){
+        for(unsigned i=0;i<s->knownCount;i++)if(s->known[i].id&&!memcmp(s->known[i].view.poolUuid,uuids[u],16)){
+            retired[used++].swap(s->known[i].view.lookupLease);s->known[i]={};
+        }
+    }
+    IOLockUnlock(s->surfaceLock);
+    IOLockLock(s->lock);
+    for(unsigned u=0;u<count;u++)if(s->replyHasSurface&&!memcmp(s->replyUuid,uuids[u],16)){
+        retired[used++].swap(s->replySurface.lookupLease);s->replySurface={};s->replyHasSurface=false;break;
+    }
+    IOLockUnlock(s->lock);
+    for(unsigned i=0;i<used;i++)retired[i].reset();''','cache and reply use separate gates; all IOKit releases happen after unlocking')
+    host=replace(host,'bool hostRequest(Session *s, Writer &w, const uint8_t *buffer, uint64_t request) {',
+        'bool hostRequest(Session *s, Writer &w, const uint8_t *buffer, uint64_t request) {\n    B5qLookupLease retiredReply;', 'request owns deferred reply release')
+    host=replace(host,'    s->replyHasSurface = false;',
+        '    retiredReply.swap(s->replySurface.lookupLease);\n    s->replySurface={};\n    s->replyHasSurface = false;', 'request reset transfers old reply without releasing under lock')
+    host=replace(host,'    if (!sendToGuest(s->client, w, buffer)) return false;',
+        '    retiredReply.reset();\n    if (!sendToGuest(s->client, w, buffer)) return false;', 'request releases detached reply after unlocking')
+    clear=r'''// Called after worker/DMA teardown. Registry callbacks run outside session locks.
+void b5qClearSurfaces(Session *s){
+    B5qLookupLease retired[sizeof(s->known)/sizeof(s->known[0])+sizeof(s->frames)/sizeof(s->frames[0])+1];unsigned used=0;
+    IOLockLock(s->surfaceLock);
+    IOUserClient *client=s->surfaces;s->surfaces=nullptr;
+    for(unsigned i=0;i<s->knownCount;i++){retired[used++].swap(s->known[i].view.lookupLease);s->known[i]={};}
+    s->knownCount=0;IOLockUnlock(s->surfaceLock);
+    IOLockLock(s->lock);
+    retired[used++].swap(s->replySurface.lookupLease);s->replySurface={};s->replyHasSurface=false;
+    for(auto &frame:s->frames){retired[used++].swap(frame.view.lookupLease);frame.view={};}
+    IOLockUnlock(s->lock);
+    for(unsigned i=0;i<used;i++)retired[i].reset();
+    if(client){client->clientClose();client->release();}
+}
+'''
+    host=replace(host,'void teardown(Session *s) {',clear+'\nvoid teardown(Session *s) {', 'session cleanup also retires handles outside its gates')
+    old='''    if (s->surfaces) {
+        IOLockLock(s->surfaceLock);
+        s->surfaces->clientClose();
+        OSSafeReleaseNULL(s->surfaces);
+        s->knownCount = 0;
+        IOLockUnlock(s->surfaceLock);
+    }'''
+    host=replace(host,old,'    b5qClearSurfaces(s);','clear cache/reply/frame leases after worker stop without locked clientClose')
+    host=replace(host,'void retireFrame(Session *s, Session::Frame *f) {',
+        'void retireFrame(Session *s, Session::Frame *f) {\n    B5qLookupLease retired;', 'encoder retirement owns detached handle')
+    host=replace(host,'    f->frame = INT64_MIN;',
+        '    f->frame = INT64_MIN;\n    retired.swap(f->view.lookupLease);f->view={};', 'retired encoder frame releases lease after unlocking')
     host=replace(host,'        Session::Frame f = s->frames[s->frameTail % 64];',
         '        Session::Frame f = s->frames[s->frameTail % 64];\n        s->frames[s->frameTail % 64].view={};','drained encoder frame releases ring lease')
+    host=replace(host,'        if (f.frame == INT64_MIN) continue;',
+        '        if(f.frame==INT64_MIN){IOLockUnlock(s->lock);f.view={};IOLockLock(s->lock);continue;}',
+        'empty encoder drain frame releases its last copy outside the gate')
+    host=replace(host,'        emitEncoded(s, f, nullptr, 0, false, -12911);',
+        '        emitEncoded(s, f, nullptr, 0, false, -12911);\n        f.view={};',
+        'encoder drain drops its temporary surface before relocking')
     details=r'''    static uint32_t typedCount[2];
     if(h.type==cc("dcap")||h.type==cc("dsts")){
         const unsigned which=h.type==cc("dsts"),t=__atomic_add_fetch(&typedCount[which],1,__ATOMIC_RELAXED);
@@ -406,12 +489,23 @@ IOUserClient *b5qSurfaceClient(Session *s,const SurfaceView &view){
     return view.lookupLease.client()?view.lookupLease.client():s->surfaces;
 }
 bool b5qSurfaceEnd(IOUserClient *,uint32_t);
-bool b5qSurfaceBegin(IOUserClient *client,uint32_t id){
-    if(!client||!id)return false;
+bool b5qSurfaceBegin(IOUserClient *client,uint32_t id,IOReturn *error=nullptr){
     uint64_t input=id,users=0;
-    if(surfaceMethod(client,16,&input,1,&users,1,nullptr,0)!=kIOReturnSuccess||users)return false;
-    uint32_t lockData[3]={id,0,0}; // options=0: writer, never ReadOnly.
-    void *result=IOMallocZero(LockResultBytes);if(!result)return false;
+    auto refuse=[&](const char *step,unsigned selector,IOReturn status){
+        if(error)*error=status;
+        static uint32_t failures;const unsigned n=__atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
+        if(n<=8||!(n%1024))IOLog("B5qVideo: surface-write-failed step=%s selector=%u status=%x users=%llu id=%u failures=%u\n",step,selector,status,users,id,n);
+        return false;
+    };
+    if(!client||!id)return refuse("client",2,kIOReturnBadArgument);
+    const IOReturn counted=surfaceMethod(client,16,&input,1,&users,1,nullptr,0);
+    if(counted!=kIOReturnSuccess)return refuse("use-count",16,counted);
+    // CoreVideo marks a pool buffer in use when it lends it to Dbuf.
+    // Its own producer hold (and VT's transfer hold) are legitimate here.
+    // Ownership comes from Dbuf, not an invented global-use-count==0 rule.
+    // CoreVideo's pool eligibility and Metal's per-CB uses exclude consumers.
+    uint32_t lockData[3]={id,0,0}; // verified {id,options,pad}; writer options=0
+    void *result=IOMallocZero(LockResultBytes);if(!result)return refuse("result",2,kIOReturnNoMemory);
     IOExternalMethodArguments args={};args.version=kIOExternalMethodArgumentsCurrentVersion;args.selector=2;
     args.structureInput=lockData;args.structureInputSize=sizeof lockData;
     args.structureOutput=result;args.structureOutputSize=LockResultBytes;
@@ -419,11 +513,10 @@ bool b5qSurfaceBegin(IOUserClient *client,uint32_t id){
     const IOReturn status=typed?typed->externalMethod(2,reinterpret_cast<IOExternalMethodArgumentsOpaque *>(&args)):
         b5q_iris_call_external(client,2,&args);
     IOFree(result,LockResultBytes);
-    if(status!=kIOReturnSuccess)return false;
-    users=0;
-    if(surfaceMethod(client,16,&input,1,&users,1,nullptr,0)!=kIOReturnSuccess||users){
-        b5qSurfaceEnd(client,id);return false;
-    }
+    if(status!=kIOReturnSuccess)return refuse("lock",2,status);
+    if(error)*error=kIOReturnSuccess;
+    static uint32_t accepted;const unsigned n=__atomic_add_fetch(&accepted,1,__ATOMIC_RELAXED);
+    if(n<=3)IOLog("B5qVideo: surface-write-begin selector=2 status=0 users=%llu id=%u\n",users,id);
     return true;
 }
 bool b5qSurfaceEnd(IOUserClient *client,uint32_t id){
@@ -436,7 +529,7 @@ bool b5qSurfaceEnd(IOUserClient *client,uint32_t id){
         b5q_iris_call_external(client,3,&args);
     static uint32_t completed,failures;
     const uint32_t count=status?__atomic_add_fetch(&failures,1,__ATOMIC_RELAXED):__atomic_add_fetch(&completed,1,__ATOMIC_RELAXED);
-    if(count<=3||(!status&&!(count%2048)))IOLog("B5qVideo: surface-write id=%u seed=%u status=%x completed=%u failures=%u\n",id,seed,status,completed,failures);
+    if(count<=3||(!status&&!(count%2048)))IOLog("B5qVideo: surface-write selector=3 id=%u seed=%u status=%x completed=%u failures=%u\n",id,seed,status,completed,failures);
     return status==kIOReturnSuccess;
 }
 """
@@ -447,9 +540,10 @@ bool b5qSurfaceEnd(IOUserClient *client,uint32_t id){
         'bool b5qSurfaceEnd(IOUserClient *,uint32_t);\nvoid unmapBuffer(Session *s, Mapped &m) {\n    if(m.writeClient){b5qSurfaceEnd(m.writeClient,m.surfaceId);OSSafeReleaseNULL(m.writeClient);m.surfaceId=0;}','all session cleanup balances writer')
     host=replace(host,'    uint64_t length = 0;','    uint32_t surfaceId=0;IOUserClient *writeClient=nullptr;\n    uint64_t length = 0;','direct writer ownership')
     host=replace(host,'    // The device writes the pages by DMA,',r"""    IOUserClient *writer=b5qSurfaceClient(s,view);
-    if(!b5qSurfaceBegin(writer,view.id)){
+    IOReturn writeError=kIOReturnSuccess;
+    if(!b5qSurfaceBegin(writer,view.id,&writeError)){
         m.memory=nullptr;memory->complete();memory->release();m.lookupLease.reset();
-        forgetSurfaces(s,&uuid,1);return false;
+        forgetSurfaces(s,&uuid,1);s->allocationError=-12904;return false;
     }
     m.surfaceId=view.id;m.writeClient=writer;writer->retain();
     // The device writes the pages by DMA,""",'never queue a consumer-owned surface')
@@ -459,24 +553,33 @@ bool b5qSurfaceEnd(IOUserClient *client,uint32_t id){
     host=replace(host,'void dropSurface(Mapped &m) {',r"""void dropSurface(Mapped &m) {
     if(m.writeClient){b5qSurfaceEnd(m.writeClient,m.surfaceId);OSSafeReleaseNULL(m.writeClient);m.surfaceId=0;}
 """,'cancelled DMA surface balances write lock')
-    host=replace(host,'        const bool sync = syncFrame(s, frame);\n        const uint64_t request',r"""        // DQBUF and cache visibility precede the seed, and the seed precedes Demt.
+    host=replace(host,'        const bool sync = syncFrame(s, frame);\n        const uint64_t request',r"""        // Write lock already advanced seed. DQBUF/cache visibility and
+        // unlock must complete before Demt makes the frame consumable.
         const bool published=buffer.writeClient&&b5qSurfaceEnd(buffer.writeClient,buffer.surfaceId);
+        if(!published){s->allocationError=-12904;return true;}
         OSSafeReleaseNULL(buffer.writeClient);buffer.surfaceId=0;
-        if(!published){forgetSurfaces(s,&buffer.uuid,1);handOverDropped(s,frame);return true;}
         const bool sync = syncFrame(s, frame);
         const uint64_t request""",'publish DMA pixels before delivery')
     host=replace(host,'void copyFrame(Session *s, const Mapped &from, const SurfaceView &to) {','bool copyFrame(Session *s, const Mapped &from, const SurfaceView &to) {','copy reports real writer errors')
     host=replace(host,'failed(60, 0); return; }','failed(60, 0); return false; }','copy allocation error result')
     host=replace(host,'    if (!surface) failed(61, 0);\n    if (surface) {',r"""    IOUserClient *writer=b5qSurfaceClient(s,to);
-    const bool locked=surface&&b5qSurfaceBegin(writer,to.id);
-    if(!locked)failed(61,0);
+    IOReturn writeError=surface?kIOReturnSuccess:kIOReturnNoMemory;
+    const bool locked=surface&&b5qSurfaceBegin(writer,to.id,&writeError);
+    if(!locked)failed(61,writeError);
     if(locked){""",'copy writer begins before CPU stores')
     host=replace(host,'    OSSafeReleaseNULL(map);\n    memory->complete();\n    memory->release();\n}',r"""    if(locked)memory->performOperation(kIOMemoryIncoherentIOFlush,0,to.size);
     const bool published=locked&&b5qSurfaceEnd(writer,to.id);
     OSSafeReleaseNULL(map);
     memory->complete();memory->release();return published;
 }""",'CPU visibility then seed before Demt')
-    host=replace(host,'        copyFrame(s, buffer, surface);','        if(!copyFrame(s,buffer,surface)){forgetSurfaces(s,&pixelBuffer,1);handOverDropped(s,frame);return false;}','copy failure never delivers stale pixels')
+    host=replace(host,'        copyFrame(s, buffer, surface);','        if(!copyFrame(s,buffer,surface)){forgetSurfaces(s,&pixelBuffer,1);s->allocationError=-12904;return false;}','writer failure terminates once instead of endless Dbuf/Dfub churn')
+    host=replace(host,'    const bool direct = setUpDirect(s);','    const bool direct=setUpDirect(s);\n    if(s->allocationError)return false;','writer failure never silently allocates a full copying queue')
+    host=replace(host,'                handedOver = emitFrame(s, e.index, e.sec, e.bytesused);',
+        '                handedOver = emitFrame(s, e.index, e.sec, e.bytesused);\n                if(s->allocationError)continue;',
+        'terminal publish error keeps current frame outstanding for the error reply and never requeues DMA')
+    host=replace(host,'if (!s->capture[i].memory && !takeSurface(s, i)) { failed(82, int32_t(i)); continue; }',
+        'if (!s->capture[i].memory && !takeSurface(s, i)) { failed(82, int32_t(i)); if(s->allocationError)break; continue; }',
+        'stop Dbuf acquisition immediately after a terminal writer error')
     (out/'VtHost.cpp').write_text(host)
     header=(iris/'include/QcomIrisDevice.h').read_text()
     header=replace(header,'    IOMemoryMap *map;','    IOMemoryMap *map;\n    uint64_t clientBytes; /* bounded client plane length, distinct from rounded pool extent */','logical bounds')
