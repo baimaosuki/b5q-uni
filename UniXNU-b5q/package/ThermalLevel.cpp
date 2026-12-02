@@ -175,6 +175,11 @@ public:
 };
 OSDefineMetaClassAndStructors(AppleSMCSensorDispatcherUserClient, IOUserClient)
 
+extern "C" unsigned b5q_thermal_pressure(void) {
+    if(native_thermal_level_state!=1||!gLock)return 0;
+    IOLockLock(gLock);const unsigned level=currentLevel();IOLockUnlock(gLock);return level;
+}
+
 extern "C" void sheng_thermal_level_probe(void) {
     unsigned mode = 0;
     PE_parse_boot_argn("thermal-level", &mode, sizeof mode);
@@ -225,7 +230,7 @@ extern "C" void sheng_thermal_level_probe(void) {
         return;
     }
     native_thermal_level_state = 1;
-    IOLog("B5qThermal: stage=ready thermal-level=%d keys=mTPL cpu-trips=70/80/90C gpu-trips=68/78/88C hysteresis=board-CPU3/3/2-GPU2/2/2C\n",native_thermal_level_state);
+    IOLog("B5qThermal: stage=ready thermal-level=%d keys=mTPL cpu-trips=70/80/88C gpu-trips=68/78/88C hysteresis=board-CPU3/3/2-GPU2/2/2C\n",native_thermal_level_state);
     service->release();   // the platform's attachment keeps it
 }
 

@@ -30,15 +30,21 @@ void barrier(){__asm__ volatile("dsb sy":::"memory");}
 uint32_t tlmmRead(unsigned off){return tlmm[off/4];}
 void tlmmWrite(unsigned off,uint32_t value){tlmm[off/4]=value;barrier();}
 struct TlmmPins {
+ uint32_t input[2]={};bool driven[2]={};
+ unsigned index(unsigned pin){return pin&1u;}
  void configure(unsigned pin){
   const unsigned ctl=pin*0x1000;
-  tlmmWrite(ctl,tlmmRead(ctl)&~0x3ffu); // GPIO input, external pullup, 2mA.
+  input[index(pin)]=tlmmRead(ctl)&~0x3ffu; // GPIO input, external pullup, 2mA.
+  tlmmWrite(ctl+4,tlmmRead(ctl+4)&~2u); // Output latch remains low; only OE changes per bit.
+  tlmmWrite(ctl,input[index(pin)]);driven[index(pin)]=false;
  }
  void low(unsigned pin,bool drive){
-  const unsigned ctl=pin*0x1000;
-  if(drive)tlmmWrite(ctl+4,tlmmRead(ctl+4)&~2u);
-  const uint32_t config=tlmmRead(ctl)&~(1u<<9);
-  tlmmWrite(ctl,config|(drive?(1u<<9):0));
+  if(driven[index(pin)]==drive)return;
+  driven[index(pin)]=drive;
+  tlmm[pin*0x1000/4]=input[index(pin)]|(drive?(1u<<9):0);
+  // Device MMIO preserves per-pin order. The phase delay/read follows;
+  // no global completion barrier or output-latch RMW is needed per bit.
+  __asm__ volatile("dmb oshst":::"memory");
  }
  bool high(unsigned pin){return tlmmRead(pin*0x1000+4)&1u;}
  void delay(unsigned us){IODelay(us);}
@@ -67,7 +73,6 @@ bool powerTouch(){
 bool packet(TouchBus &bus,uint8_t &code,unsigned &length){
  uint8_t h[4];if(!bus.read(h,4))return false;code=h[1];length=unsigned(h[2])|(unsigned(h[3])<<8);
  if(h[0]!=0xa5||length>4096){IOLog("B5qTouch: stage=header hdr=%02x/%02x/%02x/%02x\n",h[0],h[1],h[2],h[3]);return false;}
- if(length)IODelay(100);
  return B5qTouch::continuation([&bus](uint8_t *p,unsigned n){return bus.read(p,n);},message,length);
 }
 extern "C" uint32_t b5q_display_rotation(void);
@@ -235,7 +240,7 @@ void worker(void *,wait_result_t){
     if(!configureReports(bus))break;
    }
    // Drain a sustained interrupt in batches so another thread can run.
-   if(++consecutive==128){consecutive=0;IOSleep(1);}
+   if(++consecutive==8){consecutive=0;IOSleep(1);}
   }
  }while(false);
  if(irqAttached){

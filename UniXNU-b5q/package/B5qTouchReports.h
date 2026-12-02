@@ -26,12 +26,14 @@ struct Reports {
    return error();
   }
   if(!mode || code!=mode)return ReportResult::Ignore;
+  bool wasActive=false;for(const auto &point:points)wasActive|=point.kind==1;
   DeltaStats stats;
   const bool ok=code==0x11?parse(cfg,cn,data,n,points,maximum):
                 code==0xc1?sec(data,n,points,&stats):false;
   if(!ok)return error();
   palm+=stats.palm;invalid+=stats.invalid;
-  return ReportResult::Frame;
+  bool active=false;for(const auto &point:points)active|=point.kind==1;
+  return active||wasActive?ReportResult::Frame:ReportResult::Ignore;
  }
 };
 }

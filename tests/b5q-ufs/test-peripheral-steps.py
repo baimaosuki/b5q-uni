@@ -30,3 +30,38 @@ with tempfile.TemporaryDirectory(prefix='b5q-peripheral-steps-')as td:
  p=Path(td)/'test.cpp';p.write_text(stub+body+test);out=p.with_suffix('')
  subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',str(p),'-o',str(out)],check=True)
  subprocess.run([str(out)],check=True)
+
+# The production governor policy is shared by CPU/L3 and GMU DCVS.
+with tempfile.TemporaryDirectory(prefix='b5q-thermal-governor-') as td:
+ p=Path(td)/'test.cpp';p.write_text(r'''
+#include "B5qPowerPolicy.h"
+#include "ThermalLevel.h"
+#include <cassert>
+#include <cstdio>
+int main(){
+ const uint32_t cpu[]={307200,768000,1286400,1497600,1920000};
+ const uint32_t gpu[]={0,124,220,295,348,401,475,550,615};
+ for(unsigned level=0;level<4;level++)for(unsigned d=0;d<3;d++){
+  assert(B5qPower::cpuTarget(cpu,5,d,level,0,false,false,60)==0);
+  auto top=B5qPower::cpuTarget(cpu,5,d,level,4,true,true,60);
+  assert(cpu[top]<=B5qPower::cpuCap(d,level));
+  if(level)assert(B5qPower::cpuTarget(cpu,5,d,level,0,true,true,60)==0);
+ }
+ assert(B5qPower::cpuTarget(cpu,5,0,0,0,true,true,60)==0);
+ assert(B5qPower::cpuTarget(cpu,5,1,0,0,true,false,60)==0);
+ assert(B5qPower::cpuTarget(cpu,5,2,0,0,true,false,60)==0);
+ assert(B5qPower::cpuTarget(cpu,5,1,0,0,false,true,60)<4);
+ assert(gpu[B5qPower::gpuCeiling(gpu,9,2)]<=475);
+ assert(gpu[B5qPower::gpuCeiling(gpu,9,3)]<=295);
+ assert(B5qPower::l3Target(0,0)==0&&B5qPower::l3Target(1920000,0)==1920000);
+ assert(B5qPower::l3Target(1920000,1)==1000000);
+ assert(thermal_level_input(0,69999,thermal_level_cpu_trips)==0);
+ assert(thermal_level_input(0,70000,thermal_level_cpu_trips)==1);
+ assert(thermal_level_input(0,80000,thermal_level_cpu_trips)==2);
+ assert(thermal_level_input(0,88000,thermal_level_cpu_trips)==3);
+ assert(thermal_level_input(3,87000,thermal_level_cpu_trips)==3);
+ assert(thermal_level_input(3,85000,thermal_level_cpu_trips)==2);
+ puts("PASS production governor: idle minima,E-core no frame floor,35percent d1 floor,submax boost,thermal CPU/GPU/L3 ceilings and hysteresis");
+}
+''')
+ out=p.with_suffix('');subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-fsanitize=address,undefined','-I'+str(root/'UniXNU-b5q/package'),p,'-o',out],check=True);subprocess.run([out],check=True)

@@ -196,6 +196,9 @@ void cacheClean(const void *p,size_t bytes){
     # DSP drift must not move CoreAudio's clock backwards at period eight.
     text=replace(text,'        gAudio.ctl->lead_frames = (uint32_t)(want < (int64_t)kLeadFrames ? kLeadFrames : want > 24000 ? 24000 : want);',
         '        (void)want; // diagnostics only: lead_frames is fixed at publication', 'stable published playback lead')
+    text=replace(text,'kLeadFrames = 30 * kPeriodFrames','kLeadFrames = 8 * kPeriodFrames','80ms stable scheduling lead')
+    text=replace(text,'        gAudio.next = (uint64_t)((int64_t)now + gBaseLead + kPeriodFrames / 2) / kPeriodFrames;',
+        '        const int64_t target=(int64_t)now+gBaseLead+kPeriodFrames/2;const uint64_t next=target>0?(uint64_t)target/kPeriodFrames:0;\n        if(next>gAudio.next)gAudio.next=next; // never replay old periods after overload', 'monotonic output sequence on resync')
     probe=out/'AudioProbe.cpp';probe.write_text(text)
     for term in ['0x15000000','Cs35','SmmuBypass','kResetPin','kI2sPins','micBringUp','kLowBuffer']:
         if term in text:raise ValueError('Unadapted audio hardware input: '+term)
@@ -248,6 +251,11 @@ def prepare_hal(reference,out):
         '    unsigned tries=0;\n    do {if(++tries>32)return kAudioHardwareNotRunningError;seq = gControl->out_seq; anchor = gControl->out_anchor_host;} while ((seq & 1) || seq != gControl->out_seq);', 'failed seqlock writer cannot trap the audio thread')
     text=replace(text,'case kAudioDevicePropertyLatency: REPLY(UInt32, latencyFrames());',
         'case kAudioDevicePropertyLatency: REPLY(UInt32, 4 * SHENG_AUDIO_PERIOD_FRAMES);', 'hardware latency excludes scheduling safety lead')
+    text=replace(text,'static const UInt32 kZeroPeriod = SHENG_AUDIO_RING_FRAMES;',
+        'static const UInt32 kZeroPeriod = 8192;','170ms timestamp period exceeds100ms safety andIO period')
+    text=replace(text,'                gZeroOrigin = host > anchor ? (uint64_t)((Float64)(host - anchor) / gHostTicksPerFrame) : 0;',
+        '                (void)host;(void)anchor; // retain the publication timeline across StartIO', 'fixed timestamp grid across output restart')
+    text=replace(text,'                gZeroSeed++;','                // The shared anchor and timestamp grid did not change.', 'no false timestamp discontinuity at restart')
     generated=out/'ShengAudioPlugIn.c';generated.write_text(text)
     info=plistlib.loads((reference/'hal/Info.plist').read_bytes());info.update(CFBundleIdentifier='org.unixnu.b5q.audio',CFBundleExecutable='B5qAudio',CFBundleName='B5qAudio',CFBundleSupportedPlatforms=['MacOSX'],LSMinimumSystemVersion='27.0');info.pop('MinimumOSVersion')
     (out/'Info.plist').write_bytes(plistlib.dumps(info))

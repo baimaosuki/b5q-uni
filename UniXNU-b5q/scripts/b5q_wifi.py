@@ -76,6 +76,13 @@ static void b5q_callback_end(const struct b5q_callback *c) {
         target=out/'b5q_nw_net_callbacks.c';target.write_text(text);return target
     if source.name=='nw_cfg80211_control.c':
         text=source.read_text()
+        anchor='    if (!result && observer.event) observer.event(NW_CONTROL_SET_PORT, value, request);'
+        text=text.replace(anchor,"""    if(!result&&rdev->ops->set_power_mgmt){
+      const int ps=rdev_set_power_mgmt(rdev,primary,!!value,100);
+      lx_log(6,"B5qWifi: associated-sta-ps requested=%u result=%d",!!value,ps);
+    }
+"""+anchor)
+
         anchor='static void opened(void *unused, uint64_t session) { (void)unused; owner = session; generation++; snapshot_free(); }'
         replacement='static unsigned b5q_owner_logs;\nstatic void b5q_owner_trace(const char *event) {\n  if (__atomic_fetch_add(&b5q_owner_logs, 1u, __ATOMIC_RELAXED) < 64u)\n    lx_log(6, "B5qWifi: control-%s owner_connected=%u radio_enabled=%u generation=%u mono_ms=%llu", event, !!owner, radio_enabled, generation, lx_now_ms());\n}\nint b5q_control_owner_connected(void) { return !!owner; }\nint b5q_control_radio_enabled(void) { return radio_enabled; }\nstatic void opened(void *unused, uint64_t session) { (void)unused; owner = session; generation++; snapshot_free(); b5q_owner_trace("opened"); }'
         if text.count(anchor)!=1:raise ValueError('Pinned control opened changed')
@@ -102,6 +109,26 @@ static void b5q_callback_end(const struct b5q_callback *c) {
         out.mkdir(parents=True,exist_ok=True);target=out/'b5q_nw_cfg80211_control.c';target.write_text(text);return target
     if source.name=='nw_mainline.c':
         text=source.read_text()
+        a=text.index('void nw_mainline_signal_update(');b=text.index('\nstatic int queue_packet',a)
+        text=text[:a]+"""void b5q_mainline_radio_update(const u8 *bssid,unsigned phy,unsigned width){
+  static unsigned lastPhy,lastWidth,lastFreq,lastState;static u8 lastBssid[6];
+  struct nw_wifi_status copy;bool changed=false;
+  lx_shared_spin_lock(&boundary_lock);
+  if(status.state==NW_STA_UP&&ether_addr_equal(status.bssid,bssid)){
+    changed=lastState!=status.state||lastFreq!=status.freq_mhz||lastPhy!=phy||lastWidth!=width||!ether_addr_equal(lastBssid,bssid);
+    lastState=status.state;lastFreq=status.freq_mhz;lastPhy=phy;lastWidth=width;memcpy(lastBssid,bssid,6);copy=status;
+  }
+  lx_shared_spin_unlock(&boundary_lock);
+  if(changed&&nw_events.link_update)nw_events.link_update(&copy);
+}
+void nw_mainline_signal_update(const u8 *bssid,int signal){
+  if(signal < -127 || signal >= 0)return;
+  lx_shared_spin_lock(&boundary_lock);
+  if(status.state==NW_STA_UP&&ether_addr_equal(status.bssid,bssid))status.signal_dbm=signal;
+  lx_shared_spin_unlock(&boundary_lock);
+}
+"""+text[b:]
+
         text=text.replace('static struct ui_request ui;', 'static struct ui_request ui;\nstatic u64 b5q_ui_since;')
         for op in ['JOIN','DISCONNECT','SCAN']:
             old='ui.operation = NW_CONTROL_'+op+'_REQUEST;'
@@ -214,6 +241,28 @@ static void probe_frame(const uint8_t *frame, size_t length, bool out) {
     power='case kPower: { uint32_t in[6]; if (copy_in(rq, in, sizeof in)) return EFAULT;'
     if text.count(power)!=1:raise ValueError('Pinned Apple80211 power request changed')
     text=text.replace(power,power+' static unsigned powerLogs;if(powerLogs++<32)log(6,"wifi-net: power-request mono_ms=%llu pid=%d requested=%u previous=%u",continuous_ms(),proc_selfpid(),in[2],gPower);')
+    text=text.replace('"WCN7850"','"WCN6855"')
+    declaration='extern "C" unsigned b5q_wifi_channel(unsigned,uint32_t *,uint32_t *);\nextern "C" unsigned b5q_wifi_radio_info(unsigned *,char *);\n'
+    text=text.replace('void fill_channel(channel &c, uint32_t mhz) {',declaration+'void fill_channel(channel &c, uint32_t mhz) {')
+    text=text.replace('w[1] = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40;', 'w[1] = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x80 | 0x100;')
+    old='w[2] = st.state == NW_STA_UP ? 0x8 : 0;'
+    text=text.replace(old,'unsigned width=20;char region[3]={};w[2]=st.state==NW_STA_UP?b5q_wifi_radio_info(&width,region):0;')
+    text=text.replace('fill_channel(*reinterpret_cast<channel *>(out.raw + 4), st.freq_mhz);',
+        'fill_channel(*reinterpret_cast<channel *>(out.raw + 4), st.freq_mhz);{unsigned width=20;char region[3]={};b5q_wifi_radio_info(&width,region);auto &c=*reinterpret_cast<channel *>(out.raw+4);c.flags=(c.flags&~0xc06u)|(width==160?0x800:width==80?0x400:width==40?4:2);}')
+    text=text.replace('  case kPhyMode:','  case kPhyMode: {').replace('return copy_out(rq, w, 12);','return copy_out(rq, w, 12);}')
+    text=text.replace('case kSupportedChannels: case kHwSupportedChannels: {','case kChannelsInfo: case kSupportedChannels: case kHwSupportedChannels: {')
+    a=text.index('    static const uint16_t known[] =');b=text.index('    out.chans.count = n;',a)
+    text=text[:a]+"""    for(unsigned i=0;i<401;i++){
+      uint32_t frequency=0,flags=0;if(!b5q_wifi_channel(i,&frequency,&flags))break;
+      if(flags&1)continue; // IEEE80211_CHAN_DISABLED; never advertise a forbidden channel.
+      auto &c=out.chans.list[n++];fill_channel(c,frequency);
+      if(!(flags&2))c.flags|=0x80; // IEEE80211_CHAN_NO_IR forbids active scan.
+      if(flags&8)c.flags|=0x100; // IEEE80211_CHAN_RADAR.
+    }
+"""+text[b:]
+    a=text.index('void country(char cc[3]) {');b=text.index('\nint map_state',a)
+    text=text[:a]+"""void country(char cc[3]) {unsigned width=20;b5q_wifi_radio_info(&width,cc);}
+"""+text[b:]
     replacements=[
         ('  mbuf_pkthdr_setheader(m, mbuf_data(m)); mbuf_adj(m, 14);',
          '''  // Direct ifnet_input bypasses IONetworkInterface::inputPacket and
@@ -233,7 +282,7 @@ static void probe_frame(const uint8_t *frame, size_t length, bool out) {
       previous={true,current.state,pending,gAssocResult,e};
       if (stateChanged || e) log(6, "wifi-net: state op %d %c ret %d sta %u pending %u res %d rssi %d", type,'''),
         ('if (shown < 300 || first || joinState)',
-         'if ((type == kAssociateResult || type == kState) ? (first || stateChanged || e) : (shown < 300 || first || joinState))'),
+         'if ((type == kAssociateResult || type == kState || type == kAuthType) ? (first || stateChanged || e) : (shown < 300 || first || joinState))'),
         (log_anchor, log_anchor + probe_helpers),
         ('    const errno_t error = ifnet_input(gIf, packets, &inc);', '''    const errno_t error = ifnet_input(gIf, packets, &inc);
     // dlil's Skywalk path does not apply inc to the legacy ifnet counters.

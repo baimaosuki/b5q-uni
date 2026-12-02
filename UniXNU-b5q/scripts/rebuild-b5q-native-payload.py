@@ -272,7 +272,7 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
     roles={n:layout[n]['uuid'].lower()for n in ('system','data','preboot','vm','update','hardware','xart')}
     for p in native.glob('*.json'):assert sha(p)==sha(BASE/'native-system'/p.name),p.name
     board=tomllib.loads((R/'UniXNU-b5q/board.toml').read_text());line=' '.join(board['payload']['kernel_args']);assert len(line.encode())<1023
-    assert 'vsync=48'in line.split() and len(board['payload']['text_fixups'])==2
+    assert 'vsync=60'in line.split() and len(board['payload']['text_fixups'])==2
     generated=json.loads((ci/'runtime/generated.json').read_text())
     addon=ci/'runtime'/Path(generated['gpu_addon']).name
     assert sha(addon)==sha(BASE/'runtime'/addon.name)==json.loads((native/'build-inputs.json').read_text())['addon_sha256']

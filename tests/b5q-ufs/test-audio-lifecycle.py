@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory(prefix='b5q-audio-timeline-') as td:
  code=r"""
 #include <cassert>
 #include <cstdint>
-constexpr unsigned kInFlight=4,kPeriodFrames=480,kLeadFrames=14400;constexpr int64_t kDriftLimit=1440;
+constexpr unsigned kInFlight=4,kPeriodFrames=480,kLeadFrames=3840;constexpr int64_t kDriftLimit=1440;
 struct {uint64_t out_anchor_host=12345;uint32_t lead_frames=kLeadFrames;} control;
 struct {uint64_t done=0,first=0,next=0;decltype(control)*ctl=&control;}gAudio;
 int64_t gBaseLead;int32_t native_audio_sync[5]={0,INT32_MAX,INT32_MIN,0,0};uint64_t now;uint64_t framesNow(){return now;}

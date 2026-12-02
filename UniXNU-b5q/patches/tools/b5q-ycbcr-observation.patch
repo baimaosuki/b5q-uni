@@ -59,7 +59,7 @@ index e3e6ef8..fa815ca 100644
 @@ -4644,7 +4656,20 @@ static char kUserDictionaryKey;
   [_resourceOwners removeAllObjects];
   std::vector<IOSurfaceRef> releaseSurfaces;
-  @synchronized(self){releaseSurfaces.swap(_countedSurfaces);}
+  {std::lock_guard<std::mutex> lock(_surfaceUseLock);releaseSurfaces.swap(_countedSurfaces);}
 - for(IOSurfaceRef s : releaseSurfaces){IOSurfaceDecrementUseCount(s);CFRelease(s);}
 + for(IOSurfaceRef s : releaseSurfaces){
 +  IOSurfaceDecrementUseCount(s);

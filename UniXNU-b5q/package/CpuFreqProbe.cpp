@@ -21,15 +21,11 @@
 // after 4 windows in a row that asked for less. Levels stay between `cpufreq-min=<MHz>` (default 0) and mode 3's highest
 // non-turbo level (or the cap). The XNU CPU numbers follow the DTS cpu order: cpus 0-2 are the A510 cores (domain 0, the E cluster),
 // cpus 3-6 the A715/A710 cores (domain 1), cpu 7 the X3 (domain 2).
-// Touch boost: when the touch report count moves, the P domains (1, 2) hold their highest allowed level until
-// `cpufreq-boost-ms=<ms>` (default 1000, 0 = off) after the last report, so an app launch or a scroll starts at full speed
-// instead of ramping by 1.25x per window. Outside a boost the P domains stop at the lowest level at or above half their highest
-// one, and go lower only after 12 windows in a row under 10 % busy.
-// Frame floor: GPU submits (NativeAdreno's submit count) in 2 of the last 4 windows keep every domain at or above
-// `cpufreq-frame-pct=<n>` (default 60) % of its highest level for `cpufreq-frame-ms=<ms>` (default 300, 0 = off), the E
-// domain included: the render server also runs on the A510 cores (i566 profile: 23 % of backboardd's samples on cpus 0-2) and they
-// sat at 307 MHz. i565 held the P domains at the top during frames and counted a domain's busy share as the sum of its CPUs: d1 then
-// never left 2803 MHz (99 % busy), so both are gone; a touch still holds the P domains at the top.
+// b5q policy: 200ms touch boost requests at most70percent on P domains.
+// Frame floor applies only to domain1 and at most35percent. Idle domains
+// may return to their lowest LUT entry; there is no persistent half-max floor.
+// Board thermal pressure disables boosts/floors and caps P domains. L3 follows
+// the highest active-domain vote and returns to its lowest entry when idle.
 // Throttle count: in a window where a domain's busiest CPU was at least half busy, its domain state (the frequency the hardware
 // runs, which also drops while the whole cluster idles) under 80 % of the vote counts as a throttled window, with the lowest seen.
 // Ramp count: over the last 10 s, per domain, the windows whose busiest CPU was at least 90 % busy (such a cluster is rarely all
@@ -44,6 +40,8 @@
 #include <pexpert/pexpert.h>
 #include <kern/thread.h>
 #include <mach/mach_time.h>
+#include "B5qPowerPolicy.h"
+extern "C" unsigned b5q_thermal_pressure(void);
 
 extern "C" {
 // Pinned XNU osfmk/arm/cpu_number.h declares this; the Kernel SDK omits that header.
@@ -226,7 +224,7 @@ void governorThread(void *, wait_result_t) {
     IOLog("B5qCpuFreq: governor-enter cpu=%d\n", cpu_number());
     uint64_t lastIdle[kCpus] = {}, lastT = mach_absolute_time();
     for (unsigned c = 0; c < kCpus; ++c) lastIdle[c] = kIdleMach((int)c);
-    unsigned cur[3] = {}, down[3] = {}, quiet[3] = {};
+    unsigned cur[3] = {}, down[3] = {};
     bool ready[3] = {};
     uint64_t boostAbs = 0, boostEnd = 0;
     nanoseconds_to_absolutetime((uint64_t)gBoostMs * 1000000, &boostAbs);
@@ -258,9 +256,10 @@ void governorThread(void *, wait_result_t) {
                 frameEnd = t + frameAbs;
             }
         }
-        const bool framing = t < frameEnd;
+        const unsigned thermal=b5q_thermal_pressure();
+        const bool framing = !thermal && t < frameEnd;
         if (framing) native_cpufreq_frame[1] = native_cpufreq_frame[1] + 1;
-        const bool boost = t < boostEnd;
+        const bool boost = !thermal && t < boostEnd;
         uint64_t busy[3] = {};   // per mille of the busiest CPU
         for (unsigned c = 0; c < kCpus; ++c) {
             const uint64_t idle = kIdleMach((int)c), di = idle - lastIdle[c];
@@ -309,18 +308,12 @@ void governorThread(void *, wait_result_t) {
                     fullState[d] += stateKHz / 1000;
                 }
             }
-            if (framing)
-                while (want + 1 < l.count && (uint64_t)l.khz[want] * 100 < (uint64_t)l.khz[l.count - 1] * gFramePct) ++want;
-            if (d > 0) {
-                quiet[d] = busy[d] < 100 ? quiet[d] + 1 : 0;
-                if (boost) want = l.count - 1;
-                else if (quiet[d] < 12)
-                    while (want + 1 < l.count && l.khz[want] * 2 < l.khz[l.count - 1]) ++want;
-            }
+            want=B5qPower::cpuTarget(l.khz,l.count,d,thermal,want,framing,boost,gFramePct);
+            const bool capped=l.khz[cur[d]]>B5qPower::cpuCap(d,thermal);
             if (want > cur[d]) {
                 cur[d] = want; down[d] = 0; setLevel(d, want); ++changes[d];
             } else if (want < cur[d]) {
-                if (++down[d] >= 4) {cur[d] = want; down[d] = 0; setLevel(d, want); ++changes[d];}
+                if (capped || ++down[d] >= 4) {cur[d] = want; down[d] = 0; setLevel(d, want); ++changes[d];}
             } else {
                 down[d] = 0;
             }
@@ -329,6 +322,18 @@ void governorThread(void *, wait_result_t) {
             rec.vote_mhz[d] = (uint16_t)(l.khz[cur[d]] / 1000);
             rec.state_mhz[d] = (uint16_t)((rd32(w.va, kRegDomainState) & 0xff) * kXoKHz / 1000);
             rec.busy_pm[d] = (uint16_t)busy[d];
+        }
+        uint32_t maximum=0;
+        for(unsigned d=0;d<3;d++)if(gDomain[d].va&&(rd32(gDomain[d].va,kRegEnable)&1)&&busy[d]>=100&&gDomain[d].votedKHz>maximum)maximum=gDomain[d].votedKHz;
+        if(gL3.va&&(rd32(gL3.va,kRegEnable)&1)){
+            uint32_t prev=0;unsigned at=0;uint32_t chosen=0;
+            const uint32_t target=B5qPower::l3Target(maximum,thermal);
+            for(unsigned i=0;i<kLutEntries;i++){
+                const uint32_t khz=lutKHz(rd32(gL3.va,kRegFreqLut+i*4));if(i&&khz==prev)break;prev=khz;
+                if(thermal&&khz>1000000&&chosen)break;
+                at=i;chosen=khz;if(khz>=target)break;
+            }
+            if(gL3.voted!=int(at)){wr32(gL3.va,kRegL3Vote,at);gL3.voted=int(at);gL3.votedKHz=chosen;}
         }
         IOLockUnlock(gLock);
         if (native_cpufreq_rec *ring = native_cpufreq_ring) {
@@ -369,14 +374,14 @@ extern "C" void sheng_cpufreq_poll(void) {
         bool wanted = gMode == 3 || (gMode == 2 && d == 0);
         if (w.va && wanted && w.voted < 0 && (rd32(w.va, kRegEnable) & 1)) voteDomain(d);
     }
-    if (gL3.va && gMode >= 3 && gL3.voted < 0 && (rd32(gL3.va, kRegEnable) & 1)) voteL3();
+    if (gL3.va && gMode == 3 && gL3.voted < 0 && (rd32(gL3.va, kRegEnable) & 1)) voteL3();
     refreshRow();
     native_cpufreq_stage = 2;
     IOLockUnlock(gLock);
 }
 
 extern "C" void sheng_cpufreq_probe(void) {
-    unsigned mode = 0, capMHz = 0, minMHz = 0, boostMs = 1000, frameMs = 300, framePct = 60;
+    unsigned mode = 0, capMHz = 0, minMHz = 0, boostMs = 200, frameMs = 300, framePct = 35;
     PE_parse_boot_argn("cpufreq", &mode, sizeof(mode));
     PE_parse_boot_argn("cpufreq-cap", &capMHz, sizeof(capMHz));
     PE_parse_boot_argn("cpufreq-min", &minMHz, sizeof(minMHz));

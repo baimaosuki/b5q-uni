@@ -11,7 +11,7 @@ from pathlib import Path
 DEVICE=Path(os.environ.get('UNIXNU_DEVICE',Path(__file__).resolve().parents[1])).resolve()
 LINUX='458c6079fc1d41d564c37679c8ace02cd83ee817'
 EXPORTS=set('nw_wifi_start nw_wifi_step nw_wifi_stop nw_wifi_stats nw_wifi_set_events nw_wifi_scan nw_wifi_scan_frequencies nw_wifi_bss_count nw_wifi_bss_get nw_wifi_connect nw_wifi_disconnect nw_wifi_tx nw_wifi_status_get nw_wifi_where nw_wifi_power nw_wifi_tx_packet nw_wifi_link_state nw_wifi_tx_reasons nw_wifi_buffer_stats_get nw_wifi_buffer_pool_configure nw_wifi_buffer_pool_trim nw_wifi_irq_mode nw_wifi_irq_pending nw_wifi_wait_ms nw_wifi_poll nw_wifi_control_transport_set nw_wifi_control_attach nw_wifi_control_detach nw_wifi_control_receive nw_wifi_control_writable nw_wifi_control_stats_get nw_wifi_set_platform'.split())
-EXPORTS.add('nw_wifi_disconnect_pending')
+EXPORTS.update(['nw_wifi_disconnect_pending','b5q_wifi_channel','b5q_wifi_radio_info'])
 
 def replace(s,old,new,name):
     if s.count(old)!=1:raise ValueError('Pinned ath11k '+name+' ABI changed')
@@ -142,21 +142,37 @@ def prepare(module,out):
         '\tret = ath11k_wmi_cmd_send(wmi, skb,\n\t\t\t\t  WMI_VDEV_SET_WMM_PARAMS_CMDID);\n',
         'WMM four-AC probe')
     p.write_text('extern void b5q_ath11k_trace_tx(u32, u32, size_t);\nextern void b5q_ath11k_trace_startup(u32, u32, size_t, int);\nextern void b5q_ath11k_wmi_timeout(u32);\n'+s)
-    # Identify the exact20s callback seen in the production kernel. These
-    # probes preserve both scan completion waits and country restrictions.
-    p=gen/'reg.c';s=p.read_text()
-    begin=s.index('void ath11k_regd_update_chan_list_work(');end=s.index('\nstatic bool ath11k_reg_is_world_alpha',begin)
-    body=s[begin:end]
-    body=replace(body,'\tint left;','\tint left;static unsigned traceCount;const bool trace=traceCount++<32;u64 waitedAt=0;\n\tif(trace)ath11k_info(ar->ab,"B5qWifi: regulatory-enter mono_ms=%llu scan=%u state11d=%u state=%u\\n",lx_now_ms(),ar->scan.state,ar->state_11d,ar->state);','regulatory wait entry')
-    for field,label in [('completed_11d_scan','11d'),('scan.completed','hardware')]:
-        anchor='\t\t\tleft = wait_for_completion_timeout(&ar->'+field+','
-        body=replace(body,anchor,'\t\t\twaitedAt=lx_now_ms();if(trace)ath11k_info(ar->ab,"B5qWifi: regulatory-wait kind='+label+' mono_ms=%llu scan=%u state11d=%u\\n",waitedAt,ar->scan.state,ar->state_11d);\n'+anchor,'regulatory '+label+' wait')
-        anchor='\t\t\t\t\t\t\t   ATH11K_SCAN_TIMEOUT_HZ);'
-        # Each wait has the same continuation; replace the next one only.
-        at=body.index('left = wait_for_completion_timeout(&ar->'+field+',');stop=body.index('ATH11K_SCAN_TIMEOUT_HZ);',at)+len('ATH11K_SCAN_TIMEOUT_HZ);')
-        body=body[:stop]+'\n\t\t\tif(trace)ath11k_info(ar->ab,"B5qWifi: regulatory-wake kind='+label+' mono_ms=%llu elapsed_ms=%llu left=%d scan=%u state11d=%u\\n",lx_now_ms(),lx_now_ms()-waitedAt,left,ar->scan.state,ar->state_11d);'+body[stop:]
-    body=replace(body,'\t\tath11k_wmi_send_scan_chan_list_cmd(ar, params);','\t\tif(trace)ath11k_info(ar->ab,"B5qWifi: regulatory-send mono_ms=%llu scan=%u state11d=%u\\n",lx_now_ms(),ar->scan.state,ar->state_11d);\n\t\tath11k_wmi_send_scan_chan_list_cmd(ar, params);','regulatory submit')
-    p.write_text(s[:begin]+body+s[end:])
+    # Preserve queued regulatory commands while the single wireless worker
+    # services 11d/HW completion events. Never wait inside that worker.
+    for name in ('core.h','core.c','mac.c','reg.c'):
+        p=gen/name;s=p.read_text()
+        s=s.replace('struct work_struct channel_update_work;',
+                    'struct delayed_work channel_update_work;\n\tunsigned long b5q_channel_deadline;')
+        s=s.replace('cancel_work_sync(&ar->channel_update_work)',
+                    'cancel_delayed_work_sync(&ar->channel_update_work)')
+        s=s.replace('INIT_WORK(&ar->channel_update_work, ath11k_regd_update_chan_list_work)',
+                    'INIT_DELAYED_WORK(&ar->channel_update_work, ath11k_regd_update_chan_list_work)')
+        s=s.replace('queue_work(ar->ab->workqueue, &ar->channel_update_work)',
+                    'queue_delayed_work(ar->ab->workqueue, &ar->channel_update_work, 0)')
+        if name=='reg.c':
+            begin=s.index('void ath11k_regd_update_chan_list_work(');end=s.index('\nstatic bool ath11k_reg_is_world_alpha',begin)
+            body=s[begin:end].replace('container_of(work, struct ath11k,', 'container_of(to_delayed_work(work), struct ath11k,')
+            a=body.index('\tint left;');b=body.index('\n\tINIT_LIST_HEAD',a)
+            body=body[:a]+r"""	const bool waiting=ar->state_11d!=ATH11K_11D_IDLE ||
+		ar->scan.state==ATH11K_SCAN_STARTING || ar->scan.state==ATH11K_SCAN_RUNNING;
+	if(waiting){
+		if(!ar->b5q_channel_deadline)ar->b5q_channel_deadline=jiffies+ATH11K_SCAN_TIMEOUT_HZ;
+		if(time_before(jiffies,ar->b5q_channel_deadline)){
+			queue_delayed_work(ar->ab->workqueue,&ar->channel_update_work,msecs_to_jiffies(10));return;
+		}
+		/* Keep the original bounded timeout policy, never discard params. */
+		if(ar->state_11d!=ATH11K_11D_IDLE)ar->state_11d=ATH11K_11D_IDLE;
+	}
+	ar->b5q_channel_deadline=0;
+"""+body[b:]
+            a=body.index('\t\tif (ar->state_11d');b=body.index('\t\tath11k_wmi_send_scan_chan_list_cmd',a)
+            body=body[:a]+body[b:];s=s[:begin]+body+s[end:]
+        p.write_text(s)
     p=gen/'htc.c';s=p.read_text()
     s=replace(s,'\tif (eid >= ATH11K_HTC_EP_COUNT) {\n'
         '\t\tath11k_warn(ab, "Invalid endpoint id: %d\\n", eid);\n'

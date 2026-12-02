@@ -17,6 +17,7 @@
 #include <linux/mhi.h>
 #include "B5qAth11kRddm.h"
 int b5q_ath11k_pci_init(void);
+void b5q_mainline_radio_update(const u8 *,unsigned,unsigned);
 void b5q_ath11k_pci_exit(void);
 int mhi_init_hook(void);
 int lx_init_cfg80211_init(void),lx_init_ieee80211_init(void);
@@ -297,6 +298,29 @@ int nw_wifi_start(const struct lx_platform *platform,const struct nw_board *boar
 fail:
     nw_wifi_stats.last_err=error;nw_wifi_stop();lx_log(3,"B5qWifi: ath11k startup error=%d",error);return error;
 }
+/* Read real cfg80211 regulatory state; no country or permitted channel is invented. */
+unsigned b5q_wifi_channel(unsigned index,uint32_t *frequency,uint32_t *flags){
+ if(!hardware||!frequency||!flags)return 0;
+ for(unsigned band=0;band<NUM_NL80211_BANDS;band++){
+  struct ieee80211_supported_band *s=hardware->wiphy->bands[band];if(!s)continue;
+  if(index<s->n_channels){*frequency=s->channels[index].center_freq;*flags=s->channels[index].flags;return 1;}index-=s->n_channels;
+ }return 0;
+}
+unsigned b5q_wifi_radio_info(unsigned *width,char *country){
+ *width=20;country[0]='0';country[1]='0';country[2]=0;
+ if(!hardware)return 0;
+ unsigned mode=0;struct nw_wifi_status status;nw_wifi_status_get(&status);
+ rcu_read_lock();
+ const struct ieee80211_regdomain *reg=rcu_dereference(hardware->wiphy->regd);
+ if(reg){country[0]=reg->alpha2[0];country[1]=reg->alpha2[1];}
+ struct ieee80211_sta *sta=ieee80211_find_sta_by_ifaddr(hardware,status.bssid,NULL);
+ if(sta){struct ath11k *ar=hardware->priv;struct rate_info rate;
+  spin_lock_bh(&ar->data_lock);rate=ath11k_sta_to_arsta(sta)->txrate;spin_unlock_bh(&ar->data_lock);
+  mode=rate.flags&RATE_INFO_FLAGS_HE_MCS?0x100:rate.flags&RATE_INFO_FLAGS_VHT_MCS?0x80:rate.flags&RATE_INFO_FLAGS_MCS?0x10:status.freq_mhz>=4900?2:8;
+  *width=rate.bw==RATE_INFO_BW_160?160:rate.bw==RATE_INFO_BW_80?80:rate.bw==RATE_INFO_BW_40?40:20;
+ }
+ rcu_read_unlock();return mode;
+}
 void nw_wifi_link_state(char *text,int size) {
     if(size<=0)return;text[0]=0;
     struct nw_wifi_status state;nw_wifi_status_get(&state);
@@ -309,6 +333,8 @@ void nw_wifi_link_state(char *text,int size) {
         struct rate_info rate;int signal;
         spin_lock_bh(&ar->data_lock);rate=peer->txrate;signal=(s8)peer->rssi_comb;spin_unlock_bh(&ar->data_lock);
         nw_mainline_rate_update(state.bssid,cfg80211_calculate_bitrate(&rate));
+        const unsigned phy=rate.flags&RATE_INFO_FLAGS_HE_MCS?0x100:rate.flags&RATE_INFO_FLAGS_VHT_MCS?0x80:rate.flags&RATE_INFO_FLAGS_MCS?0x10:state.freq_mhz>=4900?2:8;
+        b5q_mainline_radio_update(state.bssid,phy,rate.bw);
         if(signal) {
             if(!test_bit(WMI_TLV_SERVICE_HW_DB2DBM_CONVERSION_SUPPORT,ar->ab->wmi_ab.svc_map))signal+=ATH11K_DEFAULT_NOISE_FLOOR;
             nw_mainline_signal_update(state.bssid,signal);

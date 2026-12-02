@@ -324,7 +324,7 @@ def build_overlay():
         temp = Path(td)
         # Build the observed bridge through the official builder in an isolated
         # tree. The translator, Cargo target cache and Turnip remain shared.
-        component,new_id=overlay_frontend(tree,temp,[patch,device/'patches/tools/b5q-ycbcr-observation.patch'])
+        component,new_id=overlay_frontend(tree,temp,[patch,device/'patches/tools/b5q-upstream-command-buffer-monitor.patch',device/'patches/tools/b5q-ycbcr-observation.patch'])
         shutil.copytree(tree/'scripts',temp/'scripts')
         (temp/'.cache').symlink_to(tree/'.cache',target_is_directory=True)
         (temp/'kits').symlink_to(tree/'kits',target_is_directory=True)

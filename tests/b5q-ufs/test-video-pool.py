@@ -124,7 +124,7 @@ LEASE
 struct SurfaceView {B5qLookupLease lookupLease;};
 struct Mapped {uint32_t mappedSurface=0;};
 struct Session {
- struct Entry {uint32_t id=0;SurfaceView view;uint64_t lastUsed=0;}known[48];
+ struct Entry {uint32_t id=0;SurfaceView view;uint64_t lastUsed=0;}known[256];
  unsigned knownCount=0;uint32_t v4l2=7;uint64_t knownSequence=0,knownReplaced=0,knownUncached=0;
  Mapped capture[32],output[4];
 };
@@ -134,13 +134,13 @@ static void insert(Session &s,unsigned id){SurfaceView v;assert(v.lookupLease.ad
 int main(){
  {
   Session s;
-  for(unsigned i=1;i<=400;i++){insert(s,i);assert(s.knownCount<=48);assert(opened-closed==s.knownCount);}
-  assert(s.knownReplaced==352&&s.knownUncached==0);
+  for(unsigned i=1;i<=400;i++){insert(s,i);assert(s.knownCount<=256);assert(opened-closed==s.knownCount);}
+  assert(s.knownReplaced==144&&s.knownUncached==0);
   B5qLookupLease mediaMapping=s.known[0].view.lookupLease;
   const unsigned pinned=s.known[0].id;insert(s,401);assert(s.known[0].id==pinned);
   // Keep a real reply/encoder borrower of every slot: safe non-cached
   // lookup, with its own scoped lease, must still succeed and close.
-  B5qLookupLease held[48];for(unsigned i=0;i<48;i++)held[i]=s.known[i].view.lookupLease;
+  B5qLookupLease held[256];for(unsigned i=0;i<256;i++)held[i]=s.known[i].view.lookupLease;
   const unsigned before=closed;insert(s,402);assert(s.knownUncached==1&&closed==before+1);
   for(auto &h:held)h.reset();
   for(auto &e:s.known)e.view.lookupLease.reset();
@@ -148,7 +148,7 @@ int main(){
   assert(opened==closed);
  }
  assert(opened==closed);
- puts("PASS production known-cache:400 surfaces, bounded48entries, mapped/borrowed protection, non-cached fallback and exactly-once client close");
+ puts("PASS production known-cache:400 surfaces, bounded256entries, mapped/borrowed protection, non-cached fallback and exactly-once client close");
 }
 '''.replace('LEASE',lease).replace('CACHE',cache))
 
@@ -239,3 +239,35 @@ with tempfile.TemporaryDirectory(prefix='kernel-stack-gate-')as td:
   except ValueError:pass
   else:raise AssertionError('unsafe actual kernel stack object was accepted')
  print('PASS actual arm64e stack gate: small frame accepted; >=1024 and both stack probe references rejected')
+
+# Native dcan uses ,fds and returns the signed 32-bit ,can key (26C5035r
+# guest1972fbdc4 and host19733f124). Capability queries make no hardware claims.
+format_query=function(source,'void b5qFormatQuery(')
+decodable=function(source,'bool decodableFormat(')
+run_code(r'''
+#include <cstdint>
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+#include "VtWire.h"
+using namespace vtwire;
+struct Client{};std::vector<uint8_t> response;
+struct Session{uint32_t codec=cc("avc1"),width=1920,height=1080;uint8_t *startMessage=nullptr;uint32_t startSize=0;};
+void sendToGuest(Client*,const Writer &w,const uint8_t *p){assert(w.ok());response.assign(p,p+w.size());}
+DECODABLE
+QUERY
+int main(){Client c;Session s;Header h;h.type=cc("dcan");h.request=91;
+ uint8_t request[192]{};Writer w(request,sizeof request);w.header(h.type,FlagRequest,h.uuid,h.request);unsigned n=w.size();
+ put32(request+n,16+98);put32(request+n+4,cc("para"));put32(request+n+8,cc(",fds"));put32(request+n+12,cc("=fds"));
+ auto *d=request+n+16;put32(d,98);put32(d+4,cc("avc1"));d[32]=1920>>8;d[33]=1920&255;d[34]=1080>>8;d[35]=1080&255;
+ put32(d+86,12);put32(d+90,cc("avcC"));d[94]=1;d[95]=100;n+=114;
+ s.startMessage=request;s.startSize=n;
+ b5qFormatQuery(&c,&s,h,request,n);int32_t accepted=-1;Header reply;assert(header(response.data(),response.size(),reply)&&reply.type==h.type&&reply.flags==FlagReply&&reply.request==91);
+ assert(paramS32(response.data(),response.size(),cc(",can"),accepted)&&accepted==1);
+ auto changed=std::vector<uint8_t>(request,request+n);changed[48+16+95]=77;
+ b5qFormatQuery(&c,&s,h,changed.data(),changed.size());assert(paramS32(response.data(),response.size(),cc(",can"),accepted)&&!accepted);
+ b5qFormatQuery(&c,nullptr,h,request,n);assert(paramS32(response.data(),response.size(),cc(",can"),accepted)&&!accepted);
+ h.type=cc("dcap");b5qFormatQuery(&c,nullptr,h,request,n);int32_t error=-1;assert(paramS32(response.data(),response.size(),cc(",err"),error)&&!error);
+ puts("PASS production VT format queries: native ,can reply and request ID,exact live configuration accepted,changed/missing rejected,empty optional capabilities");}
+'''.replace('DECODABLE',decodable).replace('QUERY',format_query))

@@ -91,6 +91,8 @@ extern "C" IOReturn NativeAdrenoGmuContextBringup(volatile uint8_t *smmu, size_t
 #include <kern/clock.h>
 #include <kern/thread_call.h>
 #include <mach/mach_time.h>
+#include "B5qPowerPolicy.h"
+extern "C" unsigned b5q_thermal_pressure(void);
 extern "C" ShengGmuStatus ShengGmuColdStart(ShengGmuDevice *, const ShengGmuConfig *, const AdrenoHfiStartupConfig *,
     const ShengGmuStartupLimits *, ShengGmuStartupResult *) __attribute__((weak));
 extern "C" ShengGmuStatus ShengGmuBindMmio(ShengGmuMmio *, ShengGmuIo *) __attribute__((weak));
@@ -2011,6 +2013,7 @@ void gpuDcvsThread(void *, wait_result_t) {
     const bool tracePerf=bootArg("gpu-perf",0)==1;unsigned perfTick=0;
     for (;;) {
         IOSleep(16);
+        const unsigned thermal=b5q_thermal_pressure();
         GpuHardwareGuard guard;if(!guard.held){static unsigned failures;if(!failures++)IOLog("B5qGpu: stage=dcvs-hardware-lock result=no-memory retry=1\n");continue;}
         const uint64_t busy = gpuBusyTicks(), t = mach_absolute_time();
         if(tracePerf && !(++perfTick&1))gpuPerfTick(busy);
@@ -2075,12 +2078,14 @@ void gpuDcvsThread(void *, wait_result_t) {
             if (t >= touchEnd) native_gpu_dcvs[13] = native_gpu_dcvs[13] + 1;
             touchEnd = t + boostAbs;
         }
-        if (t < touchEnd) {want = kGpuTop;reason = 5;}
+        if (!thermal && t < touchEnd) {want = kGpuTop;reason = 5;}
         else if (t < wakeEnd) {
             const unsigned wake = gpuLevelFor(kGpuMHz[cur] * 2 > 578 ? kGpuMHz[cur] * 2 : 578);
             if (want < wake) {want = wake;reason = 6;}
         }
         if (want < floor) {want = floor;reason = 7;}
+        const unsigned ceiling=B5qPower::gpuCeiling(kGpuMHz,kGpuTop+1,thermal);
+        if(want>ceiling){want=ceiling;reason=7;}
         if (want != cur) {
             const bool voted = gpuVote(want);
             const uint32_t slot = native_gpu_dcvs_log_count & 255;

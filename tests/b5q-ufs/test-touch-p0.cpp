@@ -19,6 +19,7 @@ static void reports() {
  assert(s.consume(0x11,full,sizeof full,cfg,sizeof cfg,10)==ReportResult::Frame);
  assert(contacts(s)==1&&s.points[2].x==4095);
  assert(s.consume(0x11,zero,1,cfg,sizeof cfg,10)==ReportResult::Frame&&!contacts(s));
+ for(unsigned n=0;n<20000;n++)assert(s.consume(0x11,zero,1,cfg,sizeof cfg,10)==ReportResult::Ignore);
  // Full-frame failure is atomic at the parser, then the owner releases all.
  s.points[11]={1,1,1};assert(s.consume(0x11,full,4,cfg,sizeof cfg,10)==ReportResult::Released&&!contacts(s));
  s.mode=0xc1;

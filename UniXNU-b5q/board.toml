@@ -72,7 +72,7 @@ text_fixups = [
 # UniXNU#242 / sheng#94: native APFS System/Data group; b5q transport and ESP journal.
 # The existing ArmCpu secondary/SM8550 IPI path is opt-in. no-lc selects the
 # already-built launch-constraint policy for signed, owner-trusted boot shims.
-kernel_args = ["-v", "diag=1", "debug=334", "no-lc=1", "ethernet=1", "vsync=48", "vsync-fixed=1", "wifi=5", "bluetooth=1", "log-bluetooth=2", "aks=1", "usb=1", "gpu-power=9", "gpu-metal=1", "fb-gpu=1", "fb-bgra=1", "fb-half=2", "gpu-dcvs=1", "gpu-addon=1", "b5q-log=1", "b5q-log-token=411839cbaebac4088c251c0ea57579a2", "ca-triple-buffer=1", "ca-free-wakeup=1", "ci-mps=0", "buttons=1", "touch=1", "touch-hid=1", "dpu=1", "b5q-dp=1"]
+kernel_args = ["-v", "diag=1", "debug=334", "no-lc=1", "ethernet=1", "vsync=60", "vsync-fixed=1", "wifi=5", "bluetooth=1", "log-bluetooth=2", "aks=1", "usb=1", "gpu-power=9", "gpu-metal=1", "fb-gpu=1", "fb-bgra=1", "fb-half=2", "gpu-dcvs=1", "gpu-addon=1", "b5q-log=1", "b5q-log-token=411839cbaebac4088c251c0ea57579a2", "ca-triple-buffer=1", "ca-free-wakeup=1", "ci-mps=0", "buttons=1", "touch=1", "touch-hid=1", "dpu=1", "b5q-dp=1"]
 
 [payload.adt]
 # EFI allocator chooses a real contiguous window; no physical DRAM address is invented.

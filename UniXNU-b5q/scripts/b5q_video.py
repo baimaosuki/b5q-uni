@@ -301,7 +301,7 @@ public:
     host=replace(host,'        m.memory = nullptr;','        m.memory = nullptr;\n        m.lookupLease.reset();','failed scatter closes direct lease')
     host=replace(host,'    m.bytes = nullptr;\n}',
         '    m.lookupLease.reset();\n    m.bytes = nullptr;\n}','clear direct mapped ownership after unwiring')
-    host=replace(host,'    struct { uint32_t id; SurfaceView view; } known[48];','    struct { uint32_t id=0; SurfaceView view; uint64_t lastUsed=0; } known[48];\n    uint64_t knownSequence=0,knownReplaced=0,knownUncached=0;','known cache use order')
+    host=replace(host,'    struct { uint32_t id; SurfaceView view; } known[48];','    struct { uint32_t id=0; SurfaceView view; uint64_t lastUsed=0; } known[256];\n    uint64_t knownSequence=0,knownReplaced=0,knownUncached=0;','known cache use order')
     hit='if (s->known[i].id == surfaces[0]) { view = s->known[i].view; surface = true; }'
     if host.count(hit)!=2:raise ValueError('surface cache lookup shape changed')
     host=host.replace(hit,'if(s->known[i].id==surfaces[0]){s->known[i].lastUsed=++s->knownSequence;view=s->known[i].view;surface=true;}')
@@ -309,14 +309,14 @@ public:
 // temporary reply/encoder borrowers also protect it through their lease reference.
 void b5qRememberSurface(Session *s,uint32_t id,const SurfaceView &view){
     unsigned at=s->knownCount;
-    if(at<48)++s->knownCount;
+    if(at<256)++s->knownCount;
     else{
-        uint64_t oldest=UINT64_MAX;at=48;
-        for(unsigned i=0;i<48;i++){
+        uint64_t oldest=UINT64_MAX;at=256;
+        for(unsigned i=0;i<256;i++){
             const auto &entry=s->known[i];bool active=entry.view.lookupLease.borrowers()>1;
             if(!active&&entry.lastUsed<oldest){oldest=entry.lastUsed;at=i;}
         }
-        if(at==48){
+        if(at==256){
             const uint64_t n=++s->knownUncached;
             if(n==1||!(n%64))IOLog("B5qVideo: known-cache session=%u replaced=%llu uncached=%llu active-all=1\n",s->v4l2,s->knownReplaced,n);
             return; // The caller's view owns this non-cached lease, never a hard failure.
@@ -363,6 +363,40 @@ void b5qRememberSurface(Session *s,uint32_t id,const SurfaceView &view){
         b5qUnknownMessage(h,m,n);
         replyStatus(c,h,s?-12782:-12903);break;
     case cc("dsta"): {''','native unsupported tile callback reply')
+    host=replace(host,'                surface = s->surfaces && !s->holder && lookupSurface(s->surfaces, surfaces[0], view);',
+        '                if(!s->holder)s->holder=processSurfaceClient(c->pid);\n                surface=s->surfaces&&s->holder&&lookupSurface(s->surfaces,surfaces[0],view,s->holder);', 'decoder shares mainline encoder task-owned Mach-port lookup')
+    host=replace(host,'''                if (!surface && s->surfaces) {
+                    if (!s->holder) s->holder = processSurfaceClient(c->pid);
+                    surface = s->holder && lookupSurface(s->surfaces, surfaces[0], view, s->holder);
+                }''','''                if(!surface&&s->surfaces)surface=lookupSurface(s->surfaces,surfaces[0],view);''',
+        'retain permitted ID fallback when no task-owned Mach port is available')
+    protocol=r'''// macOS26C5035r19733f124: dcan(,fds) -> ,can=s32.
+void b5qFormatQuery(Client *c,Session *s,const Header &h,const uint8_t *m,uint32_t n){
+    uint8_t buffer[192];Writer w(buffer,sizeof buffer);w.header(h.type,FlagReply,h.uuid,h.request);
+    if(h.type==cc("dcap")){
+        // No additional capability dictionary is advertised by this Iris backend.
+        // The macOS guest treats an absent ,dca as no extra capabilities.
+        w.s32(cc(",err"),0);
+    }else{
+        Param fds;ImageDescription d;
+        bool can=s&&param(m,n,cc(",fds"),fds)&&imageDescription(fds.value,fds.size,d)&&decodableFormat(d)&&
+            d.codec==s->codec;
+        // Only accept a format already represented by the live session. New
+        // dimensions/configuration must reopen through the normal dsta path.
+        if(can){
+            Param old;ImageDescription previous;
+            can=s->startMessage&&param(s->startMessage,s->startSize,cc(",fds"),old)&&imageDescription(old.value,old.size,previous)&&
+                d.width==s->width&&d.height==s->height&&d.extensionsSize==previous.extensionsSize&&
+                !memcmp(d.extensions,previous.extensions,d.extensionsSize);
+        }
+        w.s32(cc(",can"),can?1:0);w.s32(cc(",err"),s?0:-12903);
+    }
+    sendToGuest(c,w,buffer);
+}
+'''
+    host=replace(host,'int vt_host_message(void *host,',protocol+'\nint vt_host_message(void *host,','native format-query replies')
+    host=replace(host,'    case cc("decs"): decoderList(c, h); break;',
+        '    case cc("dcap"): case cc("dcan"): b5qFormatQuery(c,s,h,m,n);break;\n    case cc("decs"): decoderList(c, h); break;', 'handle capability and compatibility messages explicitly')
     (out/'VtHost.cpp').write_text(host)
     header=(iris/'include/QcomIrisDevice.h').read_text()
     header=replace(header,'    IOMemoryMap *map;','    IOMemoryMap *map;\n    uint64_t clientBytes; /* bounded client plane length, distinct from rounded pool extent */','logical bounds')
