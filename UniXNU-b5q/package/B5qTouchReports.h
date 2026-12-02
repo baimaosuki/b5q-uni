@@ -6,14 +6,15 @@ namespace B5qTouch {
 inline void displayPoint(unsigned x,unsigned y,unsigned angle,unsigned &outX,unsigned &outY){
  x=x>4095?4095:x;y=y>4095?4095:y;B5qDisplay::fromPhysical(x,y,4096,4096,angle,outX,outY);
 }
-enum class ReportResult {Ignore,Frame,Released};
+enum class ReportResult {Ignore,Frame,Released,Unchanged};
 // Own the complete contact set. Error/status packets cannot bypass release
 // by arriving with a code different from the selected coordinate report.
 struct Reports {
  Point points[12]={};
  uint8_t mode=0;
- unsigned palm=0,invalid=0,c2=0,identify=0,errors=0,releases=0;
+ unsigned palm=0,invalid=0,c2=0,identify=0,errors=0,releases=0,unchanged=0;
  bool reconfigure=false;
+ unsigned quietDelayMs()const{return unchanged>=8?8:unchanged>=2?4:0;}
  void release() {releaseAll(points);++releases;}
  ReportResult error() {++errors;release();return ReportResult::Released;}
  ReportResult consume(uint8_t code,const uint8_t *data,size_t n,
@@ -26,14 +27,17 @@ struct Reports {
    return error();
   }
   if(!mode || code!=mode)return ReportResult::Ignore;
-  bool wasActive=false;for(const auto &point:points)wasActive|=point.kind==1;
+  Point previous[12];for(unsigned i=0;i<12;i++)previous[i]=points[i];
   DeltaStats stats;
-  const bool ok=code==0x11?parse(cfg,cn,data,n,points,maximum):
+  const bool ok=code==0x11?parse(cfg,cn,data,n,points,maximum,&stats):
                 code==0xc1?sec(data,n,points,&stats):false;
   if(!ok)return error();
   palm+=stats.palm;invalid+=stats.invalid;
-  bool active=false;for(const auto &point:points)active|=point.kind==1;
-  return active||wasActive?ReportResult::Frame:ReportResult::Ignore;
+  bool changed=false;
+  for(unsigned i=0;i<12;i++)changed|=points[i].kind!=previous[i].kind ||
+   (points[i].kind==1&&(points[i].x!=previous[i].x||points[i].y!=previous[i].y));
+  if(!changed){++unchanged;return ReportResult::Unchanged;}
+  unchanged=0;return ReportResult::Frame;
  }
 };
 }

@@ -758,7 +758,7 @@ void native_legacy_display_late_probe(void) {
                         nub->setName("gop-display",gIODTPlane);dtAttached=nub->attachToParent(displayTreeParent,gIODTPlane);
                     }
                     OSSafeReleaseNULL(data);native_legacy_dt_attached=dtAttached;
-                    if(dtAttached&&!b5q_dp_display_prepare_provider())IOLog("B5qDP: boot display endpoint unavailable\n");
+                    if(dtAttached&&!b5q_dp_display_prepare_provider())IOLog("B5qDP: persistent offline framebuffer unavailable\n");
                 }
                 if(phase==3) {
                     IOService *presenter=native_gop_presenter_create();bool presenterAttached=false;

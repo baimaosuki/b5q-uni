@@ -2083,7 +2083,8 @@ void gpuDcvsThread(void *, wait_result_t) {
             const unsigned wake = gpuLevelFor(kGpuMHz[cur] * 2 > 578 ? kGpuMHz[cur] * 2 : 578);
             if (want < wake) {want = wake;reason = 6;}
         }
-        if (want < floor) {want = floor;reason = 7;}
+        const unsigned activeFloor=B5qPower::gpuActivityFloor(floor,sumBusy,sumNs,spanActive);
+        if(want<activeFloor){want=activeFloor;reason=7;}
         const unsigned ceiling=B5qPower::gpuCeiling(kGpuMHz,kGpuTop+1,thermal);
         if(want>ceiling){want=ceiling;reason=7;}
         if (want != cur) {

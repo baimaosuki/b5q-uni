@@ -15,5 +15,10 @@ inline unsigned gpuCeiling(const uint32_t *mhz,unsigned count,unsigned thermal){
  unsigned top=count-1;const unsigned cap=thermal>=3?295:thermal>=2?475:UINT32_MAX;
  while(top>1&&mhz[top]>cap)--top;return top;
 }
+// Busy work spanning at least two sampler windows keeps the first 220MHz
+// OPP while composing; a genuinely idle span still returns the124MHz floor.
+inline unsigned gpuActivityFloor(unsigned configured,uint64_t busy,uint64_t elapsed,unsigned activeMask){
+ return elapsed&&busy*100>=elapsed*20&&(activeMask&(activeMask-1))&&configured<2?2:configured;
+}
 inline uint32_t l3Target(uint32_t maximum,unsigned thermal){return thermal?maximum<1000000?maximum:1000000:maximum;}
 }

@@ -53,6 +53,11 @@ int main(){
  assert(B5qPower::cpuTarget(cpu,5,1,0,0,false,true,60)<4);
  assert(gpu[B5qPower::gpuCeiling(gpu,9,2)]<=475);
  assert(gpu[B5qPower::gpuCeiling(gpu,9,3)]<=295);
+ assert(B5qPower::gpuActivityFloor(1,20,100,7)==2);
+ assert(B5qPower::gpuActivityFloor(1,19,100,7)==1);
+ assert(B5qPower::gpuActivityFloor(1,0,100,0)==1);
+ assert(B5qPower::gpuActivityFloor(1,50,100,1)==1);
+ assert(B5qPower::gpuActivityFloor(3,25,100,7)==3);
  assert(B5qPower::l3Target(0,0)==0&&B5qPower::l3Target(1920000,0)==1920000);
  assert(B5qPower::l3Target(1920000,1)==1000000);
  assert(thermal_level_input(0,69999,thermal_level_cpu_trips)==0);

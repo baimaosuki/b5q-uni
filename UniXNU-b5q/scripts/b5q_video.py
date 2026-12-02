@@ -246,6 +246,7 @@ public:
     void reset(){State *old=state;state=nullptr;if(old&&__atomic_sub_fetch(&old->refs,1,__ATOMIC_ACQ_REL)==0){
         old->client->clientClose();OSSafeReleaseNULL(old->client);delete old;
     }}
+    IOUserClient *client()const{return state?state->client:nullptr;}
     bool adopt(IOUserClient *client){reset();if(!client)return false;state=new State{client,1};return state!=nullptr;}
     explicit operator bool()const{return state!=nullptr;}
     uint32_t borrowers()const{return state?__atomic_load_n(&state->refs,__ATOMIC_ACQUIRE):0;}
@@ -397,6 +398,85 @@ void b5qFormatQuery(Client *c,Session *s,const Header &h,const uint8_t *m,uint32
     host=replace(host,'int vt_host_message(void *host,',protocol+'\nint vt_host_message(void *host,','native format-query replies')
     host=replace(host,'    case cc("decs"): decoderList(c, h); break;',
         '    case cc("dcap"): case cc("dcan"): b5qFormatQuery(c,s,h,m,n);break;\n    case cc("decs"): decoderList(c, h); break;', 'handle capability and compatibility messages explicitly')
+    # 26C5035r IOSurface sMethodDescs:2=write lock,3=unlock,16=use count.
+    # Trap2/3 are user-pointer entry points; use their real structure methods
+    # from kernel context instead (12-byte input,0xc68/4-byte output).
+    writes=r"""
+IOUserClient *b5qSurfaceClient(Session *s,const SurfaceView &view){
+    return view.lookupLease.client()?view.lookupLease.client():s->surfaces;
+}
+bool b5qSurfaceEnd(IOUserClient *,uint32_t);
+bool b5qSurfaceBegin(IOUserClient *client,uint32_t id){
+    if(!client||!id)return false;
+    uint64_t input=id,users=0;
+    if(surfaceMethod(client,16,&input,1,&users,1,nullptr,0)!=kIOReturnSuccess||users)return false;
+    uint32_t lockData[3]={id,0,0}; // options=0: writer, never ReadOnly.
+    void *result=IOMallocZero(LockResultBytes);if(!result)return false;
+    IOExternalMethodArguments args={};args.version=kIOExternalMethodArgumentsCurrentVersion;args.selector=2;
+    args.structureInput=lockData;args.structureInputSize=sizeof lockData;
+    args.structureOutput=result;args.structureOutputSize=LockResultBytes;
+    auto *typed=OSDynamicCast(IOUserClient2022,client);
+    const IOReturn status=typed?typed->externalMethod(2,reinterpret_cast<IOExternalMethodArgumentsOpaque *>(&args)):
+        b5q_iris_call_external(client,2,&args);
+    IOFree(result,LockResultBytes);
+    if(status!=kIOReturnSuccess)return false;
+    users=0;
+    if(surfaceMethod(client,16,&input,1,&users,1,nullptr,0)!=kIOReturnSuccess||users){
+        b5qSurfaceEnd(client,id);return false;
+    }
+    return true;
+}
+bool b5qSurfaceEnd(IOUserClient *client,uint32_t id){
+    uint32_t input[3]={id,0,0},seed=0;
+    IOExternalMethodArguments args={};args.version=kIOExternalMethodArgumentsCurrentVersion;args.selector=3;
+    args.structureInput=input;args.structureInputSize=sizeof input;
+    args.structureOutput=&seed;args.structureOutputSize=sizeof seed;
+    auto *typed=OSDynamicCast(IOUserClient2022,client);
+    const IOReturn status=typed?typed->externalMethod(3,reinterpret_cast<IOExternalMethodArgumentsOpaque *>(&args)):
+        b5q_iris_call_external(client,3,&args);
+    static uint32_t completed,failures;
+    const uint32_t count=status?__atomic_add_fetch(&failures,1,__ATOMIC_RELAXED):__atomic_add_fetch(&completed,1,__ATOMIC_RELAXED);
+    if(count<=3||(!status&&!(count%2048)))IOLog("B5qVideo: surface-write id=%u seed=%u status=%x completed=%u failures=%u\n",id,seed,status,completed,failures);
+    return status==kIOReturnSuccess;
+}
+"""
+    # The callbacks need Session's complete type; define before direct/copy
+    # output code, not in the IOSurface ABI declarations above Session.
+    host=replace(host,'void pixelBufferAttributes(Session *s);',writes+'\nvoid pixelBufferAttributes(Session *s);','surface writer ABI')
+    host=replace(host,'void unmapBuffer(Session *s, Mapped &m) {',
+        'bool b5qSurfaceEnd(IOUserClient *,uint32_t);\nvoid unmapBuffer(Session *s, Mapped &m) {\n    if(m.writeClient){b5qSurfaceEnd(m.writeClient,m.surfaceId);OSSafeReleaseNULL(m.writeClient);m.surfaceId=0;}','all session cleanup balances writer')
+    host=replace(host,'    uint64_t length = 0;','    uint32_t surfaceId=0;IOUserClient *writeClient=nullptr;\n    uint64_t length = 0;','direct writer ownership')
+    host=replace(host,'    // The device writes the pages by DMA,',r"""    IOUserClient *writer=b5qSurfaceClient(s,view);
+    if(!b5qSurfaceBegin(writer,view.id)){
+        m.memory=nullptr;memory->complete();memory->release();m.lookupLease.reset();
+        forgetSurfaces(s,&uuid,1);return false;
+    }
+    m.surfaceId=view.id;m.writeClient=writer;writer->retain();
+    // The device writes the pages by DMA,""",'never queue a consumer-owned surface')
+    host=replace(host,'void giveSurfacesBack(Session *s) {',r"""void giveSurfacesBack(Session *s) {
+    for(auto &m:s->capture)if(m.writeClient){b5qSurfaceEnd(m.writeClient,m.surfaceId);OSSafeReleaseNULL(m.writeClient);m.surfaceId=0;}
+""",'unused surfaces unlock before Dfub')
+    host=replace(host,'void dropSurface(Mapped &m) {',r"""void dropSurface(Mapped &m) {
+    if(m.writeClient){b5qSurfaceEnd(m.writeClient,m.surfaceId);OSSafeReleaseNULL(m.writeClient);m.surfaceId=0;}
+""",'cancelled DMA surface balances write lock')
+    host=replace(host,'        const bool sync = syncFrame(s, frame);\n        const uint64_t request',r"""        // DQBUF and cache visibility precede the seed, and the seed precedes Demt.
+        const bool published=buffer.writeClient&&b5qSurfaceEnd(buffer.writeClient,buffer.surfaceId);
+        OSSafeReleaseNULL(buffer.writeClient);buffer.surfaceId=0;
+        if(!published){forgetSurfaces(s,&buffer.uuid,1);handOverDropped(s,frame);return true;}
+        const bool sync = syncFrame(s, frame);
+        const uint64_t request""",'publish DMA pixels before delivery')
+    host=replace(host,'void copyFrame(Session *s, const Mapped &from, const SurfaceView &to) {','bool copyFrame(Session *s, const Mapped &from, const SurfaceView &to) {','copy reports real writer errors')
+    host=replace(host,'failed(60, 0); return; }','failed(60, 0); return false; }','copy allocation error result')
+    host=replace(host,'    if (!surface) failed(61, 0);\n    if (surface) {',r"""    IOUserClient *writer=b5qSurfaceClient(s,to);
+    const bool locked=surface&&b5qSurfaceBegin(writer,to.id);
+    if(!locked)failed(61,0);
+    if(locked){""",'copy writer begins before CPU stores')
+    host=replace(host,'    OSSafeReleaseNULL(map);\n    memory->complete();\n    memory->release();\n}',r"""    if(locked)memory->performOperation(kIOMemoryIncoherentIOFlush,0,to.size);
+    const bool published=locked&&b5qSurfaceEnd(writer,to.id);
+    OSSafeReleaseNULL(map);
+    memory->complete();memory->release();return published;
+}""",'CPU visibility then seed before Demt')
+    host=replace(host,'        copyFrame(s, buffer, surface);','        if(!copyFrame(s,buffer,surface)){forgetSurfaces(s,&pixelBuffer,1);handOverDropped(s,frame);return false;}','copy failure never delivers stale pixels')
     (out/'VtHost.cpp').write_text(host)
     header=(iris/'include/QcomIrisDevice.h').read_text()
     header=replace(header,'    IOMemoryMap *map;','    IOMemoryMap *map;\n    uint64_t clientBytes; /* bounded client plane length, distinct from rounded pool extent */','logical bounds')

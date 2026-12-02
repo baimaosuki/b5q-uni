@@ -361,9 +361,6 @@ struct Owner {
   auto failure=[&](const char *step){
    IOLog("B5qDP: stage=scanout failed step=%s width=%u height=%u slot=%llu halfPool=%llu dpuActive=%u\n",
      step,m.width,m.height,slot,dma.PoolBytes/2,presentation.dpu.active);return false;};
-  static bool initialized=false;
-  if(!initialized){void *handle=OSMetaClass::preModLoad(g_kernel_kmod_info.name);
-   if(!handle)return failure("static-init");b5q_dp_display_static_init();if(OSMetaClass::postModLoad(handle))return failure("static-init");initialized=true;}
   B5qDp::DpuResources r;r.inspect([&](unsigned off){return io.read(Block::Dpu,off);});
   if(!r.choose(m.width)){
    static unsigned failures;const unsigned n=++failures;
@@ -415,8 +412,8 @@ struct Owner {
   accepted=false;
   if(display&&!b5q_dp_display_disconnect(display))return stopFailed("display-disconnect");
   if(!display&&!drain(this))return stopFailed("scanout-drain");
-  if(display){display->stop(provider);display->terminate(kIOServiceSynchronous);if(display->getProvider()==provider)display->detach(provider);display->release();display=nullptr;}
-  // The pre-boot DT endpoint persists; only the connected framebuffer dies.
+  if(display){display->release();display=nullptr;}
+  // The registered offline framebuffer persists with its open user clients.
   OSSafeReleaseNULL(provider);
   if(!session.stop())return stopFailed("session");
   pool.close();dma={};

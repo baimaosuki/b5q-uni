@@ -19,13 +19,26 @@ static void reports() {
  assert(s.consume(0x11,full,sizeof full,cfg,sizeof cfg,10)==ReportResult::Frame);
  assert(contacts(s)==1&&s.points[2].x==4095);
  assert(s.consume(0x11,zero,1,cfg,sizeof cfg,10)==ReportResult::Frame&&!contacts(s));
- for(unsigned n=0;n<20000;n++)assert(s.consume(0x11,zero,1,cfg,sizeof cfg,10)==ReportResult::Ignore);
+ for(unsigned n=0;n<20000;n++)assert(s.consume(0x11,zero,1,cfg,sizeof cfg,10)==ReportResult::Unchanged);
+ assert(s.quietDelayMs()==8);
+ // A stationary full frame never increments the HID producer. Classification
+ // is Samsung TouchComm, not SEC's separate coordinate type field.
+ assert(s.consume(0x11,full,sizeof full,cfg,sizeof cfg,10)==ReportResult::Frame);
+ for(unsigned i=0;i<10000;i++)assert(s.consume(0x11,full,sizeof full,cfg,sizeof cfg,10)==ReportResult::Unchanged);
+ assert(s.quietDelayMs()==8);
+ auto typed=std::array<uint8_t,5>{1,0x62,0xff,0x0f,0x08};
+ assert(s.consume(0x11,typed.data(),typed.size(),cfg,sizeof cfg,10)==ReportResult::Frame&&!contacts(s)&&s.palm==1);
+ typed[1]=0x22;assert(s.consume(0x11,typed.data(),typed.size(),cfg,sizeof cfg,10)==ReportResult::Frame&&contacts(s)==1);
+ typed[1]=0x52;assert(s.consume(0x11,typed.data(),typed.size(),cfg,sizeof cfg,10)==ReportResult::Frame&&!contacts(s));
+ s.palm=s.invalid=0;
  // Full-frame failure is atomic at the parser, then the owner releases all.
  s.points[11]={1,1,1};assert(s.consume(0x11,full,4,cfg,sizeof cfg,10)==ReportResult::Released&&!contacts(s));
  s.mode=0xc1;
  for(unsigned type=0;type<16;++type) {
+  s.release();
   event(p,2,1,0);assert(s.consume(0xc1,p,16,nullptr,0,10)==ReportResult::Frame&&contacts(s)==1);
-  event(p,2,2,type);assert(s.consume(0xc1,p,16,nullptr,0,10)==ReportResult::Frame);
+  event(p,2,2,type);const auto result=s.consume(0xc1,p,16,nullptr,0,10);
+  assert(result==((type==0||type==3||type==6)?ReportResult::Unchanged:ReportResult::Frame));
   assert(contacts(s)==unsigned(type==0||type==3||type==6));
  }
  assert(s.palm==1&&s.invalid==12);

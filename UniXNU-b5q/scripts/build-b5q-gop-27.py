@@ -102,6 +102,11 @@ if MACOS:
     abi['methods']=dict(abi['methods'],finfoSupportIOSharedQueue=461)
     abi['names']=dict(abi['names'])
     abi['names']['finfoSupportIOSharedQueue']=abi['names'].pop('opaque461')
+    #26C5035r slot471: unchanged family cancellation marks queued requests
+    # cancelled and wakes their owners. Signature void(this), no presentation.
+    PROTOTYPES['cancelPendingSwaps']='void cancelPendingSwaps()'
+    abi['methods']['cancelPendingSwaps']=471
+    abi['names']['cancelPendingSwaps']=abi['names'].pop('opaque471')
 
 by_slot = {slot: name for name, slot in abi['methods'].items()}
 PURE_TARGET = int(abi['pure_target'], 16) if 'pure_target' in abi else slots[214][0]

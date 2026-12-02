@@ -3,6 +3,8 @@
 #include "B5qDpModes.h"
 class IOService;
 class IOMemoryDescriptor;
+// Boot registers one persistent offline endpoint; create connects its real backend.
+extern "C" bool b5q_dp_display_prepare_provider();
 // Adapter calls run on the external framebuffer work loop. The native
 // scanout owner retains its context through a successful disconnect.
 struct B5qDpDisplayConfig {

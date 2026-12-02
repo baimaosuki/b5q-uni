@@ -235,6 +235,15 @@ void worker(void *,wait_result_t){
     continue;
    }
    readErrors=0;report(code,n);
+   if((code==0x11||code==0xc1)&&reports.quietDelayMs()){
+    // Unchanged full reports may keep ATTN asserted. Yield without publishing
+    // another HID frame; new movement/lifts are parsed on the next read.
+    if(reports.unchanged==64||reports.unchanged==1024){
+     IOLog("B5qTouch: unchanged=%u contacts=%u palm=%u invalid=%u delay_ms=%u\n",
+      reports.unchanged,activeCount(),reports.palm,reports.invalid,reports.quietDelayMs());
+    }
+    IOSleep(reports.quietDelayMs());consecutive=0;
+   }
    if(reports.reconfigure || layoutFailures>=3){
     stage="report-recovery";
     if(!configureReports(bus))break;

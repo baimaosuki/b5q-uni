@@ -39,9 +39,12 @@ extern "C" IOReturn nativeSendAsyncResult(io_user_reference_t *,IOReturn,io_user
  __asm("__ZN12IOUserClient28sendAsyncResult64WithOptionsEPyiS0_jj");
 // IOMobileFramebuffer caches the DT display list once per process. Publish
 // this implemented endpoint before launchd, independent of cable presence.
-static IOService *externalProvider;
+static IOService *externalProvider,*externalDisplay;
+static bool prepareExternalDisplay();
+extern "C" void b5q_dp_display_static_init(void) __asm__("__GLOBAL__sub_I_B5qDpDisplay.cpp");
+extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" bool b5q_dp_display_prepare_provider(){
- if(externalProvider)return true;
+ if(externalProvider)return prepareExternalDisplay();
  auto *parent=IOService::getResourceService();auto *dt=IORegistryEntry::fromPath("/arm-io",gIODTPlane);
  auto *nub=new IOService;const char type[]="display-subsystem";
  auto *kind=OSData::withBytes(type,sizeof type);
@@ -51,7 +54,7 @@ extern "C" bool b5q_dp_display_prepare_provider(){
   (tree=nub->attachToParent(dt,gIODTPlane));
  if(ok){nub->setName("dp-display",gIODTPlane);nub->setName("B5qDisplayPort");nub->setProperty("B5qExternalDisplay",true);externalProvider=nub;}
  else if(nub){if(tree)nub->detachFromParent(dt,gIODTPlane);if(started)nub->stop(parent);if(attached)nub->detach(parent);nub->release();}
- OSSafeReleaseNULL(kind);OSSafeReleaseNULL(dt);return ok;
+ OSSafeReleaseNULL(kind);OSSafeReleaseNULL(dt);return ok&&prepareExternalDisplay();
 }
 extern "C" IOService *b5q_dp_display_copy_provider(){
  if(!b5q_dp_display_prepare_provider())return nullptr;externalProvider->retain();return externalProvider;
@@ -65,7 +68,7 @@ class B5qDpDisplay:public IOMobileFramebufferLegacy {
  B5qDp::Modes parsedModes;
  IOTimerEventSource *fenceTimer;
  IOService *identity;
- bool live,kicking,rekick,fenceCaptured,teardownPinned,resourcesStopped;
+ bool live,kicking,rekick,fenceCaptured,teardownPinned,resourcesStopped,logicalPM;
  uint32_t closing,hotplugPublished,firstUserClient,swapRefusals,disconnectFailures;
  const OriginalLegacySwapRequest *validated[8],*offered,*fenceFor;
  uint64_t generation,offeredTag,frames,retired,pendingSwapTime;
@@ -220,26 +223,57 @@ public:
   if(!found)return false;config=input;return true;
  }
  bool startHardware()override{
-  installBootDimensions(config.mode.width,config.mode.height);
-  return config.context&&installDefaultSurface(config.mode.width,config.mode.height)&&publishMode();
+  // Persistent disconnected endpoint: no EDID, DMA or scanout backend yet.
+  installBootDimensions(0,0);return true;
  }
  bool start(IOService *provider)override{
+  setProperty("IOMFBUUID","5B510002-0000-4000-8000-000000000002");
+  setProperty("built-in",false);setProperty("B5qExternalDisplay",true);
   if(!IOMobileFramebufferLegacy::start(provider))return false;
   IOWorkLoop *loop=getWorkLoop();fenceTimer=IOTimerEventSource::timerEventSource(this,fenceFired);
   if(!loop||!fenceTimer||loop->addEventSource(fenceTimer)!=kIOReturnSuccess){
-   OSSafeReleaseNULL(fenceTimer);releaseDefaultSurface();IOMobileFramebufferLegacy::stop(provider);return false;
+   OSSafeReleaseNULL(fenceTimer);IOMobileFramebufferLegacy::stop(provider);return false;
   }
-  auto *object=OSMetaClass::allocClassWithName("AppleDisplay");identity=OSDynamicCast(IOService,object);
-  const bool attached=identity&&identity->init()&&identity->attach(this);
-  if(!attached||!syncIdentity()){
-   if(attached)identity->detach(this);
-   OSSafeReleaseNULL(object);identity=nullptr;loop->removeEventSource(fenceTimer);OSSafeReleaseNULL(fenceTimer);
-   releaseDefaultSurface();IOMobileFramebufferLegacy::stop(provider);return false;
+  static IOPMPowerState states[2]={};states[0].version=states[1].version=1;
+  states[1].capabilityFlags=kIOPMDeviceUsable;
+  PMinit();logicalPM=initialized;
+  IOReturn status=kIOReturnNotReady;
+  if(logicalPM){provider->joinPMtree(this);status=registerPowerDriver(this,states,2);}
+  if(status!=kIOReturnSuccess){
+   if(logicalPM){PMstop();logicalPM=false;}
+   loop->removeEventSource(fenceTimer);OSSafeReleaseNULL(fenceTimer);IOMobileFramebufferLegacy::stop(provider);return false;
   }
-  identity->setName("B5qExternalDisplayIdentity");identity->registerService();live=true;
-  OriginalLegacyStateRequest state={1,0,0,1,1,{}};applyStateRequest(&state,false);
-  native_legacy_set_refresh_properties(this);
-  IOLog("B5qDP: IOMFB attached %ux%u refresh_mHz=%u\n",config.mode.width,config.mode.height,config.mode.refreshMilliHz());return true;
+  changePowerStateToPriv(1);live=false;
+  OriginalLegacyStateRequest state={1,0,0,0,1,{}};applyStateRequest(&state,false);
+  IOLog("B5qDP: persistent IOMFB registered offline PM=1\n");return true;
+ }
+ IOReturn setPowerState(unsigned long ordinal,IOService *)override{
+  return ordinal<2?IOPMAckImplied:kIOReturnUnsupported;
+ }
+ bool attachOnline(const B5qDpDisplayConfig &input){
+  if(live||resourcesStopped||!configure(input))return false;
+  struct Args{B5qDpDisplay *self;bool ok;}args={this,false};
+  auto action=[](OSObject *,void *p,void *,void *,void *)->IOReturn{
+   auto &a=*static_cast<Args*>(p);auto *self=a.self;
+   self->releaseDefaultSurface();
+   self->installBootDimensions(self->config.mode.width,self->config.mode.height);
+   if(!self->installDefaultSurface(self->config.mode.width,self->config.mode.height)||!self->publishMode())return kIOReturnNoMemory;
+   if(!self->identity){
+    auto *object=OSMetaClass::allocClassWithName("AppleDisplay");self->identity=OSDynamicCast(IOService,object);
+    if(!self->identity||!self->identity->init()||!self->identity->attach(self)){OSSafeReleaseNULL(object);self->identity=nullptr;return kIOReturnNoMemory;}
+    self->identity->setName("B5qExternalDisplayIdentity");
+   }
+   if(!self->syncIdentity())return kIOReturnError;
+   self->identity->registerService();
+   __atomic_store_n(&self->closing,0u,__ATOMIC_RELEASE);self->live=true;
+   OriginalLegacyStateRequest state={1,0,0,1,1,{}};self->applyStateRequest(&state,false);
+   native_legacy_set_refresh_properties(self);native_legacy_hotplug_notify(self,1);
+   a.ok=true;return kIOReturnSuccess;
+  };
+  auto *loop=getWorkLoop();if(!loop)return false;
+  const IOReturn result=loop->runAction(action,this,&args);
+  if(result!=kIOReturnSuccess||!args.ok){disconnect();return false;}
+  IOLog("B5qDP: IOMFB attached %ux%u refresh_mHz=%u persistent=1\n",config.mode.width,config.mode.height,config.mode.refreshMilliHz());return true;
  }
  bool disconnectFailed(const char *step,IOWorkLoop *loop,IOReturn status){
   uint32_t count=__atomic_load_n(&disconnectFailures,__ATOMIC_RELAXED);
@@ -257,7 +291,11 @@ public:
   auto action=[](OSObject *,void *p,void *,void *,void *)->IOReturn{
    auto *self=static_cast<Args*>(p)->self;self->live=false;self->offered=nullptr;self->offeredTag=0;
    for(auto &v:self->validated)v=nullptr;self->fenceFor=nullptr;
-   native_legacy_hotplug_notify(self,0);OriginalLegacyStateRequest state={1,0,0,0,1,{}};self->applyStateRequest(&state,false);return kIOReturnSuccess;
+   self->cancelPendingSwaps();
+   native_legacy_hotplug_notify(self,0);OriginalLegacyStateRequest state={1,0,0,0,1,{}};self->applyStateRequest(&state,false);
+   self->config.context=nullptr;self->config.present=nullptr;self->config.drain=nullptr;
+   if(self->identity){self->identity->terminate(kIOServiceSynchronous);if(self->identity->getProvider()==self)self->identity->detach(self);OSSafeReleaseNULL(self->identity);}
+   self->releaseDefaultSurface();self->installBootDimensions(0,0);return kIOReturnSuccess;
   };
   IOWorkLoop *loop=getWorkLoop();if(!loop)return disconnectFailed("work-loop",nullptr,kIOReturnNotReady);
   const IOReturn status=loop->runAction(action,this,&args);
@@ -271,6 +309,7 @@ public:
   resourcesStopped=true;
   if(fenceTimer){fenceTimer->cancelTimeout();if(auto *loop=getWorkLoop())loop->removeEventSource(fenceTimer);OSSafeReleaseNULL(fenceTimer);}
   if(identity){identity->terminate(kIOServiceSynchronous);if(identity->getProvider()==this)identity->detach(this);OSSafeReleaseNULL(identity);}
+  if(logicalPM){PMstop();logicalPM=false;}
   releaseDefaultSurface();IOMobileFramebufferLegacy::stop(provider);
   if(teardownPinned){teardownPinned=false;release();}
  }
@@ -278,7 +317,7 @@ public:
  bool isMainDisplay()override{return false;}
  void registerService(IOOptionBits options=0)override{
   IOService::registerService(options);
-  if(live&&!isClosing()&&!__atomic_exchange_n(&hotplugPublished,1u,__ATOMIC_RELAXED))native_legacy_hotplug_notify(this,1);
+  if(!__atomic_exchange_n(&hotplugPublished,1u,__ATOMIC_RELAXED))native_legacy_hotplug_notify(this,live?1:0);
  }
  IOReturn newUserClient(task_t task,void *security,UInt32 type,IOUserClient **client)override{
   const bool first=!__atomic_exchange_n(&firstUserClient,1u,__ATOMIC_RELAXED);
@@ -289,6 +328,7 @@ public:
  }
  bool getRefreshAttributes(uint64_t *words,bool fixed)override{
   if(!words||!IOMobileFramebufferLegacy::getRefreshAttributes(words,fixed))return false;
+  if(!live||!config.mode.pixelKHz)return true;
   uint64_t total=uint64_t(config.mode.totalWidth())*config.mode.totalHeight();
   uint64_t interval=((total<<32)+uint64_t(config.mode.pixelKHz)*500)/(uint64_t(config.mode.pixelKHz)*1000);
   uint64_t absolute=0;nanoseconds_to_absolutetime((interval*1000000000)>>32,&absolute);
@@ -431,14 +471,23 @@ public:
 
 };
 OSDefineMetaClassAndStructors(B5qDpDisplay,IOMobileFramebufferLegacy)
+static bool prepareExternalDisplay(){
+ if(externalDisplay)return true;if(!externalProvider)return false;
+ static bool initialized=false;
+ if(!initialized){auto *handle=OSMetaClass::preModLoad(g_kernel_kmod_info.name);if(!handle)return false;
+  b5q_dp_display_static_init();if(OSMetaClass::postModLoad(handle))return false;initialized=true;}
+ const auto graphics=OSKextLoadKextWithIdentifier("com.apple.iokit.IOGraphicsFamily");
+ if(graphics!=kOSReturnSuccess&&graphics!=kOSKextReturnStartStopError)return false;
+ auto *display=new B5qDpDisplay;if(!display)return false;
+ if(!display->init()||!display->attach(externalProvider)){display->release();return false;}
+ if(!display->start(externalProvider)){display->detach(externalProvider);display->release();return false;}
+ externalDisplay=display;display->registerService();return true;
+}
 extern "C" IOService *b5q_dp_display_create(IOService *provider,const B5qDpDisplayConfig *config){
- if(!provider||!config)return nullptr;
- const OSReturn graphics=OSKextLoadKextWithIdentifier("com.apple.iokit.IOGraphicsFamily");
- if(graphics!=kOSReturnSuccess&&graphics!=kOSKextReturnStartStopError)return nullptr;
- auto *display=new B5qDpDisplay;if(!display)return nullptr;
- if(!display->init()||!display->configure(*config)||!display->attach(provider)){display->release();return nullptr;}
- if(!display->start(provider)){display->detach(provider);display->release();return nullptr;}
- display->registerService();return display;
+ if(!provider||!config||!prepareExternalDisplay())return nullptr;
+ auto *display=OSDynamicCast(B5qDpDisplay,externalDisplay);
+ if(!display||!display->attachOnline(*config))return nullptr;
+ display->retain();return display;
 }
 extern "C" bool b5q_dp_display_disconnect(IOService *display){
  auto *self=OSDynamicCast(B5qDpDisplay,display);return self&&self->disconnect();

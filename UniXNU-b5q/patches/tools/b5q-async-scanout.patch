@@ -1,0 +1,214 @@
+diff --git a/GpuScanoutPresenter.h b/GpuScanoutPresenter.h
+--- a/GpuScanoutPresenter.h
++++ b/GpuScanoutPresenter.h
+@@ -52,10 +52,10 @@
+         target_ = [device newBufferWithBytesNoCopy:scanout.base length:scanout.bytes options:MTLResourceStorageModeShared deallocator:nil];
+     }
+     bool ready() const { return target_ != nil; }
+-    // One frame: encodes the GPU copy, commits, waits for the GPU. Rows are copied as whole rows of width*4 bytes.
+-    Result present(const Frame &frame) {
++    // One frame: encodes the GPU copy, commits, completes asynchronously after the GPU fence. Rows are copied as whole rows of width*4 bytes.
++    Result present(const Frame &frame,void (^completion)(Result)) {
+         if (!ready()) return kBadScanout;
+-        if (frame.format == NGP_RGBA16F_LINEAR || frame.format == NGP_RGBA16F_ENCODED) return convert(frame);
++        if (frame.format == NGP_RGBA16F_LINEAR || frame.format == NGP_RGBA16F_ENCODED) return convert(frame,completion);
+         if (frame.format != NGP_BGRX8888) return kBadFrame;
+         const size_t page = (size_t)getpagesize(), row = (size_t)frame.width * 4;
+         if (!frame.base || ((uintptr_t)frame.base & (page - 1)) || !frame.bytes || (frame.bytes & (page - 1)) ||
+@@ -75,9 +75,7 @@
+             [encoder setBytes:params length:sizeof params atIndex:3];
+             [encoder dispatchThreadgroups:MTLSizeMake((frame.width + 15) / 16, (rows + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(16, 8, 1)];
+             [encoder endEncoding];
+-            [commands commit];
+-            [commands waitUntilCompleted];
+-            return commands.status == MTLCommandBufferStatusCompleted ? kOk : kGpuFailed;
++            return submit(commands,completion);
+         }
+         if(scanout_.rotation)return kNoResource; // A rotated frame requires the compute kernel.
+         id<MTLCommandBuffer> commands = [queue_ commandBuffer];
+@@ -104,12 +102,10 @@
+             }
+         }
+         [blit endEncoding];
+-        [commands commit];
+-        [commands waitUntilCompleted];
+-        return commands.status == MTLCommandBufferStatusCompleted ? kOk : kGpuFailed;
++        return submit(commands,completion);
+     }
+     // A half-float frame: one thread per pixel, 16 x 8 threads a group (the kernel skips threads past the edges).
+-    Result convert(const Frame &frame) {
++    Result convert(const Frame &frame,void (^completion)(Result)) {
+         const size_t page = (size_t)getpagesize(), row = (size_t)frame.width * 8;
+         if (!frame.base || ((uintptr_t)frame.base & (page - 1)) || !frame.bytes || (frame.bytes & (page - 1)) ||
+             !frameDimensions(frame) || frame.stride < row || (frame.stride & 3) ||
+@@ -130,9 +126,7 @@
+         [encoder dispatchThreadgroups:MTLSizeMake((frame.width + 15) / 16, (frame.height + 7) / 8, 1)
+                 threadsPerThreadgroup:MTLSizeMake(16, 8, 1)];
+         [encoder endEncoding];
+-        [commands commit];
+-        [commands waitUntilCompleted];
+-        return commands.status == MTLCommandBufferStatusCompleted ? kOk : kGpuFailed;
++        return submit(commands,completion);
+     }
+     // A kernel of the scanout library, made once; a failure is not retried (every later half-float frame then goes back to the display
+     // driver's own path, every BGRA frame to the blit).
+@@ -161,6 +155,13 @@
+         return buffer;
+     }
+ private:
++    Result submit(id<MTLCommandBuffer> commands,void (^completion)(Result)) {
++        if(!commands||!completion)return kNoResource;
++        [commands addCompletedHandler:^(id<MTLCommandBuffer> finished){
++            completion(finished.status==MTLCommandBufferStatusCompleted?kOk:kGpuFailed);
++        }];
++        [commands commit];return kOk;
++    }
+     // The compositor cycles through a few surfaces and the kernel keeps each one's mapping under one id, so the GPU import (pinning and
+     // mapping the pages, milliseconds per frame otherwise) is made once per surface. The kernel keeps more mappings (6) than kSources, so
+     // every import cached here still has its mapping.
+diff --git a/GpuScanoutClient.h b/GpuScanoutClient.h
+--- a/GpuScanoutClient.h
++++ b/GpuScanoutClient.h
+@@ -9,6 +9,8 @@
+ #include <mach/mach_time.h>
+ #include <stdint.h>
+ #include <unistd.h>
++#include <mutex>
++#include <condition_variable>
+ #include "GpuScanoutPresenter.h"
+ 
+ extern "C" void NBWaitInFlight(uint64_t beforeUs) __attribute__((weak_import));
+@@ -69,6 +71,7 @@
+     // One wait (at most timeoutMs) and, when the display driver offered a frame, one GPU copy and its completion. Returns false on a
+     // protocol error that makes further serving pointless.
+     bool serveOne(uint64_t timeoutMs) {
++        if(!finishPending())return false;
+         NGPWait wait = {timeoutMs};
+         NGPSwap swap = {};
+         if (!stats_->timeouts && !stats_->frames) note(0x6720);   // first wait
+@@ -90,26 +93,54 @@
+         const uint64_t offeredUs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000;
+         if (NBWaitInFlight) NBWaitInFlight(offeredUs);
+         const uint64_t began = mach_absolute_time();
+-        const gpupresent::Result r = presenter_->present({(const void *)(uintptr_t)swap.address, (size_t)((swap.bytes + page - 1) & ~(page - 1)),
+-                                                          (size_t)swap.stride, swap.width, swap.height, swap.reserved, swap.format});
+-        {
+-            static mach_timebase_info_data_t base;
+-            if (!base.denom) mach_timebase_info(&base);
+-            stats_->lastMs = (uint32_t)(((mach_absolute_time() - began) * base.numer / base.denom) / 1000000);
+-            stats_->totalMs += stats_->lastMs;
++        pendingSwap_=swap;pendingOffered_=offeredUs;pendingBegan_=began;
++        {std::lock_guard<std::mutex> lock(completionLock_);pending_=true;finished_=false;}
++        const gpupresent::Result accepted=presenter_->present({(const void *)(uintptr_t)swap.address,
++            (size_t)((swap.bytes+page-1)&~(page-1)),(size_t)swap.stride,swap.width,swap.height,swap.reserved,swap.format},
++            ^(gpupresent::Result result){
++                // The kernel retains the offered surface until this real fence.
++                // Never release it, reuse the scanout or report a timestamp early.
++                const uint64_t copiedUs=clock_gettime_nsec_np(CLOCK_UPTIME_RAW)/1000;
++                NGPComplete done={pendingSwap_.sequence,result==gpupresent::kOk?0u:0xe00002bcu,0};
++                const int status=transport_.call(transport_.context,NGP_METHOD_COMPLETE_SWAP,&done,sizeof done,nullptr,0);
++                if(NBTraceSwap)NBTraceSwap(pendingOffered_,copiedUs,clock_gettime_nsec_np(CLOCK_UPTIME_RAW)/1000,
++                    (uint32_t)pendingSwap_.sequence,(uint32_t)result);
++                {std::lock_guard<std::mutex> lock(completionLock_);completedResult_=result;completedStatus_=status;finished_=true;
++                 completionWake_.notify_all();} // No access to this after releasing the destructor's gate.
++            });
++        if(accepted!=gpupresent::kOk){
++            NGPComplete done={swap.sequence,0xe00002bcu,0};
++            const int status=transport_.call(transport_.context,NGP_METHOD_COMPLETE_SWAP,&done,sizeof done,nullptr,0);
++            std::lock_guard<std::mutex> lock(completionLock_);completedResult_=accepted;completedStatus_=status;finished_=true;
+         }
+-        stats_->lastResult = (int)r;
+-        if (r == gpupresent::kOk && swap.format == NGP_BGRX8888 && stats_->verified < 4) verify(swap);
+-        note(0x6731);   // the GPU copy returned
+-        const uint64_t copiedUs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000;
+-        NGPComplete done = {swap.sequence, r == gpupresent::kOk ? 0u : 0xe00002bcu /* kIOReturnError */, 0};
+-        const int completed = transport_.call(transport_.context, NGP_METHOD_COMPLETE_SWAP, &done, sizeof done, nullptr, 0);
+-        if (NBTraceSwap) NBTraceSwap(offeredUs, copiedUs, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000, (uint32_t)swap.sequence, (uint32_t)r);
+-        if (completed) {++stats_->failures; stats_->error = completed; return false;}
+-        if (r == gpupresent::kOk) ++stats_->frames; else ++stats_->failures;
++
+         return true;
+     }
++    ~Client(){finishPending();delete presenter_;}
+ private:
++    bool finishPending(){
++        std::unique_lock<std::mutex> lock(completionLock_);
++        if(!pending_)return true;
++        // Only the dedicated scanout worker waits; no Metal waitUntilCompleted,
++        // no global Objective-C monitor and no early retirement on timeout.
++        completionWake_.wait(lock,[this]{return finished_;});pending_=false;
++        const auto result=completedResult_;const int status=completedStatus_;lock.unlock();
++        mach_timebase_info_data_t base;mach_timebase_info(&base);
++        stats_->lastMs=(uint32_t)(((mach_absolute_time()-pendingBegan_)*base.numer/base.denom)/1000000);
++        stats_->totalMs+=stats_->lastMs;stats_->lastResult=(int)result;
++        // COMPLETE_SWAP can unmap the source, so CPU readback must never run
++        // here. The existing kernel/Metal fence is the completion authority.
++        note(0x6731);
++        if(status){++stats_->failures;stats_->error=status;return false;}
++        if(result==gpupresent::kOk)++stats_->frames;else ++stats_->failures;
++        return true;
++    }
++    std::mutex completionLock_;
++    std::condition_variable completionWake_;
++    bool pending_=false,finished_=false;
++    gpupresent::Result completedResult_=gpupresent::kGpuFailed;
++    int completedStatus_=0;
++    NGPSwap pendingSwap_={};uint64_t pendingOffered_=0,pendingBegan_=0;
+     // Reads the scanout back with aligned 32-bit loads (the framebuffer is device memory; wider loads can fault) and compares the top rows with the
+     // surface the GPU copied. The lower part of the panel is skipped: the diagnostic renderer paints there. Evidence only; nothing is written.
+     void verify(const NGPSwap &swap) {
+diff --git a/bridge/scanout_host.mm b/bridge/scanout_host.mm
+--- a/bridge/scanout_host.mm
++++ b/bridge/scanout_host.mm
+@@ -8,6 +8,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <initializer_list>
++#include <dispatch/dispatch.h>
+ #include "../NativeBridgeMetalFrontend.h"
+ #include "../GpuScanoutPresenter.h"
+ 
+@@ -17,6 +18,16 @@
+ static void *pages(size_t bytes) {
+     void *p = nullptr;
+     return posix_memalign(&p, (size_t)getpagesize(), bytes) ? nullptr : p;
++}
++
++// Only the pixel-check harness blocks. The production client retires from
++// the actual completion callback and never reads a source after COMPLETE_SWAP.
++static gpupresent::Result checkedPresent(gpupresent::Presenter &presenter,const gpupresent::Frame &frame) {
++    dispatch_semaphore_t fence=dispatch_semaphore_create(0);
++    __block gpupresent::Result completed=gpupresent::kGpuFailed;
++    const auto accepted=presenter.present(frame,^(gpupresent::Result result){completed=result;dispatch_semaphore_signal(fence);});
++    if(accepted!=gpupresent::kOk)return accepted;
++    dispatch_semaphore_wait(fence,DISPATCH_TIME_FOREVER);return completed;
+ }
+ 
+ int main(int argc, char **argv) {
+@@ -42,7 +53,7 @@
+                 ((uint16_t *)in)[i] = v;
+             }
+             memset(out, 0x5a, outBytes);
+-            const gpupresent::Result r = presenter.present({in, inBytes, inStride, width, height, 0, format});
++            const gpupresent::Result r = checkedPresent(presenter,{in, inBytes, inStride, width, height, 0, format});
+             if (r != gpupresent::kOk) {std::printf("FAIL format %u: result %d\n", format, (int)r); ++failed; continue;}
+             uint64_t wrong = 0;
+             for (uint32_t y = 0; y < height; ++y) {
+@@ -62,7 +73,7 @@
+         // BGRA is copied with its alpha made opaque (the display blends the scanout by its alpha), every row, the padding left alone
+         for (size_t i = 0; i < inBytes; ++i) in[i] = (uint8_t)random();
+         memset(out, 0x5a, outBytes);
+-        if (presenter.present({in, inBytes, width * 4 + 64, width, height, 0, NGP_BGRX8888}) != gpupresent::kOk) {std::printf("FAIL BGRA copy\n"); ++failed;}
++        if (checkedPresent(presenter,{in, inBytes, width * 4 + 64, width, height, 0, NGP_BGRX8888}) != gpupresent::kOk) {std::printf("FAIL BGRA copy\n"); ++failed;}
+         uint64_t bgraWrong = 0;
+         for (uint32_t y = 0; y < height; ++y) {
+             const uint32_t *src = (const uint32_t *)(in + y * (width * 4 + 64)), *dst = (const uint32_t *)(out + y * outStride);
+@@ -70,7 +81,7 @@
+             for (size_t b = width * 4; b < outStride; ++b) if (out[y * outStride + b] != 0x5a && bgraWrong++ < 4) std::printf("  BGRA padding written\n");
+         }
+         if (bgraWrong) {std::printf("FAIL BGRA copy: %llu wrong\n", (unsigned long long)bgraWrong); ++failed;}
+-        if (presenter.present({in, inBytes, inStride, width, height, 0, 77}) != gpupresent::kBadFrame) {std::printf("FAIL unknown format taken\n"); ++failed;}
++        if (checkedPresent(presenter,{in, inBytes, inStride, width, height, 0, 77}) != gpupresent::kBadFrame) {std::printf("FAIL unknown format taken\n"); ++failed;}
+         if (failed) return 1;
+         std::printf("PASS: half-float frames convert to the display driver's bytes on the GPU (linear and encoded), BGRA copies opaque, unknown formats refused\n");
+     }

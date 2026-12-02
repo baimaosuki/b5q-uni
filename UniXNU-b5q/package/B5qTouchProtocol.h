@@ -18,13 +18,21 @@ inline bool appInfo(const uint8_t *data,size_t n,unsigned &objects) {
  unsigned count=unsigned(data[36])|(unsigned(data[37])<<8);
  if(!count||count>12)return false;objects=count;return true;
 }
-inline bool parse(const uint8_t *cfg,size_t cn,const uint8_t *data,size_t n,Point out[12],unsigned maximum) {
+inline bool parse(const uint8_t *cfg,size_t cn,const uint8_t *data,size_t n,Point out[12],unsigned maximum,DeltaStats *stats=nullptr) {
  if(!cfg||!data||!out||!cn||cn>512||n>4096||!maximum||maximum>12)return false;
  Point pending[12]={};
  unsigned bit=0,id=0,loop=0,iteration=0,objects=0,active=0;
  bool looping=false,activeOnly=false,activeKnown=false;
  for(unsigned ip=0,steps=0;ip<cn&&steps<8192;++steps) {
-  unsigned op=cfg[ip++];if(op==0){if(looping)return false;for(unsigned i=0;i<12;++i)out[i]=pending[i];return true;}
+  unsigned op=cfg[ip++];if(op==0){if(looping)return false;
+   // Samsung TouchComm classifications differ from C1 SEC types:
+   // FINGER=1,GLOVED_OBJECT=2,PALM=6 (synaptics_reg.h).
+   for(unsigned i=0;i<12;++i){
+    const unsigned kind=pending[i].kind;
+    if(kind==1||kind==2)pending[i].kind=1;
+    else {if(stats){if(kind==6)++stats->palm;else if(kind)++stats->invalid;}pending[i]={};}
+    out[i]=pending[i];
+   }return true;}
   if(op==1||op==2){if(looping)return false;loop=ip;looping=true;activeOnly=op==1;iteration=0;id=0;objects=activeOnly&&activeKnown?active:maximum;
    if(!objects||(activeOnly&&!activeKnown&&bit==n*8)){
     bool end=false;

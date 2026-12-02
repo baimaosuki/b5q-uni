@@ -271,3 +271,105 @@ int main(){Client c;Session s;Header h;h.type=cc("dcan");h.request=91;
  h.type=cc("dcap");b5qFormatQuery(&c,nullptr,h,request,n);int32_t error=-1;assert(paramS32(response.data(),response.size(),cc(",err"),error)&&!error);
  puts("PASS production VT format queries: native ,can reply and request ID,exact live configuration accepted,changed/missing rejected,empty optional capabilities");}
 '''.replace('DECODABLE',decodable).replace('QUERY',format_query))
+
+# Actual IOSurface writer boundary:26C5035r structure selectors, ownership
+# checks before DMA/CPU writes and seed publication at completion.
+begin=function(source,'bool b5qSurfaceBegin(')
+end=function(source,'bool b5qSurfaceEnd(IOUserClient *client')
+run_code(r"""
+#include <cstdint>
+#include <cassert>
+#include <cstdlib>
+#include <cstdio>
+#include <cstring>
+using IOReturn=int;constexpr int kIOReturnSuccess=0,kIOExternalMethodArgumentsCurrentVersion=2,LockResultBytes=0xc68;
+struct IOExternalMethodArguments {
+ uint32_t version=0,selector=0;const void *structureInput=nullptr;uint32_t structureInputSize=0;
+ void *structureOutput=nullptr;uint32_t structureOutputSize=0;
+};
+using IOExternalMethodArgumentsOpaque=IOExternalMethodArguments;
+struct IOUserClient{};
+static unsigned users,seed,locks,unlocks;static bool held,race,reject;
+struct IOUserClient2022:IOUserClient{
+ int externalMethod(unsigned selector,IOExternalMethodArguments *a){
+  assert(a->version==2&&a->selector==selector&&a->structureInputSize==12);
+  const uint32_t *p=(const uint32_t*)a->structureInput;assert(p[0]==7&&!p[1]&&!p[2]);
+  if(reject)return -1;
+  if(selector==2){assert(!held&&a->structureOutputSize==0xc68);held=true;locks++;if(race)users=1;}
+  else{assert(selector==3&&held&&a->structureOutputSize==4);held=false;unlocks++;*(uint32_t*)a->structureOutput=++seed;}
+  return 0;
+ }
+};
+#define OSDynamicCast(type,p) static_cast<type*>(p)
+void *IOMallocZero(unsigned n){return calloc(1,n);}void IOFree(void *p,unsigned){free(p);}
+int b5q_iris_call_external(IOUserClient*,unsigned,IOExternalMethodArguments*){assert(false);return -1;}
+int surfaceMethod(IOUserClient*,unsigned selector,const uint64_t *input,unsigned count,uint64_t *out,unsigned outCount,void*,unsigned){assert(selector==16&&count==1&&outCount==1&&*input==7);*out=users;return 0;}
+template<class...T>void IOLog(const char*,T...){}
+bool b5qSurfaceEnd(IOUserClient *,uint32_t);
+BEGIN
+END
+int main(){IOUserClient2022 c;
+ for(unsigned frame=1;frame<=2;frame++){
+  assert(b5qSurfaceBegin(&c,7)&&held);assert(seed==frame-1);
+  // Only after real DMA/CPU completion does the producer end the write.
+  assert(b5qSurfaceEnd(&c,7)&&!held&&seed==frame);
+ }
+ users=1;const unsigned oldLocks=locks,oldSeed=seed;
+ assert(!b5qSurfaceBegin(&c,7)&&locks==oldLocks&&seed==oldSeed);
+ users=0;race=true;assert(!b5qSurfaceBegin(&c,7)&&!held&&locks==unlocks);
+ users=0;race=false;reject=true;assert(!b5qSurfaceBegin(&c,7)&&!held);
+ puts("PASS production IOSurface writer: same ID two completed frames advance seed,consumer ownership blocks writer,race unlocks,ABI sizes exact");
+}
+""".replace('BEGIN',begin).replace('END',end))
+
+# Actual direct surface return/cleanup: no Dfub while its writer is held,
+# close exactly once even when give-back is followed by normal slot cleanup.
+return_surfaces=function(source,'void giveSurfacesBack(')
+unmap_host=function(source,'void unmapBuffer(').replace('Session *s,','Session *s [[maybe_unused]],')
+run_code(r"""
+#include <cstdint>
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+static unsigned holds=0,ends=0,completed=0,released=0,returned=0;
+struct IOUserClient{void release(){released++;}};
+struct Memory{void complete(){completed++;}void release(){released++;}};
+struct Lease{void reset(){}};
+#define OSSafeReleaseNULL(p) do{if(p){(p)->release();p=nullptr;}}while(0)
+constexpr unsigned MaxCaptureBuffers=2;
+struct Mapped{Lease lookupLease;Memory *buffer=nullptr,*memory=nullptr,*sg=nullptr;bool sharedSg=false;uint8_t *bytes=nullptr;uint8_t uuid[16]{};IOUserClient *writeClient=nullptr;uint32_t surfaceId=0;};
+struct Session{Mapped capture[MaxCaptureBuffers];unsigned captureCount=MaxCaptureBuffers;};
+bool b5qSurfaceEnd(IOUserClient*,uint32_t id){assert(id&&holds);holds--;ends++;return true;}
+void giveSgList(Memory*){}
+void forgetSurfaces(Session*,uint8_t (*)[16],unsigned n){assert(!holds);returned+=n;}
+RETURN
+UNMAP
+int main(){
+ Session s;IOUserClient c[2];Memory m[2];
+ for(unsigned i=0;i<2;i++){s.capture[i].writeClient=&c[i];s.capture[i].surfaceId=i+1;s.capture[i].memory=&m[i];holds++;}
+ giveSurfacesBack(&s);assert(!holds&&ends==2&&returned==2);
+ for(auto &slot:s.capture)unmapBuffer(&s,slot);
+ assert(ends==2&&completed==2&&released==4);
+ for(auto &slot:s.capture)unmapBuffer(&s,slot);
+ assert(ends==2&&completed==2&&released==4);
+ puts("PASS actual direct shutdown: writers unlock before Dfub, subsequent unmap is balanced and idempotent");
+}
+""".replace('RETURN',return_surfaces).replace('UNMAP',unmap_host))
+
+# The selected upstream refresh policy itself consumes the producer's seed.
+ycbcr=(R/'UniXNU/drivers/AdrenoMetal/bridge/NativeMetalYCbCr.rs').read_text()
+refresh=function(ycbcr,'fn decide_refresh(')
+with tempfile.TemporaryDirectory(prefix='b5q-ycbcr-seed-')as td:
+ t=Path(td);p=t/'test.rs';p.write_text(r"""
+#[derive(Clone,Copy,Debug)]struct RefreshState{last_seed:Option<u32>,last_use_tag:u64,fresh_from_create:bool}
+REFRESH
+fn main(){
+ let s=RefreshState{last_seed:Some(0),last_use_tag:1,fresh_from_create:false};
+ let (go,s)=decide_refresh(&s,Some(1),2);assert!(go);
+ let (go,s)=decide_refresh(&s,Some(2),3);assert!(go);
+ let (go,_)=decide_refresh(&s,Some(2),4);assert!(!go);
+ println!("PASS actual mainline decide_refresh: new decoded seed refreshes twice; unchanged pixels skip");
+}
+""".replace('REFRESH',refresh))
+ subprocess.run(['rustc','--edition=2021','-Dwarnings',str(p),'-o',str(t/'test')],check=True)
+ subprocess.run([t/'test'],check=True)

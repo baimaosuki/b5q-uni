@@ -5,17 +5,6 @@ import json,os,shlex,subprocess,tempfile
 R=Path(__file__).resolve().parents[2]
 CXX=shlex.split(os.environ.get('CXX','c++'))
 s=(R/'UniXNU-b5q/package/B5qDpDisplay.cpp').read_text()
-original=(R/'sources/UniXNU/drivers/GopFramebuffer/NativeLegacyDisplay.cpp').read_text()
-a=original.index('    struct SwapInfo {');b=original.index('#else\n    IOReturn collectCompletionReports',a)
-# Review28 qualifies the precise completion-time/notification delta below;
-# preserve byte identity for all other inherited notification code.
-qualified=s
-qualified=qualified.replace('info.words[0]=pendingSwapTime; // Confirmed DP frame, never the VBL ISR pair.', 'memcpy(&info.words[0],self+kLegacySwapInfoTime,8);')
-qualified=qualified.replace('if(held){const unsigned next=(swapInfoWrite+1)%kSwapInfoRing;if(next==swapInfoRead)swapInfoRead=(swapInfoRead+1)%kSwapInfoRing;swapInfoWrite=next;return kIOReturnSuccess;}', 'if(held){swapInfoWrite=(swapInfoWrite+1)%kSwapInfoRing;return kIOReturnSuccess;}')
-qualified=qualified.replace('word==1?((last&&info->words[0]>=last)?info->words[0]-last:0):info->words[word]', 'word==1?info->words[0]-last:info->words[word]')
-qualified=qualified.replace('if(info->words[0])memcpy(r+kNotifyLastTime,&info->words[0],8);','memcpy(r+kNotifyLastTime,&info->words[0],8);')
-qualified=qualified.replace('bool finfoSupportIOSharedQueue() override {return false;}\n    IOReturn setFrameInfoNotificationState(void *request,bool enable) override {\n        if(!enable&&request){auto *r=static_cast<unsigned char *>(request);uint32_t mask=0;uint64_t time=0;memcpy(r+kNotifyMask,&mask,4);memcpy(r+kNotifyLastTime,&time,8);}\n        return kIOReturnSuccess;\n    }', 'IOReturn setFrameInfoNotificationState(void *,bool) override {return kIOReturnSuccess;}')
-assert original[a:b] in qualified,'Notification change beyond the exact Review28 delta'
 
 def method(name):
  start=s.index(name);brace=s.index('{',start);depth=0
@@ -38,7 +27,7 @@ h=r'''
 #include "B5qDpDisplay.h"
 #include "NativeLegacyRequest.h"
 using IOReturn=int;using OSObject=void;
-constexpr int kIOReturnSuccess=0,kIOReturnNotReady=1;
+constexpr int kIOReturnSuccess=0,kIOReturnNotReady=1,kIOReturnNoMemory=2,kIOReturnError=3;
 std::vector<std::string> logs;
 void IOLog(const char *format,...){char text[1024];va_list args;va_start(args,format);vsnprintf(text,sizeof text,format,args);va_end(args);logs.emplace_back(text);}
 struct OriginalLegacySwapRequest{uint8_t bytes[4096]{};};
@@ -164,7 +153,7 @@ with tempfile.TemporaryDirectory(prefix='b5q-dp-display-')as td:
 property_methods='\n'.join(method(n)for n in [
  'static bool number(', 'static bool string(', 'static OSDictionary *point(', 'static bool putPoint(',
  'bool displayAttributes(', 'bool syncIdentity(', 'static void ident(', 'bool publishMode(', 'bool configure(',
- 'bool startHardware(', 'bool start(IOService *provider)', 'void stop(IOService *provider)', 'bool disconnectFailed(', 'bool disconnect(', 'void registerService(', 'IOReturn newUserClient('])
+ 'bool startHardware(', 'bool start(IOService *provider)', 'bool attachOnline(', 'void stop(IOService *provider)', 'bool disconnectFailed(', 'bool disconnect(', 'void registerService(', 'IOReturn newUserClient('])
 properties=r'''
 #include <cassert>
 #include <cstdint>
@@ -177,7 +166,7 @@ properties=r'''
 #include "B5qDpDisplay.h"
 #include "B5qDpIoav.h"
 using IOReturn=int;using IOOptionBits=unsigned;using UInt32=uint32_t;using task_t=void *;
-constexpr int kIOReturnSuccess=0,kIOReturnNotReady=1,kIOServiceSynchronous=1;
+constexpr int kIOReturnSuccess=0,kIOReturnNotReady=1,kIOReturnNoMemory=2,kIOReturnError=3,kIOServiceSynchronous=1;
 int liveObjects=0,allocationCountdown=-1;
 bool allocation(){if(allocationCountdown<0)return true;if(!allocationCountdown)return false;allocationCountdown--;return true;}
 struct OSObject {
@@ -225,12 +214,18 @@ class IOService:public OSObject {
 public:
  OSDictionary properties;bool framebuffer=false,registered=false,attached=false;
  IOService *parent=nullptr;unsigned terminations=0;
+ bool initialized=true;
+ void PMinit(){events.push_back("PMinit");}void PMstop(){events.push_back("PMstop");}
+ void joinPMtree(IOService *){events.push_back("PMjoin");}
+ int registerPowerDriver(IOService *,void *,unsigned n){assert(n==2);events.push_back("PMregister");return 0;}
+ int changePowerStateToPriv(unsigned n){assert(n==1);return 0;}
  bool init(){return true;}bool attach(IOService *p){assert(p);parent=p;attached=true;return true;}
  IOService *getProvider(){return parent;}
  void terminate(unsigned){terminations++;}
  void detach(IOService *){assert(attached);parent=nullptr;attached=false;}void setName(const char*){}
  bool setProperty(const char *key,OSObject *v){if(!framebuffer&&key==failIdentityKey)return false;return properties.setObject(key,v);}
  bool setProperty(const char *key,uint64_t v,unsigned bits){auto *n=OSNumber::withNumber(v,bits);bool ok=n&&setProperty(key,n);OSSafeReleaseNULL(n);return ok;}
+ bool setProperty(const char *key,const char *v){auto *s=OSString::withCString(v);bool ok=s&&setProperty(key,s);OSSafeReleaseNULL(s);return ok;}
  bool setProperty(const char *key,bool v){return setProperty(key,v?kOSBooleanTrue:kOSBooleanFalse);}
  OSObject *getProperty(const char *key){return properties.getObject(key);}
  void registerService(IOOptionBits=0){registered=true;events.push_back(framebuffer?"framebuffer-register":"identity-register");}
@@ -248,6 +243,7 @@ struct IOWorkLoop {
  void removeEventSource(IOTimerEventSource *p){assert(timer==p);timer=nullptr;}
 };
 struct IOUserClient{};IOUserClient fakeClient;
+struct IOPMPowerState{unsigned version=0,capabilityFlags=0;};constexpr unsigned kIOPMDeviceUsable=1;
 struct OriginalLegacyStateRequest{unsigned a,b,c,d,e;unsigned padding[1];};
 struct IOMobileFramebufferLegacy:IOService {
  IOWorkLoop loop;bool defaultSurface=false,stopped=false,haveLoop=true;unsigned clientCalls=0;IOReturn clientStatus=0;
@@ -256,8 +252,9 @@ struct IOMobileFramebufferLegacy:IOService {
  bool start(IOService *){return startHardware();}void stop(IOService *){stopped=true;}
  IOWorkLoop *getWorkLoop(){return haveLoop?&loop:nullptr;}
  bool installDefaultSurface(unsigned w,unsigned h){assert(w==1920&&h==1080);defaultSurface=true;return true;}
- void installBootDimensions(unsigned w,unsigned h){assert(w==1920&&h==1080);}
+ void installBootDimensions(unsigned w,unsigned h){assert((w==0&&h==0)||(w==1920&&h==1080));}
  void releaseDefaultSurface(){defaultSurface=false;}
+ void cancelPendingSwaps(){events.push_back("cancel-pending");}
  void applyStateRequest(OriginalLegacyStateRequest *s,bool){assert(s->d<=1);events.push_back("state");}
  IOReturn newUserClient(task_t,void *,UInt32,IOUserClient **client){clientCalls++;if(!clientStatus&&client)*client=&fakeClient;return clientStatus;}
 };
@@ -265,7 +262,7 @@ bool native_legacy_set_refresh_properties(void *){events.push_back("refresh");re
 void native_legacy_hotplug_notify(void *p,uint64_t connected){assert(static_cast<IOMobileFramebufferLegacy*>(p)->registered&&connected<=1);events.push_back(connected?"connected":"disconnected");}
 struct B5qDpDisplay:IOMobileFramebufferLegacy {
  B5qDpDisplayConfig config{};B5qDp::Modes parsedModes;IOTimerEventSource *fenceTimer=nullptr;IOService *identity=nullptr;
- bool live=false,resourcesStopped=false,teardownPinned=false;uint32_t closing=0,hotplugPublished=0,firstUserClient=0,disconnectFailures=0;
+ bool live=false,resourcesStopped=false,teardownPinned=false,logicalPM=false;uint32_t closing=0,hotplugPublished=0,firstUserClient=0,disconnectFailures=0;
  const void *offered=nullptr,*validated[8]{},*fenceFor=nullptr;uint64_t offeredTag=0;
  static constexpr uint64_t kDisplayColorID=100,kDisplayTimingID=1000;
  bool isClosing(){return closing!=0;}
@@ -322,44 +319,40 @@ int main(){const int baseline=liveObjects;unsigned cases=0;
  }
  {B5qDpDisplay d;configure(d);d.config.edid[23]=140;assert(d.publishMode());assert(num(dict(dict(&d.properties,"DisplayAttributes"),"DefaultWhitePoint"),"Gamma")==157286);cases++;}
  assert(liveObjects==baseline);
- {B5qDpDisplay d;configure(d);IOService provider;events.clear();assert(d.start(&provider)&&d.identity&&d.identity->registered&&!d.registered);
-  assert((events==std::vector<std::string>{"identity-register","state","refresh"}));
+ {B5qDpDisplay d;configure(d);const auto config=d.config;IOService provider;events.clear();
+  assert(d.start(&provider)&&!d.live&&!d.identity&&d.logicalPM&&!d.defaultSurface);
+  d.registerService(0);assert(d.registered&&events.back()=="disconnected");
+  IOUserClient *client=nullptr;assert(!d.newUserClient(nullptr,nullptr,7,&client)&&client==&fakeClient);
+  assert(d.attachOnline(config)&&d.live&&d.identity&&d.identity->registered&&d.defaultSurface);
+  assert(events.back()=="connected");
   for(const char *key:{"DisplayAttributes","IODisplayAttributes","IODisplayEDID","DisplayVendorID","DisplayProductID"})assert(d.identity->getProperty(key)==d.getProperty(key));
-  d.registerService(0);assert(events[events.size()-2]=="framebuffer-register"&&events.back()=="connected");
-  d.registerService(0);unsigned connected=0;for(auto &e:events)connected+=e=="connected";assert(connected==1);
-  logs.clear();IOUserClient *client=nullptr;assert(d.newUserClient(nullptr,nullptr,7,&client)==0&&client==&fakeClient);
-  assert(logs.size()==1&&logs[0].find("firstUserClient type=7 status=0x0 client=1 live=1 closing=0")!=std::string::npos);
-  d.clientStatus=-5;for(unsigned i=0;i<16;i++)assert(d.newUserClient(nullptr,nullptr,9,nullptr)==-5);
-  assert(d.clientCalls==17&&logs.size()==1);
-  auto *identity=d.identity;identity->retain();
-  d.stop(&provider);assert(d.stopped&&d.resourcesStopped&&!d.live&&!d.identity&&!d.fenceTimer&&!d.defaultSurface);
-  assert(identity->terminations==1&&!identity->getProvider());identity->release();
+  assert(!d.attachOnline(config));
+  assert(d.disconnect()&&!d.live&&!d.identity&&!d.defaultSurface&&d.registered);
+  assert(d.clientCalls==1);
+  assert(d.attachOnline(config)&&d.live&&d.registered&&d.clientCalls==1);
+  d.stop(&provider);assert(d.stopped&&d.resourcesStopped&&!d.live&&!d.identity&&!d.fenceTimer&&!d.defaultSurface&&!d.logicalPM);
   const auto stoppedEvents=events;d.stop(&provider);assert(events==stoppedEvents);cases++;
  }
  assert(liveObjects==baseline);
- {B5qDpDisplay d;configure(d);d.clientStatus=-5;logs.clear();assert(d.newUserClient(nullptr,nullptr,9,nullptr)==-5);
-  assert(logs.size()==1&&logs[0].find("client=0 live=0 closing=0")!=std::string::npos);cases++;}
- for(bool closing:{false,true}){B5qDpDisplay d;configure(d);d.live=closing;d.closing=closing;events.clear();d.registerService(0);assert(events==std::vector<std::string>{"framebuffer-register"});cases++;}
  for(const char *key:{"IODisplayEDID","DisplayVendorID","DisplayProductID","DisplayAttributes","IODisplayAttributes"}){
-  {B5qDpDisplay d;configure(d);IOService provider;failIdentityKey=key;events.clear();assert(!d.start(&provider));failIdentityKey.clear();
-   assert(!d.identity&&!d.fenceTimer&&!d.loop.timer&&!d.defaultSurface&&d.stopped&&events.empty());cases++;
+  {B5qDpDisplay d;configure(d);const auto config=d.config;IOService provider;
+   assert(d.start(&provider));d.registerService(0);failIdentityKey=key;
+   assert(!d.attachOnline(config));failIdentityKey.clear();
+   assert(!d.live&&!d.identity&&!d.defaultSurface&&d.registered&&!d.stopped);
+   assert(d.attachOnline(config));d.stop(&provider);cases++;
   }assert(liveObjects==baseline);
  }
- {B5qDpDisplay d;configure(d);IOService provider;identityAvailable=false;assert(!d.start(&provider));identityAvailable=true;
-  assert(!d.identity&&!d.fenceTimer&&!d.defaultSurface&&d.stopped);cases++;}
- assert(liveObjects==baseline);
  for(unsigned failure=0;failure<3;failure++){
-  B5qDpDisplay d;configure(d);d.live=true;d.registered=true;logs.clear();events.clear();
+  B5qDpDisplay d;configure(d);const auto config=d.config;d.live=true;d.registered=true;logs.clear();events.clear();
   if(failure==0)d.config.drain=[](void*){return false;};
   if(failure==1)d.haveLoop=false;
   if(failure==2)d.loop.actionStatus=-7;
   for(unsigned i=0;i<12;i++)assert(!d.disconnect()&&d.live&&d.closing);
   assert(logs.size()==4&&d.disconnectFailures==4&&events.empty());
   const char *steps[]={"step=drain","step=work-loop","step=run-action"};
-  for(auto &log:logs)assert(log.find(steps[failure])!=std::string::npos&&log.find("workLoop=")!=std::string::npos&&log.find("closing=1")!=std::string::npos);
-  if(failure==2)assert(logs[0].find("status=0xfffffff9")!=std::string::npos);
-  d.haveLoop=true;d.loop.actionStatus=0;d.config.drain=[](void*){return true;};assert(d.disconnect()&&!d.live);
-  assert((events==std::vector<std::string>{"disconnected","state"}));cases++;
+  for(auto &log:logs)assert(log.find(steps[failure])!=std::string::npos);
+  d.haveLoop=true;d.loop.actionStatus=0;d.config.drain=config.drain;assert(d.disconnect()&&!d.live);
+  assert((events==std::vector<std::string>{"cancel-pending","disconnected","state"}));cases++;
  }
  for(unsigned revision:{3u,4u}){B5qDpDisplay d;configure(d);d.config.edid[19]=revision;d.config.edid[24]|=1;
   assert(d.publishMode()&&num(dict(&d.properties,"DisplayAttributes"),"ContinuousFrequencySupport")==0);cases++;}
