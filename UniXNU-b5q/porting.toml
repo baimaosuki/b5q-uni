@@ -2874,6 +2874,11 @@ kind = "host"
 reference = "../artifacts/b5q-power-media-work/"
 result = "对应模块行为单测、完整arm64e对象及栈门禁通过；主线来源与二进制协议反汇编留存，CI签名/ESP打包及本轮真机温度、触控CPU、首扫时间和播放效果pending。"
 
+[[area.evidence]]
+kind = "host"
+reference = "../artifacts/b5q-power-media-release/package.json"
+result = "CI46812598495源f93a748单次成功，完整kernel/Metal/HAL与栈门禁通过；返回对象确认监管使用delayed_work且无completion等待，修正本地旧同步日志门禁后原产物打包通过。800MiB/4Kn ESP、双BGRA、签名TrustCache配对及逐文件读回通过；未刷机，GPT/Entry36未改，性能温度与首扫时间仍待实测。"
+
 [[area]]
 id = "p4-stock-inputs"
 status = "planned"

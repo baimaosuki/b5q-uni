@@ -247,8 +247,17 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
     assert b'B5qBacklight: stage=request level=%u count=%u\n'in raw
     for n in ['NativeSandboxGrantProcess','backboardd,WindowServer,corebrightnessd','force-brightness-control']:
         assert n.encode()+b'\0'in raw,n
-    for marker in [b'path=framebuffer',b'B5qVM: state phase=',b'B5qVM: enable-swap flags=',b'B5qWifi: regulatory-wait',b'B5qWifi: regulatory-wake',b'B5qWifi: power-begin',b'hub-history-before-cc27',b'host-cc27-dequeue',b'B5qVideo: surface-lookup',b'B5qVideo: request-details',b'B5qVideo: tile-format']:
+    for marker in [b'path=framebuffer',b'B5qVM: state phase=',b'B5qVM: enable-swap flags=',b'B5qWifi: power-begin',b'hub-history-before-cc27',b'host-cc27-dequeue',b'B5qVideo: surface-lookup',b'B5qVideo: request-details',b'B5qVideo: tile-format']:
         assert marker in raw,('missing current linked diagnostic',marker)
+    # Validate the returned regulatory behavior boundary, not removed log text.
+    from b5q_abi import object_symbols
+    regulatory=next(p for p in ci.rglob('ath11k_reg.o') if p.parent.name!='raw')
+    symbols=object_symbols(regulatory.read_bytes())
+    definitions={name for name,_,kind in symbols if kind&14}
+    imports={name for name,_,kind in symbols if kind==1}
+    assert '_nwk_ath11k_regd_update_chan_list_work' in definitions
+    assert '_nwk_lx_queue_delayed_on' in imports
+    assert not any('wait_for_completion' in name for name in imports)
     from b5q_peripherals import check_kernel_stack
     stack_llvm=Path('/usr/lib/llvm-17/bin')
     check_kernel_stack(next(ci.rglob('IrisMedia.o')),stack_llvm)
