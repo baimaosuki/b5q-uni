@@ -88,3 +88,106 @@ with tempfile.TemporaryDirectory(prefix='b5q-usb-device-stats-')as td:
  p=Path(td)/'stats.cpp';p.write_text(fixture);out=p.with_suffix('')
  subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',str(p),'-o',str(out)],check=True)
  subprocess.run([str(out)],check=True)
+
+
+# Setup-stage STALL must retain the following Data+Status TRBs, not just
+# unrelated entries before the Setup. Commands with no Input Context count.
+fixture=r"""
+#include <cassert>
+#include <cstdint>
+#include <map>
+#include <cstdio>
+#include "B5qUsbHostEvent.h"
+int main(){
+ using namespace B5qUsbHostEvent;std::map<uint64_t,uint64_t> memory;
+ auto read=[&](uint64_t pa,uint64_t &v){auto i=memory.find(pa);if(i==memory.end())return false;v=i->second;return true;};
+ memory[0x1000]=0x0008000001000680ull;memory[0x1008]=uint64_t((2u<<10)|(1u<<6)|1u)<<32;
+ memory[0x1010]=0x9000;memory[0x1018]=(uint64_t((3u<<10)|(1u<<16)|1u)<<32)|8u;
+ memory[0x1020]=0;memory[0x1028]=uint64_t((4u<<10)|1u)<<32;
+ for(unsigned stage=0;stage<3;stage++){
+  Event e{0x1000+16u*stage,0x06000008,(2u<<24)|(1u<<16),6,32,2,1,0};ControlTd td;
+  assert(controlTd(e,read,td)&&td.setup==0x1000&&td.mask==7&&td.trbs[1][0]==0x9000);
+  assert(((td.trbs[2][1]>>42)&63u)==4u);
+  e.control|=4;assert(!controlTd(e,read,td));
+ }
+ memory.erase(0x1028);Event e{0x1000,0,(2u<<24)|(1u<<16),6,32,2,1,0};ControlTd td;
+ assert(controlTd(e,read,td)&&td.mask==3);e.parameter=UINT64_MAX-15;assert(!controlTd(e,read,td));
+ for(unsigned type:{9u,10u,11u,13u,14u,15u,16u,17u,23u}){
+  memory[0x4000]=0x1230;memory[0x4008]=(uint64_t((2u<<24)|(1u<<16)|(type<<10)|1u)<<32)|31u;
+  Event completion{0x4000,0,0,1,33,2,0,0};Command c;
+  assert(command(completion,read,c)&&c.type==type&&c.parameter==0x1230&&c.status==31);
+  completion.slot=1;assert(!command(completion,read,c));
+ }
+ for(unsigned normal:{1u,13u,26u,27u}){e.completion=normal;assert(!hubTransferFailure(e));}
+ puts("PASS full3TRB TD/Setup+Data+Status failure positions/ED cookie/bounds/all slot2 commands/normal short+stop ASanUBSan");
+}
+"""
+with tempfile.TemporaryDirectory(prefix='b5q-usb-full-control-')as td:
+ p=Path(td)/'control.cpp';p.write_text(fixture);out=p.with_suffix('')
+ subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I',str(root/'UniXNU-b5q/package'),str(p),'-o',str(out)],check=True)
+ subprocess.run([str(out)],check=True)
+
+# Execute production role-switch order using the actual body with only
+# its register/repeater dependencies mocked. Every hard reset re-inits PHY.
+text=(root/'UniXNU-b5q/package/QcomDwc3.cpp').read_text()
+a=text.index('bool setCoreRole(');b=text.index('\n// Lanes follow',a);method=text[a:b]
+fixture=r"""
+#include <cassert>
+#include <cstdint>
+#include <vector>
+#include <cstdio>
+constexpr int kRoleHost=2,kRoleDevice=1;int gCoreRole;bool gDeviceStackAllowed,repeaterOk=true;
+constexpr uint32_t kGctlDisableClockGating=1,kUsb2SuspendPhy=64,kUsb2EnableLpm=256,kUsb3SuspendPhy=1u<<17;
+uint32_t regs[0x300/4]{};struct {uint32_t *va=regs;}gGlobals;
+std::vector<unsigned>events;
+struct QcomDwc3Nub{static void route(void*){events.push_back(1);}};
+void barrier(){}void IOSleep(unsigned ms){events.push_back(ms==100?2:ms==1?3:8);}
+void restoreHostGlobals(){events.push_back(4);}
+bool repeater(bool init,bool host){assert(!init);events.push_back(host?5:6);return repeaterOk;}
+void phyInit(){events.push_back(7);}
+METHOD
+int main(){
+ for(int role:{kRoleHost,kRoleDevice}){
+  events.clear();assert(setCoreRole(role)&&gCoreRole==role);
+  std::vector<unsigned>want={1,2,3};if(role==kRoleHost)want.push_back(4);want.push_back(role==kRoleHost?5:6);want.push_back(7);want.push_back(8);
+  assert(events==want);
+ }
+ events.clear();repeaterOk=false;assert(!setCoreRole(kRoleHost));assert(events.back()==5);
+ puts("PASS production role switch:core reset/repeater then PHY init+settle,failed repeater stops before PHY");
+}
+""".replace('METHOD',method)
+with tempfile.TemporaryDirectory(prefix='b5q-role-phy-order-')as td:
+ p=Path(td)/'role.cpp';p.write_text(fixture);out=p.with_suffix('')
+ subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',str(p),'-o',str(out)],check=True)
+ subprocess.run([str(out)],check=True)
+
+
+# Run actual hold teardown: PMstop disables callouts and queues detach itself;
+# a new asynchronous power request immediately before it races termination.
+s=(root/'UniXNU-b5q/package/QcomDwc3.cpp').read_text()
+a=s.index('void releaseHostPortPowerHolds() {');b=s.index('\nstatic void setHostPortHoldOwner',a)
+release=s[a:b]
+h=r"""
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+namespace B5qUsbHostRole{constexpr unsigned kPortPowerHoldSlots=4;}
+int gate=0;using IOLock=int;IOLock *hostPortHoldLock(){return &gate;}void IOLockLock(int *p){assert(!*p);*p=1;}void IOLockUnlock(int *p){assert(*p);*p=0;}
+unsigned calls=0,holdReleases=0,portReleases=0,waited=0;int remaining=0;constexpr int gIOPowerPlane=1;
+struct IORegistryEntry{void release(){}}parent;
+struct IOService{void release(){assert(!gate);portReleases++;}};
+struct B5qUsbPortPowerHold{
+ bool stopped=false;void PMstop(){assert(!gate);stopped=true;calls++;}
+ IORegistryEntry *copyParentEntry(int){assert(stopped);return remaining-->0?&parent:nullptr;}
+ void release(){assert(stopped&&!gate);holdReleases++;}
+ void changePowerStateTo(unsigned){assert(false&&"must not enqueue a fresh callout during teardown");}
+};
+struct HostPortHold{IOService *port;B5qUsbPortPowerHold *hold;bool busy;};
+HostPortHold gHostPortHolds[4]{};IOService *gHostPortHoldOwner;
+void IOSleep(unsigned ms){assert(ms==1);waited++;}void IOLog(const char*,...){}
+RELEASE
+int main(){for(int delay:{0,3,100}){IOService port;B5qUsbPortPowerHold hold;gHostPortHolds[0]={&port,&hold,false};gHostPortHoldOwner=&port;remaining=delay;unsigned before=waited;releaseHostPortPowerHolds();assert(!gHostPortHoldOwner&&!gHostPortHolds[0].port);assert(waited-before==unsigned(delay<50?delay:50));releaseHostPortPowerHolds();}assert(calls==3&&holdReleases==3&&portReleases==3);puts("PASS production PM hold teardown:PMstop without fresh callout,async detach0/3ms and bounded50ms timeout,balanced releases,idempotent");}
+""".replace('RELEASE',release).replace('#include <cstdio>','#include <cstdio>\n#include <initializer_list>')
+with tempfile.TemporaryDirectory(prefix='b5q-pm-stop-')as td:
+ t=Path(td);(t/'test.cpp').write_text(h)
+ subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-no-pie',str(t/'test.cpp'),'-o',str(t/'test')],check=True);subprocess.run([str(t/'test')],check=True)

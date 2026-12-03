@@ -687,6 +687,11 @@ kind = "host"
 reference = "../artifacts/b5q-dynamic-video-release/video-pool.log"
 result = "Dynamic VIDEO replaces512MiB static reserve/copies with mainline IrisMmu/IrisIova/ArmSmmu4KLive/pageable scatter memory; XNU maps only owned CB4KiB and reads ID/route snapshots from UEFI. Real768MiB mapping/unmapping/fault tests pass. Native template carries noGpuAddon, so no22MiB addon allocation exists to reclaim; boot-payload-release1 retained and gpu-pool0 added. Actual free RAM target remains hardware pending."
 
+[[area.evidence]]
+kind = "source"
+reference = "package/B5qBootPolicy.c"
+result = "stack-10: move m2v-pressure-poll to user-visible board arguments; native vm_max_num_swap_files=8 is an on-demand ceiling, with unchanged swap thresholds and thermal policy; hardware acceptance pending."
+
 [[area]]
 id = "storage"
 status = "implemented"
@@ -1421,6 +1426,11 @@ result = "本地编译与行为验证通过；未刷机，硬件验收pending。
 source = "2026-12-03 upstream memory / PR_SWAP review"
 result = "Reviewed official AdrenoMetal bfb49d4e + UniXNU 13774047 userspace slices and CrossDarwin idle import/BO caps/pressure counter fixes; paired Rust worker-start, Turnip and two-file TrustCache. Host/arm64e checks pass; hardware pending."
 
+[[area.evidence]]
+kind = "source"
+reference = "patches/tools/b5q-metal-failure-diagnostics.patch"
+result = "stack-10: bounded public texture/command failures work without log-gpu; runtime policy switches precede oversized profile text; capabilities, ownership and submission policy unchanged; paired-bundle hardware acceptance pending."
+
 [[area]]
 id = "network"
 status = "planned"
@@ -1521,6 +1531,11 @@ result = "The existing v27 USB DMA consumer is byte-identical and uses the real 
 kind = "source"
 reference = "reports/usb-firmware-dma.json"
 result = "Actual v27 QcomDwc3 object has zero apps_smmu references. The firmware handshake, warm UFS root, and USB host and device enumeration await hardware validation."
+
+[[area.evidence]]
+kind = "source"
+reference = "patches/xnu/b5q-necp-identity-diagnostics.patch"
+result = "stack-10: Safari arm64e LC_UUID matches the running image; collect every fat slice and add max64 read-only NECP UUID/policy samples without privacy/security bypass; nehelper root cause awaits hardware evidence."
 
 [[area]]
 id = "audio"
@@ -2822,6 +2837,11 @@ revision = "64fba17be6d9891d4148651d02a4b754aec1be5c"
 result = "review13 USB host contracts PASS under host ASan/UBSan: PD swap uses the post-wake live DP poll, UsbForcePower records Applied only on success and retries at most4 times, and portEdge uses rising CSC/PEC/PLC plus PED-drop edges. QcomDwc3 target compile PASS:427XHCI PAC slots, zero unresolved imports; v33d local gate PASS."
 
 
+[[area.evidence]]
+kind = "source"
+reference = "package/QcomDwc3.cpp"
+result = "stack-10: initialize eUSB2 PHY after TI3e reset per Samsung; remove fresh PM callout before PMstop; bounded slot2 command history, complete3TRB/EP0 evidence and concurrent sampler guard; FS Hub fix awaits hardware acceptance."
+
 [[area]]
 id = "p2-bluetooth"
 status = "host-verified"
@@ -3035,6 +3055,11 @@ result = "DP/media release:16bit rational clock approximation follows Linux rati
 kind = "host"
 reference = "../artifacts/b5q-dynamic-video-release/dp-native-pipeline.log"
 result = "DP current log wireCount assertion follows abstractIODisplay allocation failure after scanout. Use concreteAppleDisplay/registerService, wire default surface once and remove/complete it before rollback/stop/free. A negotiated Sink now disables OTG even while DP teardown is retained; tests prove modeE->4->5 without protection-bit changes. CPU5/charging/visibleDP conclusions remain hardware pending."
+
+[[area.evidence]]
+kind = "source"
+reference = "package/B5qDpLink.cpp"
+result = "stack-10: Samsung Configure->host_init enables active-low AUX before HPD; own only GPIO180/183 at Configure, retain genuine HPD gating for DPU/PHY/PLL; hardware acceptance pending."
 
 [[area]]
 id = "p5-controller-protocol"

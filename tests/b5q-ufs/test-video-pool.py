@@ -657,3 +657,39 @@ int main(){
  puts("PASS production hostRequest/reply/Dfub/session cleanup:1000 concurrent replacements and returns,reply gate enforced,all clientClose/final-release outside session/client-list gates,zero leaks ASanUBSan");
 }
 '''.replace('LEASE',lease).replace('HOST',host_request).replace('FORGET',forget).replace('CLEAR',clear_surfaces).replace('REPLY',reply_update))
+
+
+# dfin before lazy capture setup must wait, not send an invalid V4L2 STOP.
+finish=function(source,'void answerFinish(')
+run_code(r"""
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <cstdio>
+#include "VtWire.h"
+using namespace vtwire;
+struct Gate{bool held=true;};
+void IOLockLock(Gate *g){assert(!g->held);g->held=true;}
+void IOLockUnlock(Gate *g){assert(g->held);g->held=false;}
+struct Session{Gate gate;Gate *lock=&gate;bool finishWanted=true,draining=false,outputStreaming=false,captureStreaming=false,finished=false;
+ unsigned pendingFrames=2,inputHead=0,inputTail=0,pendingAtDeadline=2,outstandingCount=0,finishRequest=1;uint64_t finishDeadline=100;uint8_t uuid[16]{};void *client=nullptr;};
+unsigned stops=0,replies=0,errors=0;int stopResult=0;uint64_t now=0;
+constexpr unsigned DecCmdStop=1,FinishMs=2000,kMillisecondScale=1;
+uint64_t mach_absolute_time(){return now;}
+int decoderCommand(Session *s,unsigned command){assert(!s->gate.held&&s->outputStreaming&&s->captureStreaming&&command==DecCmdStop);stops++;return stopResult;}
+void failed(int stage,int code){assert(stage==55&&code==stopResult);errors++;}
+void clock_interval_to_deadline(unsigned,unsigned,uint64_t *t){*t=now+100;}
+void discardInputs(Session *s,void*,unsigned){assert(s->gate.held);}
+void dropOutstanding(Session *s){assert(!s->gate.held);s->outstandingCount=0;}
+void replyStatus(void*,const Header &h,int status){assert(h.type==cc("dfin")&&!status);replies++;}
+FINISH
+int main(){
+ Session s;for(unsigned i=0;i<10000;i++){answerFinish(&s);assert(!stops&&!replies&&s.gate.held);}
+ s.outputStreaming=true;answerFinish(&s);assert(!stops&&!replies);
+ s.captureStreaming=true;answerFinish(&s);assert(stops==1&&s.draining&&s.gate.held);
+ answerFinish(&s);assert(stops==1);s.pendingFrames=0;answerFinish(&s);assert(replies==1&&s.finished&&s.gate.held);
+ Session bad;bad.outputStreaming=bad.captureStreaming=true;stopResult=22;answerFinish(&bad);assert(stops==2&&errors==1&&!bad.draining);
+ Session deadline;now=1000;answerFinish(&deadline);assert(replies==2&&deadline.finished&&deadline.gate.held);
+ puts("PASS actual dfin:10000 pre-stream calls send no STOP;both streams drain once;real error and deadline replies preserved");
+}
+""".replace('FINISH',finish))

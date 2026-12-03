@@ -489,3 +489,67 @@ with tempfile.TemporaryDirectory(prefix='reused-kernel-proof-')as td:
  except ValueError:pass
  else:raise AssertionError('corrupt reused kernel accepted')
  print('PASS kernel reuse checks ancestor, unchanged input scope and actual candidate binary')
+
+
+collector=load('runtime_collector',R/'scripts/b5q-install/collect-runtime.py')
+import struct,uuid
+identities=['67fdc938-11f0-31b2-b398-c3ad2d91da52','65e5bc91-984b-3f40-902a-24cd6b14e924','bfbd0c32-966a-3e32-a6da-d1d87b7697dd']
+for wide in (False,True):
+ raw=bytearray(0x35000);struct.pack_into('>II',raw,0,0xcafebabf if wide else 0xcafebabe,3)
+ for i,(off,cpu,sub)in enumerate([(0x4000,0x1000007,3),(0x18000,0x100000c,0x80000002),(0x34000,0x100000c,0x8000000c)]):
+  at=8+i*(32 if wide else 20);struct.pack_into('>II',raw,at,cpu,sub)
+  struct.pack_into('>QQ'if wide else'>II',raw,at+8,off,0x1000)
+  struct.pack_into('<IIIIIIII',raw,off,0xfeedfacf,cpu,sub,2,1,24,0,0)
+  struct.pack_into('<II',raw,off+32,0x1b,24);raw[off+40:off+56]=uuid.UUID(identities[i]).bytes
+ reads=[]
+ def read_at(off,n):reads.append((off,n));assert n<=65536;return bytes(raw[off:off+n])
+ rows=collector.image_arch_uuids(read_at);assert [r['uuid']for r in rows]==identities
+ assert rows[1]['subtype']==0x80000002 and rows[2]['offset']>65536
+ assert collector.image_uuids(raw[0x18000:0x19000])==[identities[1]]
+ assert collector.image_arch_uuids(lambda off,n:bytes(raw[off:off+min(n,16)]))==[]
+ raw[4:8]=struct.pack('>I',0xffffffff);assert collector.image_uuids(raw)==[]
+print('PASS runtime identity:all3 fat32/fat64 slices beyond64KiB,thin arm64e,malformed/truncated bounds')
+
+
+# Execute the production Rust policy writer with an oversized profile. Fields
+# required for acceptance must remain visible within the existing64KiB bound.
+def body(text,signature):
+ a=text.index(signature);at=text.index('{',a)+1;depth=1
+ while depth:depth+=(text[at]=='{')-(text[at]=='}');at+=1
+ return text[a:at]
+# Use a fresh production overlay so this check never relies on a stale workdir.
+with tempfile.TemporaryDirectory(prefix='policy-format-')as td:
+ t=Path(td);fresh,_=overlay_frontend(tree,t/'overlay',[R/'UniXNU-b5q/patches/tools'/n for n in OVERLAY_PATCHES])
+ writer=body((fresh/'bridge/NativeMetalObjects.rs').read_text(),'fn write_runtime_policy(')
+ fixture=r"""
+use std::sync::OnceLock;static POLICY_LOG:OnceLock<std::path::PathBuf>=OnceLock::new();
+fn diagnostic_stamp()->&'static str{"fixture"}
+struct Device;impl Device{fn has_unified_memory(&self)->bool{true}fn extensions(&self)->u32{0}fn memory_types(&self)->u32{0}fn translator(&self)->&Self{self}fn profile(&self)->String{"x".repeat(200000)}}
+WRITER
+fn main(){let p=std::path::PathBuf::from(std::env::args().nth(1).unwrap());POLICY_LOG.set(p.clone()).unwrap();write_runtime_policy(&Device);let text=std::fs::read_to_string(p).unwrap();assert!(text.len()<=65536);for field in ["surface_use_cmdbuf=","trim_reserves=","tu_bo_cache_trim=","gpu_purge=","diag=","METAL2VULKAN_PRESSURE_POLL=","TU_DARWIN_BO_CACHE_MAX_MB="]{assert!(text.contains(field));}}
+""".replace('WRITER',writer)
+ (t/'test.rs').write_text(fixture);subprocess.run(['/home/baimao/.cargo/bin/rustc','+1.98','--edition=2024',str(t/'test.rs'),'-o',str(t/'test')],check=True)
+ subprocess.run([str(t/'test'),str(t/'runtime-policy.log')],check=True)
+print('PASS actual runtime policy writer:effective switches survive200KiB profile without exposing bootargs')
+
+# Execute XNU's native limit initializer; raising the limit is not a file
+# creation/allocation or a change to pressure thresholds.
+xnu=(R/'sources/UniXNU/out/feeds/xnu-3199e8bc/osfmk/vm/vm_compressor_backing_store.c').read_text()
+limit=body(xnu,'void\nvm_compressor_swap_init_swap_file_limit(')
+with tempfile.TemporaryDirectory(prefix='native-swap-limit-')as td:
+ t=Path(td);h=r"""
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdbool.h>
+#define CONFIG_JETSAM 0
+#define DEVELOPMENT 1
+#define DEBUG 0
+#define VM_MAX_SWAP_FILE_NUM 5
+int vm_num_swap_files_config,parsed;
+bool PE_parse_boot_argn(const char *name,int *out,unsigned size){assert(!strcmp(name,"vm_max_num_swap_files")&&size==sizeof(int));if(parsed==-1)return false;*out=parsed;return true;}
+LIMIT
+int main(void){for(parsed=-1;parsed<=8;parsed++){vm_compressor_swap_init_swap_file_limit();assert(vm_num_swap_files_config==(parsed>0?parsed:5));}}
+""".replace('LIMIT',limit)
+ (t/'test.c').write_text(h);subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-no-pie',str(t/'test.c'),'-o',str(t/'test')],check=True);subprocess.run([str(t/'test')],check=True)
+print('PASS native XNU swapfile ceiling:default5,positive override8,no allocator/file-create in initializer')

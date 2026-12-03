@@ -149,9 +149,19 @@ struct Hardware {
   // contract for these branches; all DISPCC/DPU accesses remain gated.
   return (gccAhbAfter&1u)&&(gccXoAfter&1u);
  }
+ bool prepareAux(bool reverse){
+  if(pins.owned&&wantedReverse==unsigned(reverse))return true;
+  if(pins.owned&&!pins.end(*this))return false;
+  if(!sel.open(0xf100000+180*0x1000,0x1000)||!en.open(0xf100000+183*0x1000,0x1000))return false;
+  wantedReverse=reverse;
+  const bool ok=pins.begin(*this,reverse);
+  IOLog("B5qDP: aux-configure ok=%u rev=%u sel=%08x/%08x en=%08x/%08x in_mismatch=%x\n",
+    ok,unsigned(reverse),sel.va?sel.va[0]:0,sel.va?sel.va[1]:0,en.va?en.va[0]:0,en.va?en.va[1]:0,pins.inMismatch);
+  return ok;
+ }
  bool open(bool reverse){
   dispPowerSnapshot=0;dispPowerRead=false;accessFailed=0;accessLast=0;gccAhbBefore=gccAhbAfter=gccXoBefore=gccXoAfter=0;
-  fault=false;wantedReverse=reverse;sampled=nowUs();cablePresent=true;
+  fault=false;sampled=nowUs();cablePresent=true;
   dpBusy=false;
   trace("map");
   if(!dp.open(0xae90000,0x2000)||!phy.open(0x88ea000,0x1000)||
@@ -177,7 +187,7 @@ struct Hardware {
   // Original secdp_power_set_gpio, no aux-sel-inv/redriver on b5q:
   // first isolate active-low AUX enable, set CC polarity, then enable.
   trace("aux-gpio");
-  if(!pins.begin(*this,reverse))return openFailure("aux-gpio");opened=true;
+  if(!prepareAux(reverse))return openFailure("aux-gpio");opened=true;
   IOLog("B5qDP: stage=hw-open ok rev=%u sel=%08x/%08x en=%08x/%08x in_mismatch=%x\n",
     reverse,sel.va?sel.va[0]:0,sel.va?sel.va[1]:0,en.va?en.va[0]:0,en.va?en.va[1]:0,pins.inMismatch);
   clockSnapshot();
@@ -438,8 +448,17 @@ struct Owner {
     p.phase,p.error,p.attached,p.configured,p.hpd,p.hpdIrq,p.lanes,p.pin,p.reverse,p.generation);
    observed=p;haveObserved=true;
   }
-  if(!p.attached||!p.configured||!p.hpd||p.reverse<0||p.reverse>1||(p.lanes!=2&&p.lanes!=4)){
+  if(!p.attached||!p.configured||p.reverse<0||p.reverse>1||(p.lanes!=2&&p.lanes!=4)){
    stop();retryAt=0;return;
+  }
+  if(!p.hpd){
+   // Samsung dp_usbpd.configure -> dp_display_host_init -> dp_power_init
+   // enables AUX/SBU GPIO before checking HPD (dp_display.c:2545).
+   // Own only the two GPIO windows here; no DPU/PHY/PLL or fake HPD.
+   if((io.opened||accepted||display)&&!stop())return;
+   if(nowUs()<retryAt)return;
+   if(!io.prepareAux(p.reverse!=0)){retry();return;}
+   retryAt=0;return;
   }
   if(accepted&&generation==p.generation&&io.wantedReverse==unsigned(p.reverse)){
    IOLockLock(scanLock);const bool stalled=presentation.timedOut(scan);IOLockUnlock(scanLock);

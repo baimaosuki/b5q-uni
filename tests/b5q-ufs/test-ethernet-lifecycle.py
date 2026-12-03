@@ -120,3 +120,62 @@ int main(){
     subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',str(temp/'rx.cpp'),'-o',str(temp/'rx')],check=True)
     subprocess.run([str(temp/'rx')],check=True)
 print('PASS generated Wi-Fi RX BPF: complete/chained ARP replies tap once before header removal; malformed/read/allocation/offline failures do not tap or leak')
+
+
+# Execute the exact additive NECP probe; test policy input immutability and
+# process/local-address selection, UUID cache HIT/MISS and its boot-wide cap.
+patch=(root/'UniXNU-b5q/patches/xnu/b5q-necp-identity-diagnostics.patch').read_text()
+probe='\n'.join(line[1:] for line in patch.splitlines() if line.startswith('+') and not line.startswith('+++'))
+probe=probe[:probe.index('\n\tstruct b5q_necp_snapshot b5q_trace')]
+h=r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/time.h>
+#include <arpa/inet.h>
+#include <uuid/uuid.h>
+typedef char uuid_string_t[37];
+struct Proc{const char *name;int pid,platform;};typedef struct Proc *proc_t;
+#define PROC_NULL NULL
+#define NECP_KERNEL_POLICY_RESULT_PASS 1
+#define NECP_KERNEL_POLICY_RESULT_DROP 3
+#define NECP_KERNEL_POLICY_DROP_FLAG_LOCAL_NETWORK 1
+#define NECP_KERNEL_POLICY_DROP_FLAG_SUPPRESS_ALERTS 2
+struct necp_socket_info{union{struct sockaddr sa;struct sockaddr_in sin;struct sockaddr_in6 sin6;}remote_addr;int is_platform_binary;};
+struct necp_aggregate_result{unsigned routing_result,policy_id;struct{unsigned drop_flags;}routing_result_parameter;};
+struct necp_uuid_id_mapping{uint32_t id;};
+static unsigned necp_kernel_application_policies_condition_mask=123,lines,lookups;static time_t seconds=10;static bool policyLocked;
+static const char *proc_best_name(proc_t p){return p->name;}static int proc_pid(proc_t p){return p->pid;}
+static int necp_is_platform_binary(proc_t p){return p->platform;}
+static void microuptime(struct timeval *t){t->tv_sec=seconds;t->tv_usec=0;}
+static struct necp_uuid_id_mapping *necp_uuid_lookup_app_id_locked(uuid_t id){assert(policyLocked);lookups++;static struct necp_uuid_id_mapping hit={42};return id[0]==1?&hit:NULL;}
+static int test_printf(const char *format,...){assert(!policyLocked&&format);lines++;return 0;}
+#define printf test_printf
+PROBE
+#undef printf
+static struct b5q_necp_snapshot capture(proc_t p,proc_t owner,struct necp_socket_info *info,struct necp_aggregate_result *result){
+ uuid_t app={1},real={2},responsible={1};struct b5q_necp_snapshot out={0};
+ struct necp_socket_info before=*info;struct necp_aggregate_result original=*result;
+ policyLocked=true;b5q_necp_capture_locked(&out,p,owner,app,real,responsible,info,result);policyLocked=false;
+ assert(!memcmp(info,&before,sizeof before)&&!memcmp(result,&original,sizeof original));b5q_necp_emit(&out);return out;
+}
+int main(void){
+ struct Proc safari={"Safari",3,1},webkit={"com.apple.WebKit.Networking",4,1},other={"curl",5,0};
+ struct necp_socket_info info={0};struct necp_aggregate_result result={.routing_result=1,.policy_id=55};
+ info.remote_addr.sin.sin_family=AF_INET;info.remote_addr.sin.sin_addr.s_addr=htonl(0xc0a806c6);info.is_platform_binary=1;
+ assert(!capture(&other,NULL,&info,&result).ready);assert(!capture(NULL,NULL,&info,&result).ready);
+ info.remote_addr.sin.sin_addr.s_addr=htonl(0x08080808);assert(!capture(&safari,NULL,&info,&result).ready);
+ info.remote_addr.sin.sin_addr.s_addr=htonl(0xc0a806c6);
+ for(unsigned i=0;i<4;i++){struct b5q_necp_snapshot s=capture(&webkit,&safari,&info,&result);assert(s.ready&&s.ids[0]==42&&!s.ids[1]&&s.ids[2]==42&&s.sequence==i+1&&s.result==1&&s.policy==55&&s.platform==1);}
+ for(unsigned i=0;i<10000;i++)assert(!capture(&safari,NULL,&info,&result).ready);
+ for(unsigned i=4;i<64;i++){seconds++;assert(capture(&safari,NULL,&info,&result).ready);assert(!capture(&safari,NULL,&info,&result).ready);}
+ seconds+=1000;assert(!capture(&safari,NULL,&info,&result).ready);assert(lines==256&&lookups==192);
+ puts("PASS additive NECP probe:target/local-only,UUID HIT/MISS,no policy mutation,4 burst then1/s,max64,format outside policy lock");
+}
+""".replace('PROBE',probe)
+with tempfile.TemporaryDirectory(prefix='b5q-necp-behavior-')as td:
+ t=Path(td);(t/'probe.c').write_text(h)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-no-pie',str(t/'probe.c'),'-luuid','-o',str(t/'test')],check=True)
+ subprocess.run([str(t/'test')],check=True)

@@ -44,3 +44,6 @@ b5q-kernel-thread-stats.patch
 # Native Data mount finishes before launchd enable-swap; retain writable VM path.
 b5q-native-vm-volume.patch
 b5q-swap-enable-diagnostics.patch
+
+# Bounded read-only local-network UUID HIT/MISS and final policy evidence.
+b5q-necp-identity-diagnostics.patch

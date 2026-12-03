@@ -65,11 +65,12 @@ void b5q_dp_lid_online(bool){}
 void IOLockLock(int*){}void IOLockUnlock(int*){}
 struct Hardware {
  bool opened=false,mxOwned=false,fault=false,openPass=true,closePass=true,online=true;
- unsigned wantedReverse=0,opens=0,closes=0;struct{volatile uint32_t *va=nullptr;}sel,en,dpu;
+ unsigned wantedReverse=0,opens=0,closes=0,auxChanges=0;bool auxOwned=false;
+ bool prepareAux(bool reverse){if(!auxOwned||wantedReverse!=unsigned(reverse))auxChanges++;auxOwned=true;wantedReverse=reverse;return true;}struct{volatile uint32_t *va=nullptr;}sel,en,dpu;
  bool connected(){return opened&&online;}
  uint32_t read(B5qDp::Block,unsigned){return 0;}
  bool open(bool reverse){opens++;wantedReverse=reverse;opened=true;dpu.va=reinterpret_cast<uint32_t*>(1);return openPass;}
- bool close(){closes++;if(!closePass)return false;opened=false;dpu.va=nullptr;return true;}
+ bool close(){closes++;if(!closePass)return false;opened=false;dpu.va=nullptr;auxOwned=false;return true;}
 };
 namespace B5qDp {
 template<class Io>struct Session {
@@ -99,10 +100,19 @@ template<class Io>struct Session {
 trace='struct TraceHardware {uint32_t traceCount=0;'+nativeTrace+'};\n'
 gate='void roleTransition(bool dpEnabled){for(unsigned once=0;once<1;once++){'+roleGate+'transitions++;}}\n'
 test=r'''
-int main(){unsigned cases=0;
+int main(){
+unsigned cases=0;
  {TraceHardware io;logs.clear();for(unsigned i=0;i<256;i++)io.trace("state-change");
   assert(logs.size()==128);for(const auto &line:logs)assert(line=="B5qDP: trace step=state-change\n");cases++;}
  auto port=[](){B5qDpPortState p{};p.attached=p.configured=p.hpd=true;p.lanes=2;p.reverse=0;p.generation=1;p.pin=8;return p;};
+ {Owner o;auto p=port();p.hpd=false;o.update(p);
+  assert(!o.io.opened&&o.io.auxOwned&&o.io.auxChanges==1&&!o.accepted);
+  for(unsigned i=0;i<10000;i++)o.update(p);
+  assert(o.io.auxChanges==1&&!o.io.opens);
+  p.hpd=true;o.update(p);assert(o.accepted&&o.io.opened);
+  p.hpd=false;o.update(p);assert(!o.io.opened&&o.io.auxOwned);
+  p.attached=false;o.update(p);assert(!o.io.auxOwned&&!o.io.opened);}
+
  {Owner o;auto p=port();o.update(p);assert(o.accepted&&o.io.opens==1&&o.session.trains==1);
   o.update(p);assert(o.accepted&&o.io.opens==1&&o.session.trains==1&&o.session.aux.reads==2);
   o.session.healthy=false;o.update(p);assert(o.accepted&&o.io.opens==2&&o.session.trains==2);

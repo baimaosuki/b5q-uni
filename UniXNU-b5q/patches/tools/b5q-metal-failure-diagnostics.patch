@@ -55,3 +55,158 @@ Bounded failure telemetry and effective reclaim-policy fields; no change to imag
  static void checkUnlocked(Surface *s) {
      if(!s->lock->try_lock())std::abort();
      s->lock->unlock();
+--- a/NativeBridgeMetalFrontend.mm
++++ b/NativeBridgeMetalFrontend.mm
+@@ -1083,6 +1083,18 @@
+  return [NSError errorWithDomain:@"org.blu-sharky.native-metal" code:-1 userInfo:@{NSLocalizedDescriptionKey:why?:@"refused"}];
+ }
+ static NSString *lastError() {return [NSString stringWithUTF8String:nmb_last_error()];}
++
++// Failure-only counterpart for ANGLE's private log fields. Never inspect user
++// pixels or alter a descriptor/callback; at most eight reports per process.
++static void reportTextureFailure(const char *operation,MTLTextureDescriptor *d,NSString *why) {
++ static std::atomic<uint32_t> reports;
++ if(reports.fetch_add(1,std::memory_order_relaxed)>=8)return;
++ NBLOG(@"native-metal: texture-failure op=%s size=%lux%lux%lu fmt=%lu type=%lu usage=%llx storage=%lu samples=%lu levels=%lu error=%@",
++  operation,(unsigned long)d.width,(unsigned long)d.height,(unsigned long)d.depth,(unsigned long)d.pixelFormat,
++  (unsigned long)d.textureType,(unsigned long long)d.usage,(unsigned long)d.storageMode,
++  (unsigned long)d.sampleCount,(unsigned long)d.mipmapLevelCount,why?:@"unspecified");
++}
++
+ // The render pipeline journal: one line per render pipeline creation (when, on which thread, how long, the outcome, both functions with
+ // every constant value, the attachments, blending and vertex descriptor) appended to pipelines.log in the runtime's cache directory, which
+ // the board log exports with the caches (CacheExport.h): every pipeline a boot made, or was refused, can be made again on the host.
+@@ -1949,7 +1961,7 @@
+  return (id<MTLTexture>)texture;
+ }
+ - (id<MTLTexture>)newLinearTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)offset bytesPerRow:(NSUInteger)row bytesPerImage:(NSUInteger)image {
+- NmbTextureDescriptor descriptor;if(!textureDescriptor(d,&descriptor))return nil;
++ NmbTextureDescriptor descriptor;if(!textureDescriptor(d,&descriptor)){reportTextureFailure("descriptor",d,@"descriptor translation rejected");return nil;}
+  NmbTexture *handle=nmb_texture_new_linear(self.handle,&descriptor,offset,row,image);
+  if(!handle){NBLOG(@"native-metal: linear texture refused: %@",lastError());return nil;}
+  NBTexture *texture=[NBTexture new];texture.handle=handle;nmb_texture_describe(handle,&descriptor);texture.descriptor=descriptor;
+@@ -5196,6 +5208,16 @@
+  DetailCommandScope commandScope(traceNumber);
+  traceThread(3);
+  frontStage(traceNumber,self.commitIndex,8);
++
++ if(self.status==MTLCommandBufferStatusError) {
++  static std::atomic<uint32_t> reports;
++  if(reports.fetch_add(1,std::memory_order_relaxed)<8){
++   NSError *error=self.error;
++   NBLOG(@"native-metal: command-failure command=%llu status=%lu code=%ld local=%u error=%@",
++    (unsigned long long)traceNumber,(unsigned long)self.status,(long)error.code,unsigned(self.failedLocally),error.localizedDescription);
++  }
++ }
++
+  const uint64_t flushed=flushSurfaces(_surfaces);
+  frontStage(traceNumber,self.commitIndex,9,flushed,(uint32_t)_surfaces.count);
+  if(_dumpAppIndex) {
+@@ -6078,7 +6100,7 @@
+  return [self bufferWithLength:length options:options offset:offset];
+ }
+ - (id<MTLTexture>)textureWithDescriptor:(MTLTextureDescriptor *)d offset:(uint64_t)offset {
+- NmbTextureDescriptor descriptor;if(!textureDescriptor(d,&descriptor))return nil;
++ NmbTextureDescriptor descriptor;if(!textureDescriptor(d,&descriptor)){reportTextureFailure("descriptor",d,@"descriptor translation rejected");return nil;}
+  NmbTexture *handle=nmb_heap_new_texture(_handle,&descriptor,offset);
+  // An automatic heap promises its textures no shared memory, only a place: one the heap cannot take is made on its own, so the caller
+  // (Core Image's intermediate images, iconservicesagent, i-33765e1ad) gets a texture instead of nil, which it dereferenced. A placement
+@@ -6096,7 +6118,7 @@
+         (unsigned long)d.usage,(unsigned long)d.resourceOptions,(int)d.allowGPUOptimizedContents,d);
+   if(offset!=UINT64_MAX)return nil;
+   handle=nmb_texture_new(gDevice,&descriptor);
+-  if(!handle){NBLOG(@"native-metal: texture (fmt %lu %lux%lu, %lu levels) refused: %@",(unsigned long)d.pixelFormat,(unsigned long)d.width,(unsigned long)d.height,(unsigned long)d.mipmapLevelCount,lastError());return nil;}
++  if(!handle){reportTextureFailure("allocate",d,lastError());return nil;}
+  }
+  NBTexture *texture=[NBTexture new];texture.handle=handle;nmb_texture_describe(handle,&descriptor);texture.descriptor=descriptor;
+  if(isPvrtc(d.pixelFormat))texture.pvrtc=(uint32_t)d.pixelFormat;
+@@ -6407,14 +6429,14 @@
+  return (id<MTLBuffer>)buffer;
+ }
+ - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)d {
+- NmbTextureDescriptor descriptor;if(!textureDescriptor(d,&descriptor))return nil;
++ NmbTextureDescriptor descriptor;if(!textureDescriptor(d,&descriptor)){reportTextureFailure("descriptor",d,@"descriptor translation rejected");return nil;}
+  NmbTexture *handle=nmb_texture_new(gDevice,&descriptor);noteFormat((uint32_t)descriptor.format,handle!=nullptr);
+  if(gLogTextures && textureLogTurn())
+   GLOG(@"native-metal: texture-log %llu texture %llux%llu fmt %llu type %llu levels %llu usage %llx options %llx %s",
+         (unsigned long long)gTexturesLogged.load(),(unsigned long long)descriptor.width,(unsigned long long)descriptor.height,
+         (unsigned long long)descriptor.format,(unsigned long long)descriptor.type,(unsigned long long)descriptor.levels,
+         (unsigned long long)descriptor.usage,(unsigned long long)descriptor.options,handle?"made":"REFUSED");
+- if(!handle){NBLOG(@"native-metal: texture (fmt %lu %lux%lu, %lu levels) refused: %@",(unsigned long)d.pixelFormat,(unsigned long)d.width,(unsigned long)d.height,(unsigned long)d.mipmapLevelCount,lastError());return nil;}
++ if(!handle){reportTextureFailure("allocate",d,lastError());return nil;}
+  NBTexture *texture=[NBTexture new];texture.handle=handle;nmb_texture_describe(handle,&descriptor);texture.descriptor=descriptor;
+  if(isPvrtc(d.pixelFormat))texture.pvrtc=(uint32_t)d.pixelFormat;
+  return (id<MTLTexture>)texture;
+--- a/bridge/NativeMetalObjects.rs
++++ b/bridge/NativeMetalObjects.rs
+@@ -236,9 +236,7 @@
+ 
+ fn write_runtime_policy(device: &Device) {
+     let Some(path) = POLICY_LOG.get() else { return; };
+-    let text = format!("{}\nunified={}\nextensions={:#?}\nmemory_types={:#?}\nprofile={:#?}\n",
+-        diagnostic_stamp(), device.has_unified_memory(), device.extensions(),
+-        device.memory_types(), device.translator().profile());
++    let text = format!("{}\nunified={}\n", diagnostic_stamp(), device.has_unified_memory());
+     // Record only effective switches needed by the existing GPU telemetry,
+     // never the full boot arguments or process environment.
+     let text=format!("{text}surface_use_cmdbuf={}\ntrim_reserves={}\ntu_bo_cache_trim={}\ngpu_purge={}\ndiag={}\n",
+@@ -251,6 +249,10 @@
+     for name in ["METAL2VULKAN_PRESSURE_POLL", "METAL2VULKAN_RESERVE_IDLE_MS", "NATIVE_METAL_IMPORT_IDLE_MS", "NATIVE_METAL_PURGE_AGE_MS", "TU_DARWIN_BO_CACHE_MAX_MB", "TU_DARWIN_BO_CACHE_MAX_BO_MB"] {
+         text.push_str(&format!("{name}={}\n", std::env::var(name).unwrap_or_else(|_| "default".into())));
+     }
++    // The debug profile may exceed64KiB: put effective switches before it,
++    // otherwise truncation silently removes the fields needed for acceptance.
++    text.push_str(&format!("extensions={:#?}\nmemory_types={:#?}\nprofile={:#?}\n",
++        device.extensions(), device.memory_types(), device.translator().profile()));
+     let text: String = text.chars().take(64 * 1024).collect();
+     let _ = std::fs::write(path, text);
+ }
+--- a/NativeBridgeMetalFrontend.mm
++++ b/NativeBridgeMetalFrontend.mm
+@@ -720,6 +720,11 @@
+  os_log(OS_LOG_DEFAULT,"%{public}s",glogText.UTF8String?:"?");}}while(0)
+ #define NBLOG(...) do{NSString *nbText=[NSString stringWithFormat:__VA_ARGS__];GLOG(@"%@",nbText);noteProblem(nbText);\
+  if(logToStderr())fprintf(stderr,"%s: %.140s\n",getprogname(),nbText.UTF8String?:"?");}while(0)
++// Failure evidence must survive with log-gpu disabled; only bounded failure
++// call sites use this public record. No global privacy/logging mode changes.
++static void logMetalFailure(NSString *text) {
++ noteProblem(text);os_log(OS_LOG_DEFAULT,"%{public}s",text.UTF8String?:"?");
++}
+ // The render server does not get past the loss of its GPU context: CoreAnimation keeps submitting to the dead context and
+ // the display shows the surfaces it composed last until backboardd restarts (the hang's evidence is in the host's KGSL log
+ // and the context's loss mask, not here). End it once its completed handlers have seen the error; launchd starts it
+@@ -806,9 +811,9 @@
+  // texture-log. Preserve the first four refusals without logging each frame.
+  static std::atomic<uint32_t> reports;
+  if(reports.fetch_add(1,std::memory_order_relaxed)<4)
+-  NBLOG(@"native-metal: surface-refusal step=%u id=%u desc=%llux%llu fmt=%u plane=%u rows=%llu alloc=%llu error=%@",
++  logMetalFailure([NSString stringWithFormat:@"native-metal: surface-refusal step=%u id=%u desc=%llux%llu fmt=%u plane=%u rows=%llu alloc=%llu error=%@",
+    step,surface?IOSurfaceGetID(surface):0,(unsigned long long)r.width,(unsigned long long)r.height,
+-   d?(uint32_t)d.pixelFormat:0,(unsigned)plane,(unsigned long long)row,(unsigned long long)r.allocation,lastError());
++   d?(uint32_t)d.pixelFormat:0,(unsigned)plane,(unsigned long long)row,(unsigned long long)r.allocation,lastError()]);
+ }
+ static void noteFormat(uint32_t format,bool made) {
+  std::lock_guard<std::mutex> lock(gProblemLock);
+@@ -1089,10 +1094,10 @@
+ static void reportTextureFailure(const char *operation,MTLTextureDescriptor *d,NSString *why) {
+  static std::atomic<uint32_t> reports;
+  if(reports.fetch_add(1,std::memory_order_relaxed)>=8)return;
+- NBLOG(@"native-metal: texture-failure op=%s size=%lux%lux%lu fmt=%lu type=%lu usage=%llx storage=%lu samples=%lu levels=%lu error=%@",
++ logMetalFailure([NSString stringWithFormat:@"native-metal: texture-failure op=%s size=%lux%lux%lu fmt=%lu type=%lu usage=%llx storage=%lu samples=%lu levels=%lu error=%@",
+   operation,(unsigned long)d.width,(unsigned long)d.height,(unsigned long)d.depth,(unsigned long)d.pixelFormat,
+   (unsigned long)d.textureType,(unsigned long long)d.usage,(unsigned long)d.storageMode,
+-  (unsigned long)d.sampleCount,(unsigned long)d.mipmapLevelCount,why?:@"unspecified");
++  (unsigned long)d.sampleCount,(unsigned long)d.mipmapLevelCount,why?:@"unspecified"]);
+ }
+ 
+ // The render pipeline journal: one line per render pipeline creation (when, on which thread, how long, the outcome, both functions with
+@@ -5213,7 +5218,7 @@
+   static std::atomic<uint32_t> reports;
+   if(reports.fetch_add(1,std::memory_order_relaxed)<8){
+    NSError *error=self.error;
+-   NBLOG(@"native-metal: command-failure command=%llu status=%lu code=%ld local=%u error=%@",
+-    (unsigned long long)traceNumber,(unsigned long)self.status,(long)error.code,unsigned(self.failedLocally),error.localizedDescription);
++   logMetalFailure([NSString stringWithFormat:@"native-metal: command-failure command=%llu status=%lu code=%ld local=%u error=%@",
++    (unsigned long long)traceNumber,(unsigned long)self.status,(long)error.code,unsigned(self.failedLocally),error.localizedDescription]);
+   }
+  }

@@ -1,0 +1,99 @@
+Read-only bounded Safari/WebKit local-policy UUID evidence; no policy changes.
+
+--- a/bsd/net/necp.c
++++ b/bsd/net/necp.c
+@@ -7940,6 +7940,74 @@
+ 	        break; \
+ 	}
+ 
++
++/* b5q local-network evidence only. No policy/UUID cache is modified. Capture
++ * under the existing shared policy lock; format outside that lock. */
++struct b5q_necp_snapshot {
++ uuid_t app,real,responsible;
++ uint32_t ids[3],result,policy,drop_flags,mask,sequence;
++ int pid,platform,info_platform;
++ bool ready;
++};
++static bool
++b5q_necp_trace_process(proc_t p)
++{
++ if(p==PROC_NULL)return false;
++ const char *name=proc_best_name(p);
++ return !strcmp(name,"Safari")||!strcmp(name,"com.apple.WebKit.Networking");
++}
++static void
++b5q_necp_capture_locked(struct b5q_necp_snapshot *out,proc_t p,proc_t responsible,
++ uuid_t app,uuid_t real,uuid_t owner,const struct necp_socket_info *info,
++ const struct necp_aggregate_result *result)
++{
++ if(!b5q_necp_trace_process(p)&&!b5q_necp_trace_process(responsible))return;
++ bool local=(result->routing_result==NECP_KERNEL_POLICY_RESULT_DROP &&
++   (result->routing_result_parameter.drop_flags&NECP_KERNEL_POLICY_DROP_FLAG_LOCAL_NETWORK));
++ if(info->remote_addr.sa.sa_family==AF_INET){
++  const uint32_t address=ntohl(info->remote_addr.sin.sin_addr.s_addr);
++  local|=(address>>24)==10||(address>>20)==0xac1||(address>>16)==0xc0a8||(address>>16)==0xa9fe;
++ }else if(info->remote_addr.sa.sa_family==AF_INET6){
++  local|=IN6_IS_ADDR_LINKLOCAL(&info->remote_addr.sin6.sin6_addr)||
++      (info->remote_addr.sin6.sin6_addr.s6_addr[0]&0xfe)==0xfc;
++ }
++ if(!local)return;
++ static unsigned guard,count;static time_t previous_second;
++ if(__atomic_exchange_n(&guard,1,__ATOMIC_ACQUIRE))return;
++ struct timeval now;microuptime(&now);
++ if(count>=64||(count>=4&&now.tv_sec<=previous_second)){
++  __atomic_store_n(&guard,0,__ATOMIC_RELEASE);return;
++ }
++ out->sequence=++count;previous_second=now.tv_sec;
++ __atomic_store_n(&guard,0,__ATOMIC_RELEASE);
++ uuid_copy(out->app,app);uuid_copy(out->real,real);uuid_copy(out->responsible,owner);
++ unsigned char *uuids[3]={app,real,owner};
++ for(unsigned i=0;i<3;i++){
++  struct necp_uuid_id_mapping *mapping=necp_uuid_lookup_app_id_locked(uuids[i]);
++  out->ids[i]=mapping?mapping->id:0;
++ }
++ out->pid=proc_pid(p);out->platform=necp_is_platform_binary(p);
++ out->info_platform=info->is_platform_binary;
++ out->result=result->routing_result;out->policy=result->policy_id;
++ out->drop_flags=result->routing_result==NECP_KERNEL_POLICY_RESULT_DROP?result->routing_result_parameter.drop_flags:0;
++ out->mask=necp_kernel_application_policies_condition_mask;out->ready=true;
++}
++static void
++b5q_necp_emit(const struct b5q_necp_snapshot *s)
++{
++ if(!s->ready)return;
++ const char *decision=s->result==NECP_KERNEL_POLICY_RESULT_PASS?"PASS":
++  s->result==NECP_KERNEL_POLICY_RESULT_DROP?
++   ((s->drop_flags&NECP_KERNEL_POLICY_DROP_FLAG_LOCAL_NETWORK)&&!(s->drop_flags&NECP_KERNEL_POLICY_DROP_FLAG_SUPPRESS_ALERTS)?"PROMPT-DROP":"DROP"):"OTHER";
++ uuid_string_t app,real,owner;
++ uuid_unparse(s->app,app);uuid_unparse(s->real,real);uuid_unparse(s->responsible,owner);
++ printf("B5qNECP: sample=%u/64 pid=%d platform=%d info_platform=%d policy=%u result=%u decision=%s drop=%x mask=%x\n",
++  s->sequence,s->pid,s->platform,s->info_platform,s->policy,s->result,decision,s->drop_flags,s->mask);
++ printf("B5qNECP: sample=%u application_uuid=%s id=%u hit=%u\n",s->sequence,app,s->ids[0],s->ids[0]!=0);
++ printf("B5qNECP: sample=%u real_application_uuid=%s id=%u hit=%u\n",s->sequence,real,s->ids[1],s->ids[1]!=0);
++ printf("B5qNECP: sample=%u responsible_application_uuid=%s id=%u hit=%u\n",s->sequence,owner,s->ids[2],s->ids[2]!=0);
++}
++
+ int
+ necp_application_find_policy_match_internal(proc_t proc,
+     u_int8_t * __sized_by(parameters_size)parameters,
+@@ -7961,6 +8029,7 @@
+ 
+ 	struct necp_kernel_socket_policy *matched_policy = NULL;
+ 	struct necp_socket_info info = {};
++	struct b5q_necp_snapshot b5q_trace = {};
+ 	necp_kernel_policy_filter filter_control_unit = 0;
+ 
+ 	u_int64_t extended_client_flags = 0;
+@@ -9043,8 +9112,11 @@
+ 	}
+ 
+ done:
++ b5q_necp_capture_locked(&b5q_trace,effective_proc,responsible_proc,application_uuid,
++     real_application_uuid,responsible_application_uuid,&info,returned_result);
+ 	// Unlock
+ 	lck_rw_done(&necp_kernel_policy_lock);
++ b5q_necp_emit(&b5q_trace);
+ 
+ 	if (release_eproc && effective_proc != PROC_NULL) {
+ 		proc_rele(effective_proc);

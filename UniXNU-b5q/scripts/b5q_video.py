@@ -149,6 +149,13 @@ int kitBarrier(void *){barrier();return 0;}
         'case IocGFmt: r = size >= sizeof(V4l2Format) ? getFormat(m, static_cast<V4l2Format *>(payload)) : Einval;if(!r&&m->haveInfo)b5qVideoRequirements(m);break;', 'capture requirements before any failing capture queue allocation')
     (out/'IrisMedia.cpp').write_text(media)
     host=(iris/'kernel/VtHost.cpp').read_text()
+    # IrisMedia::decoderCommand refuses STOP unless both queues stream.
+    # dfin may precede lazy CAPTURE setup; defer draining, not its reply/error.
+    host=replace(host,
+        'if (s->pendingFrames && !s->draining && s->inputHead == s->inputTail && mach_absolute_time() < s->finishDeadline)',
+        'if (s->pendingFrames && s->outputStreaming && s->captureStreaming && !s->draining && s->inputHead == s->inputTail && mach_absolute_time() < s->finishDeadline)',
+        'STOP only after both V4L2 queues stream')
+
     host=replace(host,'#include <IOKit/IOUserClient.h>',
         '#include "B5qIrisUserClient.h"','exact 2022 declaration for the module SDK')
     host=replace(host,'client->callExternalMethod(selector, &arguments)',

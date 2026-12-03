@@ -26,34 +26,45 @@ def clean(text):
     return re.sub(r'(https?://[^\s"<>?]+)\?[^\s"<>]*', r'\1?[query redacted]', text)
 
 
-def image_uuids(data):
-    """Read LC_UUID from a bounded executable header; no process-layout guesses."""
-    if len(data)<32:return []
-    offsets=[0]
-    magic=struct.unpack_from('>I',data)[0]
+def image_arch_uuids(read_at):
+    """Bounded random reads: every fat slice, including headers beyond64KiB."""
+    header=read_at(0,4096)
+    if len(header)<32:return []
+    offsets=[(0,None,None)]
+    magic=struct.unpack_from('>I',header)[0]
     if magic in (0xcafebabe,0xcafebabf):
-        count=struct.unpack_from('>I',data,4)[0]
-        if count>16:return []
+        count=struct.unpack_from('>I',header,4)[0]
+        if not 1<=count<=16:return []
         stride=32 if magic==0xcafebabf else 20
         offsets=[]
         for i in range(count):
             at=8+i*stride
-            if at+stride>len(data):return []
-            offsets.append(struct.unpack_from('>Q' if stride==32 else '>I',data,at+8)[0])
+            if at+stride>len(header):return []
+            cpu,subtype=struct.unpack_from('>II',header,at)
+            offset,size=struct.unpack_from('>QQ' if stride==32 else '>II',header,at+8)
+            if offset>1<<40 or size<32:return []
+            offsets.append((offset,cpu,subtype))
     values=[]
-    for offset in offsets:
-        if offset+32>len(data) or struct.unpack_from('<I',data,offset)[0]!=0xfeedfacf:continue
-        commands,size=struct.unpack_from('<II',data,offset+16)
-        end=offset+32+size;at=offset+32
+    for offset,cpu,subtype in offsets:
+        data=read_at(offset,65536)
+        if len(data)<32 or struct.unpack_from('<I',data)[0]!=0xfeedfacf:continue
+        actual_cpu,actual_subtype=struct.unpack_from('<II',data,4)
+        if cpu is not None and (cpu,subtype)!=(actual_cpu,actual_subtype):continue
+        commands,size=struct.unpack_from('<II',data,16);end=32+size;at=32
         if commands>4096 or end>len(data):continue
         for _ in range(commands):
             if at+8>end:break
             command,length=struct.unpack_from('<II',data,at)
             if length<8 or length%4 or at+length>end:break
             if command==0x1b and length==24:
-                values.append(str(uuid.UUID(bytes=data[at+8:at+24])))
+                values.append(dict(cpu=actual_cpu,subtype=actual_subtype,offset=offset,
+                                   uuid=str(uuid.UUID(bytes=bytes(data[at+8:at+24])))))
             at+=length
     return values
+
+
+def image_uuids(data):
+    return [row['uuid'] for row in image_arch_uuids(lambda offset,count:data[offset:offset+count])]
 
 
 def main():
@@ -107,7 +118,7 @@ def main():
     started = time.monotonic()
     predicate = ('process == "nehelper" OR (process CONTAINS "WebKit" AND '
                  '(eventMessage CONTAINS[c] "local network" OR messageType == error OR messageType == fault)) '
-                 'OR eventMessage CONTAINS "B5qIdentity:"')
+                 'OR eventMessage CONTAINS "B5qIdentity:" OR eventMessage CONTAINS "B5qNECP:" OR eventMessage CONTAINS "native-metal:"')
     image_paths=[
         '/System/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari',
         '/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari',
@@ -117,10 +128,17 @@ def main():
         lines=[]
         for path in image_paths:
             try:
-                r=subprocess.run(ssh+['dd if='+shlex.quote(path)+' bs=65536 count=1 2>/dev/null'],
-                                 capture_output=True,timeout=6)
-                values=image_uuids(r.stdout)
-                lines.append(path+' LC_UUID='+(','.join(values) if values else 'unavailable/bounded header')+' exit='+str(r.returncode))
+                def read_at(offset,count):
+                    # Read-only file offsets, never proc layouts or code patches.
+                    program='open F,"<",$ARGV[0] or exit 1; binmode F; sysseek F,$ARGV[1],0; my $b; my $n=sysread F,$b,$ARGV[2]; defined $n or exit 2; print $b;'
+                    command='/usr/bin/perl -e '+shlex.quote(program)+' '+shlex.quote(path)+' '+str(offset)+' '+str(count)
+                    result=subprocess.run(ssh+[command],capture_output=True,timeout=4)
+                    return result.stdout if result.returncode==0 else b''
+                values=image_arch_uuids(read_at)
+                for value in values:
+                    lines.append(path+' cpu='+hex(value['cpu'])+' subtype='+hex(value['subtype'])+
+                                 ' offset='+hex(value['offset'])+' LC_UUID='+value['uuid'])
+                if not values:lines.append(path+' LC_UUID unavailable')
             except subprocess.TimeoutExpired:
                 lines.append(path+' timed out')
         (a.out/'executable-lc-uuid.txt').write_text('\n'.join(lines)+'\n')
@@ -136,6 +154,10 @@ def main():
                              'log stream --style compact --level debug --predicate '+shlex.quote(predicate), a.seconds)
         uuid_job = pool.submit(capture_image_uuids)
         aliases_job = pool.submit(capture, 'cryptex-alias-signatures.txt', aliases)
+        gpu_job = pool.submit(capture, 'webkit-gpu-sample.txt',
+            'date -u; uptime; pid=$(pgrep -f "com.apple.WebKit.GPU" | head -n 1); '
+            'if test -n "$pid"; then /usr/bin/sample "$pid" 3 10; else echo "WebKit.GPU not running"; fi', 6)
+
         for tick in range(0, a.seconds, 15):
             delay = started+tick-time.monotonic()
             if delay > 0:
@@ -143,8 +165,8 @@ def main():
             capture('identity-necp-'+str(tick)+'.txt',
                     'date -u; uptime; ps -A -o pid=,ppid=,%cpu=,comm= | grep -E "Safari|WebKit.Networking|nehelper"; '
                     'sysctl kern.maxvnodes kern.numvnodes vm.swapusage kern.memorystatus_vm_pressure_level; vm_stat; sysctl net.necp; '
-                    '/sbin/dmesg | grep "B5qIdentity:"')
-        aliases_job.result();uuid_job.result()
+                    '/sbin/dmesg | grep -E "B5qIdentity:|B5qNECP:"')
+        aliases_job.result();uuid_job.result();gpu_job.result()
         stream.result()
     capture('nehelper-policy-history.txt',
             'log show --last 2m --style compact --info --debug --predicate '+shlex.quote(predicate), 8)

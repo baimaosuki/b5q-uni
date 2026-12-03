@@ -12,14 +12,14 @@ struct Event {
 // xHCI 4.6.9: Stop Endpoint may normally retire a transfer with Stopped
 // or Stopped - Length Invalid. Keep genuine downstream failures visible.
 inline bool hubTransferFailure(const Event &event){
- return event.type==32u&&event.slot>=2u&&event.completion!=1u&&event.completion!=26u&&event.completion!=27u;
+ return event.type==32u&&event.slot>=2u&&event.completion!=1u&&event.completion!=13u&&event.completion!=26u&&event.completion!=27u;
 }
 
 
 struct Interrupter {uint32_t iman,erstsz;uint64_t erst,erdp;};
 
 struct Failure {
-    uint64_t trbs[3][2]{},context=0,slot[2]{},ep0[2]{};
+    uint64_t trbs[3][2]{},context=0,slot[2]{},ep0[3]{};
     uint64_t hubContext=0,hubSlot[2]{};
     unsigned trbMask=0,ttHub=0;bool contextRead=false,hubRead=false;
 };
@@ -37,9 +37,9 @@ Failure failure(const Event &event,uint64_t dcbaa,unsigned stride,Read read){
     if(!dcbaa||(dcbaa&63u)||(stride!=32u&&stride!=64u)||event.slot>255u||
        dcbaa>UINT64_MAX-uint64_t(event.slot)*8u)return out;
     if(!read(dcbaa+uint64_t(event.slot)*8u,out.context)||!out.context||(out.context&63u)||
-       out.context>UINT64_MAX-stride-16u)return out;
+       out.context>UINT64_MAX-stride-24u)return out;
     out.contextRead=read(out.context,out.slot[0])&&read(out.context+8u,out.slot[1])&&
-        read(out.context+stride,out.ep0[0])&&read(out.context+stride+8u,out.ep0[1]);
+        read(out.context+stride,out.ep0[0])&&read(out.context+stride+8u,out.ep0[1])&&read(out.context+stride+16u,out.ep0[2]);
     if(out.contextRead){
         out.ttHub=uint32_t(out.slot[1])&255u; // Output Slot Context DWORD2
         if(out.ttHub&&out.ttHub!=event.slot&&dcbaa<=UINT64_MAX-uint64_t(out.ttHub)*8u&&
@@ -114,6 +114,31 @@ struct SlotFields {
   thinkTime((uint32_t(words[1])>>16)&3u),address(uint32_t(words[1]>>32)&255u),
   state((uint32_t(words[1]>>32)>>27)&31u),hub(uint32_t(words[0])&(1u<<26)),mtt(uint32_t(words[0])&(1u<<25)){}
 };
+// Snapshot all stages around a failing Control TD, including a Setup-stage
+// STALL. Cookies never become DMA pointers. A link/noncontiguous stage is
+// reported by its raw type and mask, never followed speculatively.
+struct ControlTd {uint64_t setup=0,trbs[3][2]{};unsigned mask=0;};
+template<class Read>bool controlTd(const Event &e,Read read,ControlTd &out){
+ out={};if(e.type!=32||e.endpoint!=1||(e.control&4u)||!e.parameter||(e.parameter&15u))return false;
+ for(unsigned back=0;back<3;back++){
+  if(e.parameter<uint64_t(back)*16u)continue;
+  const uint64_t pa=e.parameter-uint64_t(back)*16u;
+  if(pa>UINT64_MAX-48u)continue;
+  uint64_t lo=0,hi=0;
+  if(!read(pa,lo)||!read(pa+8,hi)||((hi>>42)&63u)!=2u||!(hi&(1ull<<38)))continue;
+  out.setup=pa;
+  for(unsigned i=0;i<3;i++)if(read(pa+16u*i,out.trbs[i][0])&&read(pa+16u*i+8,out.trbs[i][1]))out.mask|=1u<<i;
+  return true;
+ }
+ return false;
+}
+struct Command {uint64_t address=0,parameter=0;uint32_t status=0,control=0;unsigned type=0;};
+template<class Read>bool command(const Event &e,Read read,Command &out){
+ out={};if(e.type!=33||e.slot!=2||!e.parameter||(e.parameter&15u)||e.parameter>UINT64_MAX-16u)return false;
+ uint64_t hi=0;if(!read(e.parameter,out.parameter)||!read(e.parameter+8,hi))return false;
+ out.address=e.parameter;out.status=uint32_t(hi);out.control=uint32_t(hi>>32);out.type=(out.control>>10)&63u;
+ return out.type>=9&&out.type<=23;
+}
 struct Descriptor8 {uint64_t address=0,value=0,setup=0;};
 struct HubRequest {uint64_t setup=0,request=0;unsigned port=0;uint32_t status=0;bool statusRead=false;};
 template<class Read>bool hubRequest(const Event &e,Read read,HubRequest &out){
