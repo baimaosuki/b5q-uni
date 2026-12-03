@@ -463,3 +463,29 @@ with tempfile.TemporaryDirectory(prefix='paired-upstream-overlay-',dir=W)as td:
  pins=json.loads((R/'UniXNU/scripts/data/adreno-compiler-inputs.json').read_text())
  apply_mesa(mesa,[*[R/'UniXNU'/name for name in pins['patches']],R/'UniXNU-b5q/patches/tools/turnip-darwin-fence-watcher-qos.patch'],revision)
  print('PASS production overlay and paired runtime/Turnip patch order; installed baseline stays separate')
+
+# Every scratch Turnip configure must see the same kernel ABI header tree.
+import ast
+module=ast.parse((R/'UniXNU-b5q/scripts/b5q_display.py').read_text())
+function=next(n for n in module.body if isinstance(n,ast.FunctionDef)and n.name=='build_overlay')
+links=[n for n in ast.walk(function)if isinstance(n,ast.Expr)and isinstance(n.value,ast.Call)and isinstance(n.value.func,ast.Attribute)and n.value.func.attr=='symlink_to']
+with tempfile.TemporaryDirectory(prefix='overlay-abi-layout-')as td:
+ temp=Path(td)/'scratch';tree=R/'UniXNU';(temp/'drivers').mkdir(parents=True)
+ # Execute production symlink expressions; the missing KMD include path
+ # must fail locally rather than waiting for a hosted Meson configure.
+ for node in links:
+  if 'drivers/Adreno740' in ast.unparse(node):exec(compile(ast.Module(body=[node],type_ignores=[]),'<production link>','exec'))
+ assert (temp/'drivers/Adreno740/NativeAdrenoABI.h').is_file()
+ print('PASS production scratch Turnip sees pinned Adreno740 ABI headers')
+
+with tempfile.TemporaryDirectory(prefix='reused-kernel-proof-')as td:
+ t=Path(td);(t/'kernel').mkdir();raw=t/'kernel/kernel.macho';raw.write_bytes(b'kernel fixture')
+ binary_hash=hashlib.sha256(raw.read_bytes()).hexdigest()
+ (t/'kernel/kernel.json').write_text(json.dumps(dict(candidate_sha256=binary_hash)))
+ reuse=dict(source_run=47075656843,source_commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=R,text=True).strip(),kernel_sha256=binary_hash)
+ payload_tool.validate_kernel_reuse(R,reuse,t)
+ raw.write_bytes(b'corrupt')
+ try:payload_tool.validate_kernel_reuse(R,reuse,t)
+ except ValueError:pass
+ else:raise AssertionError('corrupt reused kernel accepted')
+ print('PASS kernel reuse checks ancestor, unchanged input scope and actual candidate binary')

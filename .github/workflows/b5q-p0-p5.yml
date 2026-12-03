@@ -181,7 +181,7 @@ jobs:
           set -euo pipefail
           UniXNU/unixnu defconfig b5q_macos_defconfig --device UniXNU-b5q --os "$OS_PROFILE"
           if [[ -n "$REUSE_KERNEL_RUN" ]]; then
-            python3 scripts/b5q-install/download-ci-artifact.py --run "$REUSE_KERNEL_RUN" --out "$RUNNER_TEMP/b5q-completed-kernel"
+            python3 scripts/b5q-install/download-ci-artifact.py --run "$REUSE_KERNEL_RUN" --kernel-only --out "$RUNNER_TEMP/b5q-completed-kernel"
             work=UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos
             python3 UniXNU-b5q/scripts/rebuild-b5q-native-payload.py stage-kernel "$RUNNER_TEMP/b5q-completed-kernel" "$work"
             echo "B5Q_COMPLETED_KERNEL=$RUNNER_TEMP/b5q-completed-kernel" >> "$GITHUB_ENV"

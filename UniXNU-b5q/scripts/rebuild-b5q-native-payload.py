@@ -134,6 +134,22 @@ def main():
     print('Built current native payload; unchanged real System/Data/addon/trust/UUID reused')
 
 
+def validate_kernel_reuse(root,reuse,ci):
+    """Keep CI-verified source provenance without hardcoding a historical run."""
+    allowed={'UniXNU-b5q/scripts/b5q_display.py','UniXNU-b5q/scripts/rebuild-b5q-native-payload.py',
+             'UniXNU-b5q/porting.toml','.github/workflows/b5q-p0-p5.yml',
+             'scripts/b5q-release.py','scripts/b5q-install/test-mainline-native-packaging.py',
+             'scripts/b5q-install/check-returned-cache.py','scripts/b5q-install/check-stage-returned-objects.py'}
+    subprocess.run(['git','-C',str(root),'merge-base','--is-ancestor',reuse['source_commit'],'HEAD'],check=True)
+    changed=set(subprocess.check_output(['git','-C',str(root),'diff','--name-only',reuse['source_commit'],'HEAD'],text=True).splitlines())
+    if changed-allowed:raise ValueError('Reused kernel inputs changed: '+str(sorted(changed-allowed)))
+    candidate=json.loads((Path(ci)/'kernel/kernel.json').read_text())
+    if (not isinstance(reuse['source_run'],int) or reuse['source_run']<=0 or
+            reuse['kernel_sha256']!=candidate['candidate_sha256'] or
+            sha(Path(ci)/'kernel/kernel.macho')!=reuse['kernel_sha256']):
+        raise ValueError('Reused kernel differs from verified candidate')
+
+
 def stage_kernel(source,work):
     """Reuse completed kernel/objects only when every kernel input is unchanged."""
     source,work=Path(source).resolve(),Path(work).resolve()
@@ -224,10 +240,7 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
     if payload_template_ci is None:
         if not build['kernel_recompiled']:
             reuse=build['kernel_reuse'];assert reuse and reuse['kernel_sha256']==sha(ci/'kernel/kernel.macho')
-            known=R/'artifacts/b5q-dynamic-video-release/ci'
-            original=json.loads((known/'transfer-index.json').read_text())
-            assert reuse['source_commit']==original['commit'] and str(reuse['source_run'])==str(original['run'])
-            assert sha(known/'kernel/kernel.macho')==reuse['kernel_sha256']
+            validate_kernel_reuse(R,reuse,ci)
         for n,rel in [('kernel.macho','kernel/kernel.macho'),('payload.img','payload/payload.img')]:assert rec(ci/rel)==manifest['outputs'][n]
     else:
         candidate=json.loads((ci/'kernel/kernel.json').read_text())

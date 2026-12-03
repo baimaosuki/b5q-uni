@@ -381,6 +381,7 @@ def build_overlay():
         shutil.copyfile(device/'patches/tools/turnip-darwin-fence-watcher-qos.patch',temp/qos)
         pins['patches'].append(qos);pins_path.write_text(json.dumps(pins,indent=2)+'\n')
         apply_mesa(mesa,[temp/name for name in pins['patches']],revision)
+        (temp/'drivers/Adreno740').symlink_to(tree/'drivers/Adreno740',target_is_directory=True)
         (temp/'kits').symlink_to(tree/'kits',target_is_directory=True)
         (temp/'build').mkdir()
         (temp/'build/m2v-target').symlink_to(tree/'build/m2v-target',target_is_directory=True)
