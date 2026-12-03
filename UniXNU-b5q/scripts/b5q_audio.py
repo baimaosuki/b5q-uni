@@ -251,11 +251,16 @@ def prepare_hal(reference,out):
         '    unsigned tries=0;\n    do {if(++tries>32)return kAudioHardwareNotRunningError;seq = gControl->out_seq; anchor = gControl->out_anchor_host;} while ((seq & 1) || seq != gControl->out_seq);', 'failed seqlock writer cannot trap the audio thread')
     text=replace(text,'case kAudioDevicePropertyLatency: REPLY(UInt32, latencyFrames());',
         'case kAudioDevicePropertyLatency: REPLY(UInt32, 4 * SHENG_AUDIO_PERIOD_FRAMES);', 'hardware latency excludes scheduling safety lead')
+    # AudioServerPlugIn.h requires >=10923 frames. Keep Apple's/native
+    # StartIO epoch: a boot-aligned first stamp can already be older than the
+    # scheduling lead when CoreAudio starts its first IO deadline.
     text=replace(text,'static const UInt32 kZeroPeriod = SHENG_AUDIO_RING_FRAMES;',
-        'static const UInt32 kZeroPeriod = 8192;','170ms timestamp period exceeds100ms safety andIO period')
-    text=replace(text,'                gZeroOrigin = host > anchor ? (uint64_t)((Float64)(host - anchor) / gHostTicksPerFrame) : 0;',
-        '                (void)host;(void)anchor; // retain the publication timeline across StartIO', 'fixed timestamp grid across output restart')
-    text=replace(text,'                gZeroSeed++;','                // The shared anchor and timestamp grid did not change.', 'no false timestamp discontinuity at restart')
+        'static const UInt32 kZeroPeriod = 16384;','valid CoreAudio timestamp period')
+    # Form the host stamp from the absolute sample coordinate once. This
+    # preserves the same affine clock on every StartIO epoch, rather than
+    # separately rounding its origin and the elapsed periods.
+    text=replace(text,'    *hostTime = origin + (uint64_t)((Float64)wraps * period);',
+        '    *hostTime = anchor + (uint64_t)(*sampleTime * gHostTicksPerFrame);', 'single-rounding shared host/sample timeline')
     generated=out/'ShengAudioPlugIn.c';generated.write_text(text)
     info=plistlib.loads((reference/'hal/Info.plist').read_bytes());info.update(CFBundleIdentifier='org.unixnu.b5q.audio',CFBundleExecutable='B5qAudio',CFBundleName='B5qAudio',CFBundleSupportedPlatforms=['MacOSX'],LSMinimumSystemVersion='27.0');info.pop('MinimumOSVersion')
     (out/'Info.plist').write_bytes(plistlib.dumps(info))

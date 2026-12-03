@@ -204,8 +204,22 @@ def pair_overlay_trust(core, tree, overlay, trust, keep_prior_plugin_cdhash=()):
     a fresh verified runtime baseline: ownership is never inferred from hashes.
     ``core`` remains part of the existing caller API.
     """
-    import uuid
     report = validate_overlay(tree, overlay)
+    plugin=report['cdhashes'];libraries=report.get('library_cdhashes',[])
+    if len(plugin)!=1 or len(libraries)>1:
+        raise ValueError('Expected one current plugin/Turnip pair')
+    paired=pair_code_trust(trust,plugin+libraries,keep_prior_plugin_cdhash,
+        'org.unixnu.b5q.NativeAdrenoMetal.overlay.v1',2,2)
+    return dict(report, appended_cdhashes=paired['appended_cdhashes'],
+        overlay_cdhashes=paired['trusted_cdhashes'],
+        kept_prior_plugin_cdhashes=paired['kept_prior_cdhashes'],
+        overlay_trust_module_uuid=paired['trust_module_uuid'],
+        original_trust_modules_unchanged=True)
+
+
+def pair_code_trust(trust, current, prior, owner, max_current, max_prior):
+    """Replace only the named board module; retain current and one transition."""
+    import uuid,re,struct
     def normalized(values, label):
         if isinstance(values, str):
             values = [values]
@@ -217,12 +231,10 @@ def pair_overlay_trust(core, tree, overlay, trust, keep_prior_plugin_cdhash=()):
                 raise ValueError(label+' must contain 20-byte hexadecimal CDHashes')
             result.add(bytes.fromhex(value.strip()).hex())
         return result
-    plugin = normalized(report['cdhashes'], 'Current plugin')
-    libraries = normalized(report.get('library_cdhashes', []), 'Current Turnip')
-    current = plugin | libraries
-    prior = normalized(keep_prior_plugin_cdhash, 'Prior plugin')
-    if len(plugin)!=1 or len(libraries)>1 or len(prior)>2:
-        raise ValueError('Expected one current plugin/Turnip pair and at most one prior pair')
+    current = normalized(current, 'Current code')
+    prior = normalized(prior, 'Prior code')
+    if not 1 <= len(current) <= max_current or len(prior) > max_prior:
+        raise ValueError('Expected current code and at most one prior generation')
     prior -= current
     wanted = current | prior
     device = Path(__file__).resolve().parents[1]
@@ -231,7 +243,7 @@ def pair_overlay_trust(core, tree, overlay, trust, keep_prior_plugin_cdhash=()):
     codec = importlib.util.module_from_spec(spec); spec.loader.exec_module(codec)
     trust = Path(trust)
     before, known = codec.modules(trust.read_bytes())
-    ident = uuid.uuid5(uuid.NAMESPACE_URL, 'org.unixnu.b5q.NativeAdrenoMetal.overlay.v1')
+    ident = uuid.uuid5(uuid.NAMESPACE_URL, owner)
     owned = [i for i, module in enumerate(before) if module[4:20] == ident.bytes]
     if len(owned) > 1:
         raise ValueError('Multiple managed overlay trust modules')
@@ -244,7 +256,7 @@ def pair_overlay_trust(core, tree, overlay, trust, keep_prior_plugin_cdhash=()):
     if owned:
         old = before[owned[0]]
         old_hashes = module_hashes(old)
-        if not 1 <= len(old_hashes) <= 4 or old != managed_module(old_hashes):
+        if not 1 <= len(old_hashes) <= max_current+max_prior or old != managed_module(old_hashes):
             raise ValueError('Invalid managed overlay trust module')
     base = [module for i, module in enumerate(before) if i not in owned]
     after = list(before)
@@ -268,8 +280,8 @@ def pair_overlay_trust(core, tree, overlay, trust, keep_prior_plugin_cdhash=()):
             augmented.write_bytes(data)
             augmented.chmod(trust.stat().st_mode & 0o777)
             os.replace(augmented, trust)
-    return dict(report, appended_cdhashes=sorted(wanted-known), overlay_cdhashes=sorted(wanted),
-                kept_prior_plugin_cdhashes=sorted(prior), overlay_trust_module_uuid=str(ident),
+    return dict(appended_cdhashes=sorted(wanted-known), trusted_cdhashes=sorted(wanted),
+                kept_prior_cdhashes=sorted(prior), trust_module_uuid=str(ident),
                 original_trust_modules_unchanged=True)
 
 

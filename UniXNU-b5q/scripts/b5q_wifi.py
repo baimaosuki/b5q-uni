@@ -76,12 +76,8 @@ static void b5q_callback_end(const struct b5q_callback *c) {
         target=out/'b5q_nw_net_callbacks.c';target.write_text(text);return target
     if source.name=='nw_cfg80211_control.c':
         text=source.read_text()
-        anchor='    if (!result && observer.event) observer.event(NW_CONTROL_SET_PORT, value, request);'
-        text=text.replace(anchor,"""    if(!result&&rdev->ops->set_power_mgmt){
-      const int ps=rdev_set_power_mgmt(rdev,primary,!!value,100);
-      lx_log(6,"B5qWifi: associated-sta-ps requested=%u result=%d",!!value,ps);
-    }
-"""+anchor)
+        # SET_PORT authorizes 802.1X traffic. It is not a power-save request;
+        # keep cfg80211's native power policy instead of enabling PS here.
 
         anchor='static void opened(void *unused, uint64_t session) { (void)unused; owner = session; generation++; snapshot_free(); }'
         replacement='static unsigned b5q_owner_logs;\nstatic void b5q_owner_trace(const char *event) {\n  if (__atomic_fetch_add(&b5q_owner_logs, 1u, __ATOMIC_RELAXED) < 64u)\n    lx_log(6, "B5qWifi: control-%s owner_connected=%u radio_enabled=%u generation=%u mono_ms=%llu", event, !!owner, radio_enabled, generation, lx_now_ms());\n}\nint b5q_control_owner_connected(void) { return !!owner; }\nint b5q_control_radio_enabled(void) { return radio_enabled; }\nstatic void opened(void *unused, uint64_t session) { (void)unused; owner = session; generation++; snapshot_free(); b5q_owner_trace("opened"); }'
@@ -191,6 +187,30 @@ def prepare(reference,out):
     revision=subprocess.check_output(['git','-C',str(reference),'rev-parse','HEAD'],text=True).strip()
     if revision!=REVISION:raise ValueError('Native network reference revision changed')
     source=reference/'package/WifiNet.cpp';text=source.read_text()
+    begin=text.index('errno_t if_output(ifnet_t, mbuf_t m) {')
+    end=text.index('\nvoid if_event_stub',begin)
+    text=text[:begin]+'''static errno_t output_packet(mbuf_t m,bool retry) {
+  const size_t length=mbuf_pkthdr_len(m);
+  int result=-EINVAL;
+  if(length>=14 && length<=2000) {
+    if(mbuf_len(m)>=length)note_frame(static_cast<const uint8_t *>(mbuf_data(m)),length,true);
+    else note_packet(m,length,mbuf_read,true);
+    result=nw_wifi_tx_packet(m,length,mbuf_read,mbuf_release);
+    sheng_wifi_wake();
+    if(!result){ifnet_stat_increment_out(gIf, 1, static_cast<uint32_t>(length), 0);return 0;}
+    gTxRefused++;
+    // The native IOOutputQueue retries this same mbuf after the worker drains
+    // Linux TX. Ownership changes only when nw_wifi_tx_packet accepts it.
+    if(retry && (result==-ENOBUFS || result==-ENOMEM))return ENOBUFS;
+  }
+  if(gIf)ifnet_stat_increment_out(gIf,0,0,1);
+  mbuf_freem(m);
+  return result<0?-result:result;
+}
+#if !SHENG_WIFI_ETHERNET
+errno_t if_output(ifnet_t,mbuf_t m){return output_packet(m,false);}
+#endif
+''' +text[end:]
     # BootUiTrace is not part of this image. Kernel final links do not permit
     # unresolved weak imports either. Omit only its optional stack/IPI
     # diagnostic calls; preserve real packet/stall counts and all networking.
@@ -215,28 +235,7 @@ static void log_ifnet_bind(const char *where) {
       lladdr[0], lladdr[1], lladdr[2], lladdr[3], lladdr[4], lladdr[5],
       gMac[0], gMac[1], gMac[2], gMac[3], gMac[4], gMac[5]);
 }
-static uint32_t gFrameProbeLogged, gFrameProbeRx, gFrameProbeTx;
-static void probe_frame(const uint8_t *frame, size_t length, bool out) {
-  if (!frame || length < 14 || __atomic_load_n(&gFrameProbeLogged, __ATOMIC_RELAXED) >= 64) return;
-  const uint16_t type = uint16_t((frame[12] << 8) | frame[13]);
-  bool dhcp = false;
-  if (type == 0x0800 && length >= 34 && frame[23] == 17) {
-    const unsigned ihl = unsigned(frame[14] & 15) * 4;
-    if (ihl >= 20 && 14 + ihl + 4 <= length) {
-      const uint8_t *udp = frame + 14 + ihl;
-      const unsigned source = (udp[0] << 8) | udp[1], destination = (udp[2] << 8) | udp[3];
-      dhcp = (source == 67 || source == 68) && (destination == 67 || destination == 68);
-    }
-  }
-  uint32_t *seen = out ? &gFrameProbeTx : &gFrameProbeRx;
-  const bool limited = type != 0x0806 && !dhcp;
-  if (limited && __atomic_load_n(seen, __ATOMIC_RELAXED) >= 24) return;
-  if (__atomic_fetch_add(&gFrameProbeLogged, 1u, __ATOMIC_ACQ_REL) >= 64) return;
-  if (__atomic_fetch_add(seen, 1u, __ATOMIC_ACQ_REL) >= 24 && limited) return;
-  log(6, "wifi-net: frame dir=%s len=%zu dst=%02x:%02x:%02x:%02x:%02x:%02x src=%02x:%02x:%02x:%02x:%02x:%02x type=%04x",
-      out ? "tx" : "rx", length, frame[0], frame[1], frame[2], frame[3], frame[4], frame[5],
-      frame[6], frame[7], frame[8], frame[9], frame[10], frame[11], type);
-}
+
 '''
     power='case kPower: { uint32_t in[6]; if (copy_in(rq, in, sizeof in)) return EFAULT;'
     if text.count(power)!=1:raise ValueError('Pinned Apple80211 power request changed')
@@ -352,7 +351,7 @@ static void probe_frame(const uint8_t *frame, size_t length, bool out) {
          'if (gIf) ifnet_stat_increment_out(gIf, 1, static_cast<uint32_t>(length), 0);'),
         ('int ethernet_output(mbuf_t m) { return if_output(gIf, m); }','''int ethernet_output(mbuf_t m) {
   if (!gIf) { gIf = sheng_ethernet_ifnet(); log_ifnet_bind("tx"); }
-  return if_output(gIf, m);
+  return output_packet(m,true);
 }'''),
         ('wifi-net: en0 address %s','wifi-net: interface address %s'),
         ('wifi-net: carried by en0 (ShengEthernet)','wifi-net: carried by Ethernet controller (ShengEthernet)'),
@@ -372,8 +371,6 @@ static void probe_frame(const uint8_t *frame, size_t length, bool out) {
       log(6, "wifi-net: rx-flush batch=%u bytes=%u rc=%d if_in=%llu if_ierr=%llu if_iqdrop=%llu",
           gRxBatches, bytes, error, st.packets_in, st.errors_in, st.dropped);
     }'''),
-        ('void note_frame(const uint8_t *e, size_t n, bool out) {',
-         'void note_frame(const uint8_t *e, size_t n, bool out) {\n  probe_frame(e, n, out);'),
         ('''  log(6,"wifi-net: input stalled %u s; optional stack/IPI diagnostics not included",stalled);''',
          '''  if (gIf) {
     struct ifnet_stats_param st; memset(&st, 0, sizeof st); ifnet_stat(gIf, &st);
@@ -385,13 +382,18 @@ static void probe_frame(const uint8_t *frame, size_t length, bool out) {
         if text.count(old)!=1:raise ValueError('Pinned optional Wi-Fi diagnostics changed')
         text=text.replace(old,new)
     if 'boot_cpu_kick'in text or 'boot_kthread_report'in text:raise ValueError('Unresolved BootUiTrace reference remains')
+    # Emit the shared prefix once in the logger instead of storing it in
+    # every format literal. Preserve diagnostics while freeing prelink __TEXT.
+    text=text.replace('"wifi-net: ', '"')
+    text=text.replace('native_wifi_logf(level, "%s", line);',
+        'native_wifi_logf(level, "wifi-net: %s", line);')
     selected=out/'WifiNet.cpp';selected.write_text(text)
     headers=['WifiScan.h','WifiScanResult.h','WifiScanPolicy.h']
     for name in headers:(out/name).write_bytes((reference/'package'/name).read_bytes())
     (out/'network-source.json').write_text(json.dumps(dict(reference_revision=revision,
         original_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
         selected_sha256=hashlib.sha256(selected.read_bytes()).hexdigest(),
-        adaptation='Only unbuilt BootUiTrace stack/IPI diagnostics are omitted; Apple80211 events use a zero-filled live BSD interface name with en0 only as the pre-ifnet fallback; TX refreshes a delayed ifnet and guards statistics until it exists; Review16 adds bounded ifnet bind, frame, rx-flush and stall probes; Review20 bounds repeated state logs and includes UI/radio requests in the worker wake contract; Review17 accounts Skywalk RX and waits for actual queued disconnect consumption with bounded atomic leave/join probes; no fake stub or unresolved weak import; native network and real stall counters retained',
+        adaptation='Only unbuilt BootUiTrace stack/IPI diagnostics are omitted; Apple80211 events use a zero-filled live BSD interface name with en0 only as the pre-ifnet fallback; TX refreshes a delayed ifnet and guards statistics until it exists; Bounded ifnet bind/rx-flush/stall probes retain mainline ARP/DHCP accounting without duplicate per-frame dumps; native output queue retries transient TX refusal and counts fatal drops; SET_PORT no longer enables PS; Review20 bounds repeated state logs and includes UI/radio requests in the worker wake contract; Review17 accounts Skywalk RX and waits for actual queued disconnect consumption with bounded atomic leave/join probes; no fake stub or unresolved weak import; native network and real stall counters retained',
         interface_name_audit='The macOS event and runtime diagnostic paths are dynamic; remaining en0 literals are the explicit no-ifnet fallback, comments, and the non-macOS branch that allocates unit 0',
         headers={name:hashlib.sha256((out/name).read_bytes()).hexdigest()for name in headers}),indent=2)+'\n')
     return selected

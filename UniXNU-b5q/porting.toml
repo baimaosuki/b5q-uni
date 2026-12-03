@@ -1290,6 +1290,7 @@ result = "本地编译与行为验证通过；未刷机，硬件验收pending。
 
 [[area]]
 id = "gpu"
+incremental_fix = "压力轮询采用真实WARN/CRITICAL，NORMAL不全清热缓存；年龄回收保持主线资源粒度，新旧Metal/HAL仅保留一代TrustCache过渡，实机拖窗收益待验。"
 status = "planned"
 components = ["Adreno740", "AdrenoMetal", "AdrenoFirmware", "AdrenoPM4", "ArmSmmu4K", "Sm8550Platform"]
 paths = ["scripts/**", "package/**", "reports/hardware-baseline.json"]
@@ -1438,6 +1439,7 @@ result = "Bounded public view/linear failures include requested format/layout; o
 
 [[area]]
 id = "network"
+incremental_fix = "原生IOBasicOutputQueue承接TX ENOBUFS重试/worker唤醒，fatal丢包计Oerrs；撤销SET_PORT强开PS，周期读取REO/PN/BA计数，宿主所有权测试通过。"
 status = "planned"
 components = []
 paths = ["package/**"]
@@ -1549,6 +1551,7 @@ result = "Read-only NECP includes IPv4 mDNS and IPv6 link-local multicast for PA
 
 [[area]]
 id = "audio"
+incremental_fix = "HAL零时间戳周期改为16384帧（Apple下限10923），恢复StartIO当前epoch并统一host/sample舍入；20000周期ASan/UBSan通过，真实deadline/wakeup率待验。"
 status = "planned"
 components = []
 paths = ["package/**"]

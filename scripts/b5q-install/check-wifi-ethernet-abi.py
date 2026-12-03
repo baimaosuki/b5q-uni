@@ -9,7 +9,7 @@ parser.add_argument('--object',type=Path,default=R/'artifacts/b5q-p3-work/board-
 parser.add_argument('--out',type=Path)
 a=parser.parse_args();path=a.object
 raw=path.read_bytes();abi=json.loads((R/'UniXNU-b5q/scripts/net-ether-26C5035r.json').read_text())
-family=tuple(str(len(n))+n for n in ('IONetworkController','IOEthernetController','IONetworkMedium','IONetworkInterface','IOEthernetInterface','IOOutputQueue'))
+family=tuple(str(len(n))+n for n in ('IONetworkController','IOEthernetController','IONetworkMedium','IONetworkInterface','IOEthernetInterface','IOOutputQueue','IOBasicOutputQueue'))
 found=object_symbols(raw);used={n for n,_,k in found if k==1 and any(c in n for c in family)}
 bindings={n:int(v,16)+int(abi['collection_slide'],16)for n,v in abi['bindings'].items()}
 context=dict(eth_raw=raw,eth_found=found,eth_used=used,eth_bindings=bindings,

@@ -20,6 +20,7 @@ extern "C" bool sm8550_gcc_trigger32(volatile uint32_t *,uint32_t,unsigned);
 extern "C" ifnet_t sheng_ethernet_ifnet(void);
 extern "C" bool sheng_ethernet_wifi_attached(void);
 extern "C" void sheng_ethernet_wifi_detach(void);
+extern "C" void sheng_ethernet_wifi_output_ready(void);
 extern "C" int b5q_wifi_publish_ready(void);
 extern "C" bool sm8550_gcc_update32(volatile uint32_t *,uint32_t,uint32_t);
 #include "B5qPcieCore.h"
@@ -348,6 +349,7 @@ void worker(void *,wait_result_t) {
         for(;;) {
             const uint32_t observed=__atomic_load_n(&wakeCount,__ATOMIC_ACQUIRE);
             error=nw_wifi_step();if(error<0)goto failed;
+            if(netStarted)sheng_ethernet_wifi_output_ready();
             if(!netStarted && nw_wifi_stats.stage>=4) {
                 uint8_t mac[6];if(!boardMac(mac)){error=-18;goto failed;}
                 sheng_wifi_net_start(mac);

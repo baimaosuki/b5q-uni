@@ -32,6 +32,7 @@
 #include <IOKit/network/IOEthernetInterface.h>
 #include <IOKit/network/IONetworkMedium.h>
 #include <IOKit/network/IOOutputQueue.h>   // kIOReturnOutputDropped
+#include <IOKit/network/IOBasicOutputQueue.h>
 #pragma clang diagnostic pop
 
 // The subclasses below are allocated with the sizes these headers give; the build passes the collection's.
@@ -42,12 +43,13 @@ extern kmod_info_t g_kernel_kmod_info;
 extern "C" void b5q_ethernet_static_init(void) __asm__("__GLOBAL__sub_I_B5qEthernet.cpp");
 // Result of the probe: 0 not run, 1 started, negative: the step that failed.
 extern "C" {volatile int b5q_ethernet_state = 0;}
-// The WiFi module's transmit function (consumes the frame; WifiNet.cpp), its Apple80211 request handler (an errno) and its link
+// The WiFi module's transmit function (consumes except on ENOBUFS; WifiNet.cpp), its Apple80211 request handler (an errno) and its link
 // state, once it attached.
 static int (*volatile gWifiOutput)(mbuf_t);
 static int (*volatile gWifiRequest)(unsigned long, void *);
 static int (*volatile gWifiKernelRequest)(unsigned long, void *, void *, uint32_t);
 static volatile bool gWifiLink;
+static bool gWifiOutputBlocked;
 
 static IOLock *gWifiLock;
 static bool wifiLockReady(){
@@ -253,23 +255,40 @@ public:
         return kIOReturnSuccess;
     }
     IOReturn disable(IONetworkInterface *) override {
+        if(auto *queue=getOutputQueue()){queue->stop();queue->flush();}
+        __atomic_store_n(&gWifiOutputBlocked,false,__ATOMIC_RELEASE);
         setLinkStatus(kIONetworkLinkValid, nullptr);
         enabled = false;
         return kIOReturnSuccess;
     }
-    // To the WiFi module's queue once it attached (it takes the frame in every case); before that consumed and counted as dropped,
-    // as a controller with no carrier does.
+    IOOutputQueue *createOutputQueue() override {return IOBasicOutputQueue::withTarget(this,256);}
+    // IOBasicOutputQueue owns a stalled packet; only accepted/fatal packets
+    // have been consumed by WifiNet. Never free or report success on retry.
     UInt32 outputPacket(mbuf_t packet, void *) override {
         WifiCallbacks callbacks;
-        if(callbacks.lock)if (int (*output)(mbuf_t) = __atomic_load_n(&gWifiOutput,__ATOMIC_ACQUIRE)) {output(packet); return kIOReturnOutputSuccess;}
+        if(callbacks.lock)if (int (*output)(mbuf_t) = __atomic_load_n(&gWifiOutput,__ATOMIC_ACQUIRE)) {
+            // Publish before waking the producer's worker. A service arriving
+            // during output() increments native _serviceCount, so dequeue
+            // retries rather than committing a stale stall after that service.
+            __atomic_store_n(&gWifiOutputBlocked,true,__ATOMIC_RELEASE);
+            const int error=output(packet);
+            if(error!=ENOBUFS)__atomic_store_n(&gWifiOutputBlocked,false,__ATOMIC_RELEASE);
+            return error==ENOBUFS?kIOReturnOutputStall:error?kIOReturnOutputDropped:kIOReturnOutputSuccess;
+        }
         freePacket(packet);
         return kIOReturnOutputDropped;
     }
     static IOReturn linkAction(OSObject *owner,void *value,void *,void *,void *){
         auto *self=static_cast<B5qEthernet*>(owner);
         if(!self->enabled)return kIOReturnSuccess;
-        if(value)self->setLinkStatus(kIONetworkLinkValid|kIONetworkLinkActive,self->medium,1000ULL*1000*1000);
-        else self->setLinkStatus(kIONetworkLinkValid,nullptr);
+        if(value){
+            self->setLinkStatus(kIONetworkLinkValid|kIONetworkLinkActive,self->medium,1000ULL*1000*1000);
+            self->getOutputQueue()->start();
+        } else {
+            self->getOutputQueue()->stop();self->getOutputQueue()->flush();
+            __atomic_store_n(&gWifiOutputBlocked,false,__ATOMIC_RELEASE);
+            self->setLinkStatus(kIONetworkLinkValid,nullptr);
+        }
         return kIOReturnSuccess;
     }
     void link(bool up){
@@ -286,9 +305,18 @@ OSDefineMetaClassAndStructors(B5qEthernet, IOEthernetController)
 
 static B5qEthernet *volatile gController;   // the started controller (never stopped)
 
+// Called by the single Wi-Fi worker after draining TX. Do not hold gWifiLock:
+// the queue consumer takes it, and service() takes the native queue lock.
+extern "C" void sheng_ethernet_wifi_output_ready(void) {
+    auto *controller=__atomic_load_n(&gController,__ATOMIC_ACQUIRE);
+    if(controller && __atomic_load_n(&gWifiOutputBlocked,__ATOMIC_ACQUIRE))
+        if(auto *queue=controller->getOutputQueue())queue->service(IOBasicOutputQueue::kServiceAsync);
+}
+
 bool B5qEthernet::start(IOService *provider)
 {
     if (!radioAddress(address) || !IOEthernetController::start(provider)) return false;
+    if(!getOutputQueue()){IOEthernetController::stop(provider);return false;}
     OSDictionary *media = OSDictionary::withCapacity(1);
     // An IEEE 802.11 medium, as the interface's SIOCGIFMEDIA answer (the family answers from this dictionary).
     IONetworkMedium *auto1g = IONetworkMedium::medium(IOMediumType(kIOMediumIEEE80211Auto), 1000ULL * 1000 * 1000);
@@ -309,6 +337,8 @@ bool B5qEthernet::start(IOService *provider)
 
 void B5qEthernet::stop(IOService *provider)
 {
+    if(auto *queue=getOutputQueue()){queue->stop();queue->flush();}
+    __atomic_store_n(&gWifiOutputBlocked,false,__ATOMIC_RELEASE);
     if (interface) {detachInterface(interface); OSSafeReleaseNULL(interface);}
     IOEthernetController::stop(provider);
 }

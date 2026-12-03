@@ -88,7 +88,27 @@ Idle import holds, bounded BO caps, opt-in pressure poll; excludes N1/N2/N3 exec
  // Discards the buffers, textures and heaps the caller declared Volatile or Empty that nothing uses (NativeMetalPurge.rs): all of
  // them for cause 0, the system's memory pressure signal, as the kernel purges volatile memory when it needs pages; for cause 1 those
  // idle for idleMs. The bytes discarded. Nothing with the boot argument gpu-purge=0.
-@@ -1459,6 +1501,33 @@
+@@ -1433,15 +1475,10 @@
+  const uint64_t age=nmb_purge_age_ms();
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(age/2)*(int64_t)NSEC_PER_MSEC),dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+   armed.store(false);
+-  const uint64_t discarded=native_bridge_metal_purge(1,age);
+-  if(discarded>0 && gDevice) {
+-   const char *trimEnv=getenv("METAL2VULKAN_TRIM_RESERVES");
+-   if(trimEnv && trimEnv[0]=='1' && trimEnv[1]==0) {
+-    const size_t released=nmb_device_release_kept_memory(gDevice);
+-    gPressureEvents[2]+=released;
+-    trimTurnipBoCache(1);
+-   }
+-  }
++  // Match the native age path: discard only resources that are idle and
++  // purgeable. Runtime reserve/BO ages remain bounded independently; clearing
++  // every reserve here would evict unrelated targets on each purge tick.
++  native_bridge_metal_purge(1,age);
+   armPurgeAge();
+  });
+ }
+@@ -1459,6 +1496,30 @@
     native_bridge_metal_relieve_memory();
    });
    dispatch_activate(source);
@@ -99,19 +119,16 @@ Idle import holds, bounded BO caps, opt-in pressure poll; excludes N1/N2/N3 exec
 +   if(pollTimer) {
 +    dispatch_source_set_timer(pollTimer,dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),5*NSEC_PER_SEC,1*NSEC_PER_SEC);
 +    dispatch_source_set_event_handler(pollTimer,^{
-+     vm_statistics64_data_t vm{};
-+     mach_msg_type_number_t count=HOST_VM_INFO64_COUNT;
-+     mach_port_t host=mach_host_self();
-+     kern_return_t kr=host_statistics64(host,HOST_VM_INFO64,(host_info64_t)&vm,&count);
-+     mach_port_deallocate(mach_task_self(),host);
-+     if(kr==KERN_SUCCESS) {
-+      // HOST_VM_INFO64 already includes speculative pages in free_count.
-+      const uint64_t freeBytes=(uint64_t)vm.free_count*vm_page_size;
++     // Free pages alone exclude reclaimable file cache. A low free_count
++     // under NORMAL pressure must not destroy the compositor's hot reserves.
++     uint32_t level=0;
++     size_t size=sizeof level;
++     if(sysctlbyname("kern.memorystatus_vm_pressure_level",&level,&size,nullptr,0)==0 && size==sizeof level) {
 +      gPressurePollSamples.fetch_add(1,std::memory_order_relaxed);
-+      if(freeBytes<(256ull<<20)) {
++      if(level&(DISPATCH_MEMORYPRESSURE_WARN|DISPATCH_MEMORYPRESSURE_CRITICAL)) {
 +       gPressurePollTrims.fetch_add(1,std::memory_order_relaxed);
 +       native_bridge_metal_relieve_memory();
-+      } else if(!isRenderServer()) {
++      } else if(level==DISPATCH_MEMORYPRESSURE_NORMAL && !isRenderServer()) {
 +       trimTurnipBoCache(5);
 +      }
 +     }
@@ -122,7 +139,7 @@ Idle import holds, bounded BO caps, opt-in pressure poll; excludes N1/N2/N3 exec
   });
  }
  // The entry records the surface object the import itself retains, never the caller's: a hit may come with another object for the same
-@@ -1466,7 +1535,8 @@
+@@ -1466,7 +1527,8 @@
  // authentication inside CFGetRetainCount, called from pruneHeldImports at a command buffer's completion).
  static void holdImport(uint64_t identity,uint64_t address,uint64_t bytes,NBBuffer *buffer,std::vector<NBBuffer *> &gone) {
   pruneHeldImports(false,gone);
@@ -132,7 +149,7 @@ Idle import holds, bounded BO caps, opt-in pressure poll; excludes N1/N2/N3 exec
  }
  static uint32_t surfaceSeed(const void *context);
  static NBBuffer *surfaceBuffer(IOSurfaceRef surface,void *base,size_t bytes) {
-@@ -7759,6 +7829,7 @@
+@@ -7759,6 +7821,7 @@
      for(const auto &entry:gHeldImports){++held;heldBytes+=nmb_buffer_length(entry.second.buffer.handle);}}
     row("PE warn %llu crit %llu freed %llu | imports held %llu %lluM | tuc flush %llu",(ull)gPressureEvents[0].load(),
      (ull)gPressureEvents[1].load(),(ull)gPressureEvents[2].load(),(ull)held,(ull)(heldBytes>>20),(ull)bc[4]);

@@ -50,6 +50,7 @@ class Release:
         self.state={'status':'RUNNING','hardware_verified':False,'stages':[]}
         self.started=time.monotonic()
         self.prior_plugin_cdhashes=[]
+        self.prior_audio_hal_cdhashes=[]
 
     def api(self,path,data=None):
         url='https://api.github.com/repos/'+self.repo+path
@@ -119,6 +120,18 @@ class Release:
             raise ValueError('Keep at most one verified previous plugin/Turnip pair')
         if not prior:raise ValueError('Plugin update requires --prior-plugin-package or --keep-prior-plugin-cdhash for first-boot compatibility')
         self.prior_plugin_cdhashes=prior
+        hal_prior=list(getattr(self.args,'keep_prior_audio_hal_cdhash',[]))
+        hal_record=getattr(self.args,'prior_audio_hal_package',None) or record
+        if hal_record:
+            previous=json.loads((ROOT/hal_record).read_text())
+            if not previous.get('passed'):raise ValueError('Prior HAL package is not verified')
+            if previous.get('AudioHAL'):hal_prior.append(previous['AudioHAL']['cdhash'])
+        if any(not isinstance(v,str) for v in hal_prior):raise ValueError('Prior HAL CDHash must be text')
+        hal_prior=sorted(set(v.strip().lower() for v in hal_prior))
+        if len(hal_prior)>1 or any(not re.fullmatch('[0-9a-f]{40}',v) for v in hal_prior):
+            raise ValueError('Keep at most one previous HAL')
+        if not hal_prior:raise ValueError('HAL update requires a verified previous HAL CDHash')
+        self.prior_audio_hal_cdhashes=hal_prior
         if getattr(self.args,'reuse_metal_overlay',None):
             sys.path.insert(0,str(ROOT/'UniXNU-b5q/scripts'))
             from b5q_display import validate_overlay
@@ -247,10 +260,14 @@ class Release:
             packaged=json.loads((self.work/'package.json').read_text())
             if set(packaged.get('GPUBundle_transition_cdhashes',[]))!=set(self.prior_plugin_cdhashes)-set(packaged['GPUBundle_cdhashes']):
                 raise ValueError('Existing ESP lacks the requested previous-plugin transition; use a clean output directory')
+            hal=packaged.get('AudioHAL',{})
+            if set(hal.get('transition_cdhashes',[]))!=set(self.prior_audio_hal_cdhashes)-{hal.get('cdhash')}:
+                raise ValueError('Existing ESP lacks the requested previous-HAL transition; use a clean output directory')
         if not(self.work/'esp.img').exists():self.stage('verify-and-package-ESP',lambda:self.command('package-ESP',sys.executable,
             ROOT/'UniXNU-b5q/scripts/rebuild-b5q-native-payload.py','package-return',ci,self.work,fd,
             *([ROOT/self.args.reuse_loader_ci]if self.args.reuse_loader_ci else []),
             *[arg for value in self.prior_plugin_cdhashes for arg in ('--keep-prior-plugin-cdhash',value)],
+            *[arg for value in self.prior_audio_hal_cdhashes for arg in ('--keep-prior-audio-hal-cdhash',value)],
             *(['--reuse-metal-overlay',ROOT/self.args.reuse_metal_overlay]if self.args.reuse_metal_overlay else [])))
         if self.args.reuse_firmware_run is None and not(self.work/'boot.img').exists():self.stage('package-boot',lambda:self.command('package-boot',sys.executable,
             ROOT/'scripts/b5q-install/package-usb-dma-boot.py','--fd',fd,'--esp',self.work/'esp.img',
@@ -288,6 +305,8 @@ def main():
     p.add_argument('--reuse-kernel-run',type=int,help='Reuse an already completed kernel for a frontend-only correction')
     p.add_argument('--keep-prior-plugin-cdhash',action='append',default=[])
     p.add_argument('--prior-plugin-package',help='Verified previous package.json; retain only its current plugin, never its older transitions')
+    p.add_argument('--keep-prior-audio-hal-cdhash',action='append',default=[])
+    p.add_argument('--prior-audio-hal-package',help='Verified previous HAL package; retain its current HAL only')
     p.add_argument('--reuse-metal-overlay',help='Reuse an existing validated GPUBundle and pair its trust without recompiling Metal')
     p.add_argument('--reuse-loader-ci',help='Reuse a verified standalone loader paired with the selected firmware run')
     p.add_argument('--reuse-firmware-run',type=int,help='Reuse a digest-verified FD from a run with identical firmware inputs')

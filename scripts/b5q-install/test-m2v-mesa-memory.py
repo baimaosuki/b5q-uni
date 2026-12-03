@@ -215,6 +215,7 @@ def overlay_reclaim_tests(component):
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <atomic>
 #include <memory>
 #include <vector>
@@ -232,16 +233,13 @@ uint64_t heldImportIdleNs(){return idleNs;}
 constexpr int CLOCK_UPTIME_RAW=1;
 uint64_t clock_gettime_nsec_np(int){return clockNs;}
 PRUNE
-struct vm_statistics64_data_t{uint64_t free_count,speculative_count;};
-using mach_msg_type_number_t=unsigned;using host_info64_t=vm_statistics64_data_t *;using mach_port_t=unsigned;using kern_return_t=int;
-constexpr int HOST_VM_INFO64_COUNT=2,HOST_VM_INFO64=4,KERN_SUCCESS=0;
-uint64_t vm_page_size=4096,freePages,specPages;unsigned ports=0,trimCalls=0,idleTrims=0;int sampleError=0;
-mach_port_t mach_host_self(){ports++;return 17;}
-unsigned mach_task_self(){return 19;}
-int mach_port_deallocate(unsigned task,mach_port_t port){assert(task==19&&port==17&&ports);ports--;return 0;}
-int host_statistics64(mach_port_t host,int kind,host_info64_t info,mach_msg_type_number_t *count){assert(host==17&&kind==4&&*count==2);info->free_count=freePages;info->speculative_count=specPages;return sampleError;}
+constexpr unsigned DISPATCH_MEMORYPRESSURE_NORMAL=1,DISPATCH_MEMORYPRESSURE_WARN=2,DISPATCH_MEMORYPRESSURE_CRITICAL=4;
+unsigned pressure=1,trimCalls=0,idleTrims=0;int sampleError=0;bool server=true,shortReply=false;
+int sysctlbyname(const char *name,void *out,size_t *size,void *in,size_t bytes){
+ assert(!strcmp(name,"kern.memorystatus_vm_pressure_level")&&*size==sizeof(uint32_t)&&!in&&!bytes);
+ *static_cast<uint32_t *>(out)=pressure;if(shortReply)--*size;return sampleError;}
 void native_bridge_metal_relieve_memory(){trimCalls++;}
-bool isRenderServer(){return false;}
+bool isRenderServer(){return server;}
 void trimTurnipBoCache(unsigned age){assert(age==5);idleTrims++;}
 void pollMemory(){POLL}
 int main(){
@@ -254,18 +252,53 @@ int main(){
  gone.clear();assert(alive==2&&active.use_count()==1); // cache eviction never destroys in-flight owners
  idleNs=0;clockNs+=10000000000ull;pruneHeldImports(false,gone);assert(gHeldImports.size()==1&&gone.empty());
  pruneHeldImports(true,gone);assert(gHeldImports.empty());gone.clear();active.reset();assert(!alive);
- // Speculative pages are already included in HOST_VM_INFO64.free_count.
- freePages=60000;specPages=60000;
- for(unsigned i=0;i<10000;i++)pollMemory();
- assert(trimCalls==10000&&gPressurePollSamples==10000&&gPressurePollTrims==10000&&!ports);
- freePages=65536;pollMemory();assert(trimCalls==10000&&idleTrims==1&&!ports);
- sampleError=1;pollMemory();assert(gPressurePollSamples==10001&&!ports);
- puts("PASS production idle imports:live owners survive/cache holds age out/pressure all/disabled age;poll speculative once/10000 samples/port balance ASanUBSan");
+ // Normal pressure reuses the same live/cache buffer for 10000 polls,
+ // regardless of how little unallocated RAM a file-cache-heavy system has.
+ active=std::make_shared<Buffer>();auto *identity=active.get();
+ for(unsigned i=0;i<10000;i++){pollMemory();assert(active.get()==identity&&alive==1);}
+ assert(!trimCalls&&gPressurePollSamples==10000&&!gPressurePollTrims&&!idleTrims);
+ pressure=DISPATCH_MEMORYPRESSURE_WARN;pollMemory();
+ pressure=DISPATCH_MEMORYPRESSURE_CRITICAL;pollMemory();
+ assert(trimCalls==2&&gPressurePollTrims==2&&alive==1);
+ pressure=DISPATCH_MEMORYPRESSURE_NORMAL;server=false;pollMemory();assert(idleTrims==1&&trimCalls==2);
+ sampleError=1;pollMemory();assert(gPressurePollSamples==10003&&trimCalls==2);
+ sampleError=0;shortReply=true;pollMemory();assert(gPressurePollSamples==10003&&trimCalls==2);
+ shortReply=false;pressure=0;pollMemory();assert(trimCalls==2&&idleTrims==1);
+ active.reset();assert(!alive);
+ puts("PASS production reclaim: live owners survive/idle holds age out;10000 NORMAL polls reuse;WARN/CRITICAL reclaim;failed/short/unknown pressure never force flush ASanUBSan");
 }
 """.replace('PRUNE',prune).replace('POLL',poll)
     with tempfile.TemporaryDirectory(prefix='b5q-metal-pressure-')as td:
         f=Path(td)/'memory.cpp';f.write_text(code);exe=f.with_suffix('')
         subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-fno-sanitize-recover=all',str(f),'-o',str(exe)],check=True)
+        subprocess.run([str(exe)],check=True)
+
+    age_callback=function(source,'static void armPurgeAge() {').replace('^{','[=](){')
+    code=r"""
+#include <cassert>
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <cstdio>
+void *gDevice=(void*)1;bool pending=true;unsigned ageCalls=0,forceCalls=0,turnipCalls=0;
+std::function<void()> scheduled;
+constexpr int DISPATCH_TIME_NOW=0,QOS_CLASS_UTILITY=0,NSEC_PER_MSEC=1000000;
+int64_t dispatch_time(int,int64_t delta){assert(delta==1000000000);return delta;}
+int dispatch_get_global_queue(int,int){return 0;}
+void dispatch_after(int64_t,int,std::function<void()> work){assert(!scheduled);scheduled=work;}
+bool nmb_device_purge_pending(void*){return pending;}
+uint64_t nmb_purge_age_ms(){return 2000;}
+uint64_t native_bridge_metal_purge(unsigned cause,uint64_t age){assert(cause==1&&age==2000);pending=false;ageCalls++;return 4096;}
+size_t nmb_device_release_kept_memory(void*){forceCalls++;return 1;}
+uint64_t trimTurnipBoCache(uint64_t){turnipCalls++;return 0;}
+AGE_CALLBACK
+int main(){armPurgeAge();assert(scheduled);armPurgeAge();auto work=scheduled;scheduled={};work();
+ assert(ageCalls==1&&!scheduled&&!forceCalls&&!turnipCalls);
+ puts("PASS native age callback reclaims eligible resource only;unrelated reserves remain reusable");}
+""".replace('AGE_CALLBACK',age_callback)
+    with tempfile.TemporaryDirectory(prefix='b5q-metal-age-')as td:
+        f=Path(td)/'age.cpp';f.write_text(code);exe=f.with_suffix('')
+        subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',str(f),'-o',str(exe)],check=True)
         subprocess.run([str(exe)],check=True)
 
 

@@ -245,12 +245,12 @@ from types import SimpleNamespace
 release_tool=load('native_release_transition',R/'scripts/b5q-release.py')
 with tempfile.TemporaryDirectory(prefix='release-prior-plugin-')as td:
  package=Path(td)/'package.json';previous='12'*20;older='34'*20
- package.write_text(json.dumps(dict(passed=True,GPUBundle_cdhashes=[previous],GPUBundle_transition_cdhashes=[older])))
+ package.write_text(json.dumps(dict(passed=True,GPUBundle_cdhashes=[previous],GPUBundle_transition_cdhashes=[older],AudioHAL=dict(cdhash=previous,transition_cdhashes=[older]))))
  release=object.__new__(release_tool.Release)
  release.args=SimpleNamespace(reuse_firmware_run=None,reuse_loader_ci=None,mode='resume',keep_prior_plugin_cdhash=[],prior_plugin_package=str(package))
  release.command=lambda *args:None
- release.preflight();assert release.prior_plugin_cdhashes==[previous]
- package.write_text(json.dumps(dict(passed=True,GPUBundle_cdhashes=[previous,'56'*20],GPUBundle_transition_cdhashes=[older])))
+ release.preflight();assert release.prior_plugin_cdhashes==[previous] and release.prior_audio_hal_cdhashes==[previous]
+ package.write_text(json.dumps(dict(passed=True,GPUBundle_cdhashes=[previous,'56'*20],GPUBundle_transition_cdhashes=[older],AudioHAL=dict(cdhash=previous,transition_cdhashes=[older]))))
  release.preflight();assert set(release.prior_plugin_cdhashes)=={previous,'56'*20}
  release.args.prior_plugin_package=None
  try:release.preflight()
@@ -309,9 +309,21 @@ with tempfile.TemporaryDirectory(prefix='native-hal-pair-',dir=W) as td:
     files={p.relative_to(bundle).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in bundle.rglob('*') if p.is_file()})
  (ci/'audio-hal/report.json').write_text(json.dumps(report))
  trust=t/'trust';trust.write_bytes(baseline)
- result=payload_tool.pair_audio_hal(ci,t/'out',trust)
+ prior='aa'*20
+ result=payload_tool.pair_audio_hal(ci,t/'out',trust,[prior])
  modules,known=trust_codec.modules(trust.read_bytes())
- assert result['cdhash']==cdhash and cdhash in known and modules[:-1]==originals
+ assert result['cdhash']==cdhash and {cdhash,prior}<=known and modules[:-1]==originals
+ assert result['trust']['kept_prior_cdhashes']==[prior]
+ once=trust.read_bytes();payload_tool.pair_audio_hal(ci,t/'out',trust,[prior]);assert trust.read_bytes()==once
+ # Rotate to one selected prior only; the older transition must disappear.
+ selected='bb'*20;payload_tool.pair_audio_hal(ci,t/'out',trust,[selected])
+ updated,current=trust_codec.modules(trust.read_bytes())
+ assert {cdhash,selected}<=current and prior not in current and updated[:-1]==originals
+ for invalid in ([prior,selected],['bad']):
+  once=trust.read_bytes()
+  try:payload_tool.pair_audio_hal(ci,t/'out',trust,invalid)
+  except ValueError:assert trust.read_bytes()==once
+  else:raise AssertionError('invalid HAL transition accepted')
  assert (t/'out/B5qAudio.driver/Contents/MacOS/B5qAudio').read_bytes()==binaries[0]
  exe.write_bytes(b'corrupt');before=trust.read_bytes()
  try:payload_tool.pair_audio_hal(ci,t/'out',trust)

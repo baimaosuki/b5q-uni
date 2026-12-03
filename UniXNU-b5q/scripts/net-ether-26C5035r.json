@@ -2996,6 +2996,7 @@
   ]
  ],
  "bindings": {
+  "__ZN18IOBasicOutputQueue10withTargetEP19IONetworkControllerj": "0xfffffe000acafccc",
   "__ZN20IOEthernetControllerC2EPK11OSMetaClass": "0xfffffe000ac95704",
   "__ZN20IOEthernetControllerD2Ev": "0xfffffe000ac9573c",
   "__ZN20IOEthernetController10gMetaClassE": "0xfffffe000cc45908",

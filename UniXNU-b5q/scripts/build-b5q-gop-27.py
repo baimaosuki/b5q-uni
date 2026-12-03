@@ -495,7 +495,7 @@ if MACOS:
     eth_pure = int(eth_abi['pure_target'], 16)
     eth_bindings = {n: int(v, 16) + slide for n, v in eth_abi['bindings'].items()}
     family = tuple(f'{len(c)}{c}' for c in ('IONetworkController', 'IOEthernetController', 'IONetworkMedium', 'IONetworkInterface',
-                                           'IOEthernetInterface', 'IOOutputQueue'))
+                                           'IOEthernetInterface', 'IOOutputQueue', 'IOBasicOutputQueue'))
     eth_used = {n for n, _, k in eth_found if k == 1 and any(c in n for c in family)}
 
     def family_vtable(cls, base, slots):

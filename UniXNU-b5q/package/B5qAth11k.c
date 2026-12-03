@@ -347,8 +347,16 @@ void nw_wifi_tx_reasons(char *text,int size) {
     if(size<=0)return;
     if(!hardware){text[0]=0;return;}
     struct ath11k *ar=hardware->priv;
-    snprintf(text,size,"ath11k tx-exception=%u tx-invalid-rbm=%u",
-        ar->ab->soc_stats.tx_err.desc_na[0],ar->ab->soc_stats.invalid_rbm);
+    // Existing hardware counters, read only at the periodic network summary.
+    // Keep REO/PN/BA failures distinct from host mbuf/TX queue pressure.
+    const struct ath11k_soc_dp_stats *stats=&ar->ab->soc_stats;
+    u32 reo=0,dma=0;
+    for(unsigned i=0;i<ARRAY_SIZE(stats->reo_error);i++)reo+=READ_ONCE(stats->reo_error[i]);
+    for(unsigned i=0;i<ARRAY_SIZE(stats->rxdma_error);i++)dma+=READ_ONCE(stats->rxdma_error[i]);
+    snprintf(text,size,"ath11k tx-exception=%u tx-invalid-rbm=%u rx-reo=%u rx-dma=%u pn=%u no-ba=%u",
+        READ_ONCE(stats->tx_err.desc_na[0]),READ_ONCE(stats->invalid_rbm),reo,dma,
+        READ_ONCE(stats->reo_error[HAL_REO_DEST_RING_ERROR_CODE_PN_CHECK_FAILED]),
+        READ_ONCE(stats->reo_error[HAL_REO_DEST_RING_ERROR_CODE_NO_BA_SESSION]));
 }
 static unsigned b5q_step_phase,b5q_step_logs;
 static u64 b5q_step_since,b5q_step_next_log;

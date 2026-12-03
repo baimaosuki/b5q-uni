@@ -147,3 +147,99 @@ int main(){
 '''.replace('CHANNEL',channel).replace('RADIO',radio)
 with tempfile.TemporaryDirectory(prefix='b5q-wifi-metadata-') as td:
  t=Path(td);(t/'test.cpp').write_text(fixture);subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-Wno-misleading-indentation',t/'test.cpp','-o',t/'test'],check=True);subprocess.run([t/'test'],check=True)
+
+# Drive the real producer boundary and the real IOBasicOutputQueue output loop:
+# a full Linux queue must leave the same mbuf on the native retry queue.
+with tempfile.TemporaryDirectory(prefix='b5q-wifi-backpressure-')as td:
+ t=Path(td);net=prepare(R/'sources/UniXNU-sheng',t/'net').read_text()
+ producer=(shared/'src/nw_mainline.c').read_text()
+ enqueue=function(producer,'static int queue_packet(')
+ accept=function(producer,'int nw_wifi_tx_packet(').replace('nw_wifi_tx_packet(','producer_tx_packet(').replace('= lx_alloc(', '= (tx_packet*)lx_alloc(')
+ packet=function(net,'static errno_t output_packet(')
+ ethernet=(R/'UniXNU-b5q/package/B5qEthernet.cpp').read_text()
+ output=function(ethernet,'    UInt32 outputPacket(').replace(' override','')
+ native=function((R/'sources/IONetworkingFamily-188/IOOutputQueue.cpp').read_text(),'void IOBasicOutputQueue::output(')
+ code=r'''
+#include <cassert>
+#include <cstdint>
+#include <cstdlib>
+#include <cstdio>
+#include <cerrno>
+#include <deque>
+#include <vector>
+#include <cstring>
+using errno_t=int;using UInt32=uint32_t;
+struct Packet{size_t length=1500;unsigned releases=0;uint8_t data[2000]{};};using mbuf_t=Packet*;
+unsigned released=0,wrappers=0,errors=0,accepted=0,wakes=0;int injected=0;bool allocFail=false;bool gWifiOutputBlocked=false;unsigned earlyServices=0;
+size_t mbuf_pkthdr_len(mbuf_t p){return p->length;}size_t mbuf_len(mbuf_t p){return p->length;}
+void *mbuf_data(mbuf_t p){return p->data;}
+void mbuf_freem(mbuf_t p){assert(!p->releases++);released++;}
+void mbuf_release(void *p){mbuf_freem((mbuf_t)p);}
+int mbuf_read(void*,size_t,void*,size_t){return 0;}
+void note_frame(const uint8_t*,size_t,bool){}void note_packet(mbuf_t,size_t,int(*)(void*,size_t,void*,size_t),bool){}
+int gIf=1;uint32_t gTxRefused=0;
+void ifnet_stat_increment_out(int,unsigned packets,uint32_t,unsigned errs){accepted+=packets;errors+=errs;}
+void sheng_wifi_wake(){wakes++;}
+constexpr int NW_STA_UP=6,ETH_HLEN=14;struct{int state=NW_STA_UP;}status;
+using nw_packet_reader=int(*)(void*,size_t,void*,size_t);
+struct tx_packet{tx_packet *next;unsigned length,epoch;void *context;nw_packet_reader reader;void(*release)(void*);};
+int boundary_lock;bool stopping=false;unsigned tx_count=0,tx_bytes=0,epoch=1;tx_packet *tx_head=nullptr,*tx_tail=nullptr;
+void lx_shared_spin_lock(int*){}void lx_shared_spin_unlock(int*){}
+void *lx_alloc(size_t bytes,int){if(allocFail)return nullptr;wrappers++;return calloc(1,bytes);}
+void lx_free(void *p){assert(wrappers);wrappers--;free(p);}
+ENQUEUE
+ACCEPT
+int nw_wifi_tx_packet(void *p,size_t n,nw_packet_reader read,void(*release)(void*)){
+ // Simulate the worker observing the wake before outputPacket returns.
+ if(gWifiOutputBlocked)earlyServices++;
+ return injected?injected:producer_tx_packet(p,n,read,release);}
+PACKET
+constexpr unsigned kIOOutputStatusMask=0xff,kIOOutputStatusAccepted=0,kIOOutputStatusRetry=2,
+ kIOOutputCommandNone=0,kIOOutputCommandMask=0xff00,kIOOutputCommandStall=0x100,kIOReturnOutputSuccess=0,kIOReturnOutputDropped=1,kIOReturnOutputStall=0x102,kStateOutputStalled=1;
+int(*gWifiOutput)(mbuf_t);
+struct WifiCallbacks{bool lock=true;};
+void freePacket(mbuf_t p){mbuf_freem(p);}
+struct B5qEthernet{OUTPUT};
+struct IOMbufQueue{std::deque<mbuf_t> packets;};
+mbuf_t IOMbufQueueDequeue(IOMbufQueue *q){auto *p=q->packets.front();q->packets.pop_front();return p;}
+void IOMbufQueuePrepend(IOMbufQueue *q,mbuf_t p){q->packets.push_front(p);}
+size_t IOMbufQueueGetSize(IOMbufQueue *q){return q->packets.size();}
+struct Stats{unsigned outputCount=0,retryCount=0,stallCount=0;};
+struct IOBasicOutputQueue{B5qEthernet *_target;UInt32(B5qEthernet::*_action)(mbuf_t,void*)=&B5qEthernet::outputPacket;Stats stats,*_stats=&stats;void output(IOMbufQueue*,UInt32*);};
+NATIVE
+int callback(mbuf_t p){return output_packet(p,true);}
+void drain(){while(tx_head){auto *p=tx_head;tx_head=p->next;tx_count--;tx_bytes-=p->length;p->release(p->context);lx_free(p);}tx_tail=nullptr;}
+int main(){
+ gWifiOutput=callback;B5qEthernet controller;IOBasicOutputQueue queue{};queue._target=&controller;IOMbufQueue waiting;UInt32 stalled=0;
+ std::vector<Packet> frames(1024);
+ for(unsigned n=0;n<256;n++)assert(controller.outputPacket(&frames[n],nullptr)==kIOReturnOutputSuccess);
+ assert(tx_count==256&&wrappers==256&&!released);
+ waiting.packets.push_back(&frames[256]);queue.output(&waiting,&stalled);
+ assert(stalled&&waiting.packets.front()==&frames[256]&&!frames[256].releases&&gWifiOutputBlocked&&!errors);
+ // Service before native dequeue commits its stall must not clear the board's
+ // blocked flag; the worker can service again (native _serviceCount also
+ // prevents a service arriving during output() from being lost).
+ assert(gWifiOutputBlocked);drain();assert(released==256&&!wrappers);
+ stalled=0;queue.output(&waiting,&stalled);
+ assert(!stalled&&waiting.packets.empty()&&!gWifiOutputBlocked&&tx_count==1);
+ drain();assert(released==257&&!wrappers);
+ for(unsigned round=0;round<10000;round++){
+  Packet p;allocFail=true;assert(controller.outputPacket(&p,nullptr)==kIOReturnOutputStall&&!p.releases);
+  allocFail=false;assert(controller.outputPacket(&p,nullptr)==kIOReturnOutputSuccess);drain();assert(p.releases==1&&!wrappers);
+ }
+ Packet bad;injected=-EIO;assert(controller.outputPacket(&bad,nullptr)==kIOReturnOutputDropped&&bad.releases==1&&errors==1);
+ injected=0;Packet invalid;invalid.length=3;assert(controller.outputPacket(&invalid,nullptr)==kIOReturnOutputDropped&&invalid.releases==1&&errors==2);
+ Packet gone;gWifiOutput=nullptr;assert(controller.outputPacket(&gone,nullptr)==kIOReturnOutputDropped&&gone.releases==1);
+ Packet legacy;injected=-ENOMEM;assert(output_packet(&legacy,false)==ENOMEM&&legacy.releases==1&&errors==3);
+ // A link down/full producer consumes only its own wrapper; native teardown
+ // flush still owns the waiting frame and frees it once.
+ Packet down;gWifiOutput=callback;injected=0;stopping=true;
+ assert(controller.outputPacket(&down,nullptr)==kIOReturnOutputStall&&!down.releases&&!wrappers);
+ mbuf_freem(&down);assert(down.releases==1&&!tx_count&&!tx_bytes);
+ assert(wakes>=10000&&accepted==10257&&earlyServices>=20000);
+ puts("PASS actual Wi-Fi producer/native queue:full256 retry,10000 ENOMEM recoveries,exact mbuf ownership,Oerrs/fatal paths,detach flush ASanUBSan");
+}
+'''.replace('ENQUEUE',enqueue).replace('ACCEPT',accept).replace('PACKET',packet).replace('OUTPUT',output).replace('NATIVE',native)
+ (t/'test.cpp').write_text(code)
+ subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-fsanitize=address,undefined',t/'test.cpp','-o',t/'test'],check=True)
+ subprocess.run([t/'test'],check=True)

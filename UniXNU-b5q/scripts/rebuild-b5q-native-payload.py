@@ -173,7 +173,7 @@ def stage_kernel(source,work):
     print('Reused completed kernel and target objects; kernel inputs unchanged')
 
 
-def pair_audio_hal(ci, work, trust_path):
+def pair_audio_hal(ci, work, trust_path, keep_prior_audio_hal_cdhash=()):
     """Pair a returned signed HAL without changing any upstream trust module."""
     import re
     from b5q_codesign import inspect_code_directories
@@ -189,17 +189,22 @@ def pair_audio_hal(ci, work, trust_path):
     for name,path in files.items():
         if hashlib.sha256(path.read_bytes()).hexdigest()!=report['files'][name]:
             raise ValueError('Native HAL file mismatch: '+name)
-    exe=bundle/'Contents/MacOS/B5qAudio';cdhash=report['cdhash']
-    if not re.fullmatch('[0-9a-f]{40}',cdhash) or {row['cdhash'] for row in inspect_code_directories(exe.read_bytes())}!={cdhash}:
-        raise ValueError('Native HAL signature/CDHash mismatch')
-    updated=trust_path.with_suffix('.audio-trustcache')
-    subprocess.run([sys.executable,str(Path(__file__).resolve().parents[2]/'UniXNU/scripts/trust-append-module.py'),str(trust_path),str(updated),cdhash],check=True)
-    updated.replace(trust_path)
+    exe=bundle/'Contents/MacOS/B5qAudio';cdhash=report['cdhash'];raw=exe.read_bytes()
+    directories=inspect_code_directories(raw)
+    if (len(raw)<12 or struct.unpack_from('<II',raw)!=(0xfeedfacf,0x100000c) or
+        struct.unpack_from('<I',raw,8)[0]&0xffffff!=2 or
+        not re.fullmatch('[0-9a-f]{40}',cdhash) or
+        {row['cdhash'] for row in directories}!={cdhash} or
+        any(not row['page_hashes_valid'] or raw[row['offset']+39]!=12 for row in directories)):
+        raise ValueError('Native HAL signature/CDHash/arm64e mismatch')
+    from b5q_display import pair_code_trust
+    trust_report=pair_code_trust(trust_path,[cdhash],keep_prior_audio_hal_cdhash,
+        'org.unixnu.b5q.B5qAudio.overlay.v1',1,1)
     shutil.copytree(bundle,work/'B5qAudio.driver',dirs_exist_ok=True)
-    return report
+    return dict(report,trust=trust_report)
 
 
-def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_metal_overlay=None,payload_template_ci=None):
+def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_metal_overlay=None,payload_template_ci=None,keep_prior_audio_hal_cdhash=()):
     import concurrent.futures,re
     R=Path(__file__).resolve().parents[2];W=Path(work).resolve()
     OLD=R/'artifacts/b5q-mainline-release';BASE=R/'artifacts/b5q-mainline-ci-46309736254'
@@ -363,7 +368,7 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
         from b5q_display import pair_overlay_trust
         overlay_report=pair_overlay_trust(R/'UniXNU',tree,overlay,trust_path,
             keep_prior_plugin_cdhash=keep_prior_plugin_cdhash)
-        audio_report=pair_audio_hal(ci,W,trust_path)
+        audio_report=pair_audio_hal(ci,W,trust_path,keep_prior_audio_hal_cdhash)
         trust=trust_path.read_bytes()
         for cdhash in overlay_report['overlay_cdhashes']:
             assert bytes.fromhex(cdhash) in trust,'plugin CDHash absent from paired ESP'
@@ -427,6 +432,7 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
         native_UUID_preserved=True,hardware_verified=False,payload_built_locally=payload_template_ci is not None or audio_report is not None,CI_conclusion=expected['conclusion'])
     if audio_report:
         result['AudioHAL']=dict(path=str(W/'B5qAudio.driver'),cdhash=audio_report['cdhash'],
+            transition_cdhashes=audio_report['trust']['kept_prior_cdhashes'],trust=audio_report['trust'],
             executable=rec(W/'B5qAudio.driver/Contents/MacOS/B5qAudio'),installation_required=True,
             destination='/Library/Audio/Plug-Ins/HAL/B5qAudio.driver')
     (W/'package.json').write_text(json.dumps(result,indent=2)+'\n');print('PASS ESP-only package',esp,flush=True)
@@ -439,8 +445,9 @@ if __name__=='__main__':
         p=argparse.ArgumentParser(description='Verify CI return and package an ESP')
         p.add_argument('ci');p.add_argument('work');p.add_argument('fd');p.add_argument('loader_ci',nargs='?')
         p.add_argument('--keep-prior-plugin-cdhash',action='append',default=[])
+        p.add_argument('--keep-prior-audio-hal-cdhash',action='append',default=[])
         p.add_argument('--reuse-metal-overlay',type=Path)
         p.add_argument('--payload-template-ci',type=Path,help='Finish local payload from a verified template after successful kernel/stack CI steps')
         a=p.parse_args(sys.argv[2:])
-        package_return(a.ci,a.work,a.fd,a.loader_ci,a.keep_prior_plugin_cdhash,a.reuse_metal_overlay,a.payload_template_ci)
+        package_return(a.ci,a.work,a.fd,a.loader_ci,a.keep_prior_plugin_cdhash,a.reuse_metal_overlay,a.payload_template_ci,a.keep_prior_audio_hal_cdhash)
     else:main()
