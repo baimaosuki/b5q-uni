@@ -171,7 +171,7 @@ int main(void){
  for(unsigned i=0;i<4;i++){struct b5q_necp_snapshot s=capture(&webkit,&safari,&info,&result);assert(s.ready&&s.ids[0]==42&&!s.ids[1]&&s.ids[2]==42&&s.sequence==i+1&&s.result==1&&s.policy==55&&s.platform==1&&s.mask==0x10000007bULL);}
  for(unsigned i=0;i<10000;i++)assert(!capture(&safari,NULL,&info,&result).ready);
  for(unsigned i=4;i<64;i++){seconds++;assert(capture(&safari,NULL,&info,&result).ready);assert(!capture(&safari,NULL,&info,&result).ready);}
- seconds+=1000;assert(!capture(&safari,NULL,&info,&result).ready);assert(lines==256&&lookups==192);
+ seconds+=1000;assert(!capture(&safari,NULL,&info,&result).ready);assert(lines==64&&lookups==192);
  puts("PASS additive NECP probe:target/local-only,UUID HIT/MISS,no policy mutation,4 burst then1/s,max64,format outside policy lock");
 }
 """.replace('PROBE',probe)

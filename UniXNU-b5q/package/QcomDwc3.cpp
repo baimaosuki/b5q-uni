@@ -1220,14 +1220,14 @@ void captureHostFailures(unsigned source){
             firstControlFailure=true;
             for(unsigned i=0;i<commandCount;i++){
                 const auto &c=commands[i];
-                IOLog("qcom-dwc3: slot2-command seq=%u ns=%llu type=%u cc=%u pa=%llx parameter=%llx status=%08x control=%08x overflow=%u\n",
+                IOLog("qcom-dwc3: s2-cmd #%u ns=%llu type=%u cc=%u pa=%llx p=%llx st=%08x ctl=%08x overflow=%u\n",
                     i,c.ns,c.command.type,c.completion,c.command.address,c.command.parameter,c.command.status,c.command.control,commandOverflow);
             }
             B5qUsbHostEvent::ControlTd td;
             if(B5qUsbHostEvent::controlTd(event,read,td))for(unsigned i=0;i<3;i++)
-                IOLog("qcom-dwc3: slot2-control-td stage=%u setup=%llx read=%u dw=%08x:%08x:%08x:%08x\n",i,td.setup,!!(td.mask&(1u<<i)),
+                IOLog("qcom-dwc3: s2-td stage=%u setup=%llx read=%u dw=%08x:%08x:%08x:%08x\n",i,td.setup,!!(td.mask&(1u<<i)),
                     uint32_t(td.trbs[i][0]),uint32_t(td.trbs[i][0]>>32),uint32_t(td.trbs[i][1]),uint32_t(td.trbs[i][1]>>32));
-            IOLog("qcom-dwc3: slot2-ep0-dword4 read=%u value=%08x average_trb=%u\n",fault.contextRead,uint32_t(fault.ep0[2]),uint32_t(fault.ep0[2])&65535u);
+            IOLog("qcom-dwc3: s2-ep0-dw4 read=%u value=%08x avg_trb=%u\n",fault.contextRead,uint32_t(fault.ep0[2]),uint32_t(fault.ep0[2])&65535u);
         }
         B5qUsbHostEvent::Descriptor8 desc;const bool haveDescriptor=B5qUsbHostEvent::descriptor8(event,read,desc);
         IOLog("qcom-dwc3: host-descriptor8 slot=%u cc=%u read=%u dma=%llx setup=%llx raw=%02x %02x %02x %02x %02x %02x %02x %02x valid-transfer=0\n",event.slot,event.completion,haveDescriptor,desc.address,desc.setup,

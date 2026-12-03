@@ -2,7 +2,7 @@ Read-only bounded Safari/WebKit local-policy UUID evidence; no policy changes.
 
 --- a/bsd/net/necp.c
 +++ b/bsd/net/necp.c
-@@ -7940,6 +7940,74 @@
+@@ -7940,6 +7940,73 @@
  	        break; \
  	}
  
@@ -67,17 +67,16 @@ Read-only bounded Safari/WebKit local-policy UUID evidence; no policy changes.
 +   ((s->drop_flags&NECP_KERNEL_POLICY_DROP_FLAG_LOCAL_NETWORK)&&!(s->drop_flags&NECP_KERNEL_POLICY_DROP_FLAG_SUPPRESS_ALERTS)?"PROMPT-DROP":"DROP"):"OTHER";
 + uuid_string_t app,real,owner;
 + uuid_unparse(s->app,app);uuid_unparse(s->real,real);uuid_unparse(s->responsible,owner);
-+ printf("B5qNECP: sample=%u/64 pid=%d platform=%d info_platform=%d policy=%u result=%u decision=%s drop=%x mask=%llx\n",
-+  s->sequence,s->pid,s->platform,s->info_platform,s->policy,s->result,decision,s->drop_flags,(unsigned long long)s->mask);
-+ printf("B5qNECP: sample=%u application_uuid=%s id=%u hit=%u\n",s->sequence,app,s->ids[0],s->ids[0]!=0);
-+ printf("B5qNECP: sample=%u real_application_uuid=%s id=%u hit=%u\n",s->sequence,real,s->ids[1],s->ids[1]!=0);
-+ printf("B5qNECP: sample=%u responsible_application_uuid=%s id=%u hit=%u\n",s->sequence,owner,s->ids[2],s->ids[2]!=0);
++ printf("B5qNECP: sample=%u/64 pid=%d platform=%d/%d policy=%u result=%u decision=%s drop=%x mask=%llx "
++  "application_uuid=%s id=%u hit=%u real_application_uuid=%s id=%u hit=%u responsible_application_uuid=%s id=%u hit=%u\n",
++  s->sequence,s->pid,s->platform,s->info_platform,s->policy,s->result,decision,s->drop_flags,(unsigned long long)s->mask,
++  app,s->ids[0],s->ids[0]!=0,real,s->ids[1],s->ids[1]!=0,owner,s->ids[2],s->ids[2]!=0);
 +}
 +
  int
  necp_application_find_policy_match_internal(proc_t proc,
      u_int8_t * __sized_by(parameters_size)parameters,
-@@ -7961,6 +8029,7 @@
+@@ -7961,6 +8028,7 @@
  
  	struct necp_kernel_socket_policy *matched_policy = NULL;
  	struct necp_socket_info info = {};
@@ -85,7 +84,7 @@ Read-only bounded Safari/WebKit local-policy UUID evidence; no policy changes.
  	necp_kernel_policy_filter filter_control_unit = 0;
  
  	u_int64_t extended_client_flags = 0;
-@@ -9043,8 +9112,11 @@
+@@ -9043,8 +9111,11 @@
  	}
  
  done:
