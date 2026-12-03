@@ -1171,6 +1171,8 @@ void captureHostFailures(unsigned source){
                         uint32_t(input.control[0]),uint32_t(input.control[0]>>32),uint32_t(input.control[1]),uint32_t(input.control[1]>>32),
                         uint32_t(input.slot[0]),uint32_t(input.slot[0]>>32),uint32_t(input.slot[1]),uint32_t(input.slot[1]>>32),
                         uint32_t(input.ep0[0]),uint32_t(input.ep0[0]>>32),uint32_t(input.ep0[1]),uint32_t(input.ep0[1]>>32));
+                    if(input.type==11)IOLog("qcom-dwc3: host-address-control slot=%u control=%08x bsr=%u cc=%u\n",
+                        event.slot,input.commandControl,!!(input.commandControl&(1u<<9)),event.completion);
                 }
             }
         }
@@ -1207,6 +1209,11 @@ void captureHostFailures(unsigned source){
         IOLog("qcom-dwc3: host-failure-tt child=%u ttHub=%u ctx=%llx read=%u slotdw=%08x:%08x:%08x:%08x GFLADJ=%08x\n",
             event.slot,fault.ttHub,fault.hubContext,fault.hubRead,uint32_t(fault.hubSlot[0]),uint32_t(fault.hubSlot[0]>>32),
             uint32_t(fault.hubSlot[1]),uint32_t(fault.hubSlot[1]>>32),gGlobals.va?gGlobals.va[0x630/4]:0u);
+        if(fault.contextRead&&fault.hubRead){
+            const B5qUsbHostEvent::SlotFields child(fault.slot),hub(fault.hubSlot);
+            IOLog("qcom-dwc3: host-tt-decoded child=%u speed=%u addr=%u state=%u ttHub=%u ttPort=%u hub=%u mtt=%u entries=%u thinkTime=%u\n",
+                event.slot,child.speed,child.address,child.state,child.ttHub,child.ttPort,hub.hub,hub.mtt,hub.entries,hub.thinkTime);
+        }
     };
     B5qUsbHostEvent::pending(ir.erst&~63ULL,ir.erstsz,ir.erdp,16,read,observe);
     B5qUsbHostEvent::latest(ir.erst&~63ULL,ir.erstsz,ir.erdp,16,read,observe);

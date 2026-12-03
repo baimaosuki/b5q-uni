@@ -229,11 +229,11 @@ void failOutstanding(Session *s,int32_t error){
     # 26C5035r IOSurfaceClientLookupFromMachPort returns the same0xc68
     # layout as selector4. base==-1 is a client-cache hit, not an empty
     # surface; Apple's client resolves it from its own cached object.
-    lease=r'''// One successful lookup on an otherwise empty client owns one handle.
-// Selector1 releases its mapped IOSurfaceClient before clientClose. Cache,
-// reply and actual Iris mappings share this lease until the last DMA owner ends.
+    lease=r'''// A successful lookup belongs to this otherwise empty client's handle table.
+// 26C5035r release_surface(1) searches its separate created-surface array.
+// clientClose + final release tears down lookup mappings; the lease follows DMA.
 class B5qLookupLease {
-    struct State { IOUserClient *client; uint32_t id,refs; void (*releaseHandle)(IOUserClient *,uint32_t); };
+    struct State { IOUserClient *client; uint32_t refs; };
     State *state=nullptr;
 public:
     B5qLookupLease()=default;
@@ -247,12 +247,11 @@ public:
     // Transfer ownership under a state lock without invoking IOKit teardown.
     void swap(B5qLookupLease &other){State *old=state;state=other.state;other.state=old;}
     void reset(){State *old=state;state=nullptr;if(old&&__atomic_sub_fetch(&old->refs,1,__ATOMIC_ACQ_REL)==0){
-        old->releaseHandle(old->client,old->id);
         old->client->clientClose();OSSafeReleaseNULL(old->client);delete old;
     }}
     IOUserClient *client()const{return state?state->client:nullptr;}
-    bool adopt(IOUserClient *client,uint32_t id,void (*releaseHandle)(IOUserClient *,uint32_t)){
-        reset();if(!client||!id||!releaseHandle)return false;state=new State{client,id,1,releaseHandle};return state!=nullptr;
+    bool adopt(IOUserClient *client){
+        reset();if(!client)return false;state=new State{client,1};return state!=nullptr;
     }
     explicit operator bool()const{return state!=nullptr;}
     uint32_t borrowers()const{return state?__atomic_load_n(&state->refs,__ATOMIC_ACQUIRE):0;}
@@ -260,13 +259,6 @@ public:
 '''
     (out/'B5qVideoLookupLease.h').write_text('#pragma once\n#include <IOKit/IOMemoryDescriptor.h>\n#include "B5qIrisUserClient.h"\n'+lease+'\nint b5q_iris_media_qbuf(unsigned,uint32_t,void *,IOMemoryDescriptor *,const B5qLookupLease &);\n')
     host=replace(host,'#include "B5qIrisUserClient.h"','#include "B5qIrisUserClient.h"\n#include "B5qVideoLookupLease.h"','global shared lease API')
-    release=r'''void b5qSurfaceRelease(IOUserClient *client,uint32_t id){
-    const uint64_t input=id;const IOReturn status=surfaceMethod(client,1,&input,1,nullptr,0,nullptr,0);
-    if(status){static uint32_t failures;const auto n=__atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
-        if(n<=4||!(n%1024))IOLog("B5qVideo: surface-release selector=1 id=%u status=%x failures=%u\n",id,status,n);}
-}
-'''
-    host=replace(host,'bool lookupSurface(IOUserClient *client,',release+'\nbool lookupSurface(IOUserClient *client,','verified selector1 owns the successful lookup reference')
     host=replace(host,'struct SurfaceView {','struct SurfaceView {\n    B5qLookupLease lookupLease;uint8_t poolUuid[16]={};','lookup lifetime')
     media=replace(media,'#include "IrisMedia.h"','#include "IrisMedia.h"\n#include "B5qVideoLookupLease.h"','shared media lease')
     media=replace(media,'struct Slot {','struct Slot {\n    B5qLookupLease lookupLease;','lease follows actual VPU mapping')
@@ -299,9 +291,9 @@ public:
     // base==-1 is an existing-handle marker, not a new lookup reference.
     // A newly opened client must return the full 0xc68-byte layout.
     const bool acquired=status==kIOReturnSuccess&&replyBase!=UINT64_MAX&&acquiredId;
-    const bool leased=acquired&&view.lookupLease.adopt(client,acquiredId,b5qSurfaceRelease);
+    const bool leased=acquired&&view.lookupLease.adopt(client);
     bool good=leased;
-    if(acquired&&!leased){const uint64_t input=acquiredId;surfaceMethod(client,1,&input,1,nullptr,0,nullptr,0);}''','successful lookup owns a balanced selector1 reference')
+''','successful lookup belongs to a client closed after its final DMA owner')
     host=replace(host,'    IOFree(result, LockResultBytes);',
         '    if(!good)view.lookupLease.reset();\n    if(!leased){client->clientClose();client->release();}\n    IOFree(result, LockResultBytes);','failed surface lookup closes temporary lease')
     host=replace(host,'struct Mapped {','struct Mapped {\n    B5qLookupLease lookupLease;','mapped surface lease ownership')
@@ -490,20 +482,15 @@ IOUserClient *b5qSurfaceClient(Session *s,const SurfaceView &view){
 }
 bool b5qSurfaceEnd(IOUserClient *,uint32_t);
 bool b5qSurfaceBegin(IOUserClient *client,uint32_t id,IOReturn *error=nullptr){
-    uint64_t input=id,users=0;
     auto refuse=[&](const char *step,unsigned selector,IOReturn status){
         if(error)*error=status;
         static uint32_t failures;const unsigned n=__atomic_add_fetch(&failures,1,__ATOMIC_RELAXED);
-        if(n<=8||!(n%1024))IOLog("B5qVideo: surface-write-failed step=%s selector=%u status=%x users=%llu id=%u failures=%u\n",step,selector,status,users,id,n);
+        if(n<=8||!(n%1024))IOLog("B5qVideo: surface-write-failed step=%s selector=%u status=%x id=%u failures=%u\n",step,selector,status,id,n);
         return false;
     };
     if(!client||!id)return refuse("client",2,kIOReturnBadArgument);
-    const IOReturn counted=surfaceMethod(client,16,&input,1,&users,1,nullptr,0);
-    if(counted!=kIOReturnSuccess)return refuse("use-count",16,counted);
-    // CoreVideo marks a pool buffer in use when it lends it to Dbuf.
-    // Its own producer hold (and VT's transfer hold) are legitimate here.
-    // Ownership comes from Dbuf, not an invented global-use-count==0 rule.
-    // CoreVideo's pool eligibility and Metal's per-CB uses exclude consumers.
+    // Dbuf ownership and CoreVideo/Metal use counts protect consumers.
+    // Restricted WebKit clients reject selector16; write lock2 is permitted.
     uint32_t lockData[3]={id,0,0}; // verified {id,options,pad}; writer options=0
     void *result=IOMallocZero(LockResultBytes);if(!result)return refuse("result",2,kIOReturnNoMemory);
     IOExternalMethodArguments args={};args.version=kIOExternalMethodArgumentsCurrentVersion;args.selector=2;
@@ -516,7 +503,7 @@ bool b5qSurfaceBegin(IOUserClient *client,uint32_t id,IOReturn *error=nullptr){
     if(status!=kIOReturnSuccess)return refuse("lock",2,status);
     if(error)*error=kIOReturnSuccess;
     static uint32_t accepted;const unsigned n=__atomic_add_fetch(&accepted,1,__ATOMIC_RELAXED);
-    if(n<=3)IOLog("B5qVideo: surface-write-begin selector=2 status=0 users=%llu id=%u\n",users,id);
+    if(n<=3)IOLog("B5qVideo: surface-write-begin selector=2 status=0 id=%u\n",id);
     return true;
 }
 bool b5qSurfaceEnd(IOUserClient *client,uint32_t id){

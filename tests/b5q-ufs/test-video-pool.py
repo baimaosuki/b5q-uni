@@ -63,10 +63,9 @@ int main(){
 run_code(code)
 
 # Real generated lookup + release + LRU under a strict client-handle model.
-# Success owns a mapped handle; selector1, not merely closing a Python/C++
-# lease, must remove it. No guest-owned reference may ever be released.
+# Lookup handles live in client+0x108; selector1 searches a different array.
+# Last client destruction must remove every mapping, including restricted clients. No guest-owned reference may ever be released.
 lookup=function(source,'bool lookupSurface(')
-release_handle=function(source,'void b5qSurfaceRelease(')
 cache=function(source,'void b5qRememberSurface(')
 forget=function(source,'void forgetSurfaces(')
 view=lease+source[source.index('struct SurfaceView {'):source.index('constexpr uint32_t LockResultBytes')]
@@ -80,14 +79,15 @@ run_code(r"""
 #include "VtWire.h"
 using namespace vtwire;
 static unsigned opened,closed,lookups,releases,refs,maps,ports,portId,mode;
+static bool restricted;static unsigned forbiddenCalls;
 struct Gate{bool held=false;unsigned locks=0;}surfaceGate,replyGate;
 void IOLockLock(Gate *g){assert(!g->held);g->held=true;g->locks++;}
 void IOLockUnlock(Gate *g){assert(g->held);g->held=false;}
 void unlocked(){assert(!surfaceGate.held&&!replyGate.held);}
 struct IOUserClient{
  unsigned id=0;bool done=false,owned=false;
- void clientClose(){unlocked();assert(owned&&!done&&!id);done=true;closed++;}
- void release(){assert(owned&&done);delete this;}
+ void clientClose(){unlocked();assert(owned&&!done);done=true;closed++;}
+ void release(){unlocked();assert(owned&&done);if(id){assert(refs&&maps);refs--;maps--;releases++;}delete this;}
 };
 struct OSString{const char *getCStringNoCopy(){return "guest";}};
 #define OSDynamicCast(type,value) static_cast<type*>(nullptr)
@@ -106,7 +106,8 @@ int surfaceMethod(IOUserClient *client,unsigned selector,const uint64_t *input,u
  assert(client&&!client->done&&count==1+(selector==SurfaceCreatePort));
  if(selector==SurfaceCreatePort){assert(!client->owned&&outCount==1&&!result&&!bytes);*out=99;portId=*input;ports++;return 0;}
  assert(client->owned);
- if(selector==1){unlocked();assert(!out&&!outCount&&!result&&!bytes&&client->id==*input&&refs&&maps);client->id=0;refs--;maps--;releases++;return 0;}
+ if(selector==1){forbiddenCalls++;return int(0xe00002c2u);} // Separate created-surface array is empty.
+ if(restricted&&(selector==4||selector==16)){forbiddenCalls++;return int(0xe00002e2u);}
  assert(!client->id&&bytes==0xc68&&!outCount);
  const unsigned id=selector==SurfaceLookupFromPort?portId:*input;
  assert(selector==SurfaceLookup||selector==SurfaceLookupFromPort);
@@ -118,7 +119,6 @@ int surfaceMethod(IOUserClient *client,unsigned selector,const uint64_t *input,u
  u64(0,0x40000000);u64(0x20,16384);u32(0x18,id);u32(0x48,0x34323076);u32(0x58,mode==1?0:2);
  for(unsigned plane=0;plane<2;plane++){unsigned at=0x88+plane*0x98;u64(at,128);u64(at+8,plane?32:64);u64(at+0x18,plane?8192:0);u64(at+0x20,128);}return 0;
 }
-RELEASE_HANDLE
 VIEW
 LOOKUP
 struct Client{};
@@ -132,13 +132,22 @@ CACHE
 FORGET
 int main(){
  IOUserClient caller{},holder{};SurfaceView v;
+ restricted=true;
+ uint64_t input=7,out=0;uint8_t reply[0xc68]{};
+ // Prove the mock enforces the actual restricted table before production runs.
+ auto *probe=openSurfaceClient(nullptr);
+ assert(surfaceMethod(probe,4,&input,1,nullptr,0,reply,sizeof reply)==int(0xe00002e2u));
+ assert(surfaceMethod(probe,16,&input,1,&out,1,nullptr,0)==int(0xe00002e2u));
+ assert(surfaceMethod(probe,1,&input,1,nullptr,0,nullptr,0)==int(0xe00002c2u));
+ probe->clientClose();probe->release();forbiddenCalls=0;
  assert(lookupSurface(&caller,7,v,&holder)&&v.id==7&&v.planes==2&&v.lookupLease&&ports==0&&refs==1);
  assert(v.plane[1].offset==8192&&v.plane[0].bytesPerRow==128);v={};assert(refs==0&&maps==0&&lookups==releases);
  for(mode=1;mode<=3;mode++){assert(!lookupSurface(&caller,8,v,&holder)&&!v.lookupLease);assert(!refs&&!maps&&!ports&&lookups==releases&&opened==closed);}
  mode=0;
+ for(bool sandbox:{false,true}){restricted=sandbox;
  {Session session;B5qLookupLease dma[6];
   for(unsigned id=1;id<=10000;id++){
-   SurfaceView value;assert(lookupSurface(&caller,id,value));memcpy(value.poolUuid,&id,4);
+   SurfaceView value;assert(lookupSurface(&caller,id,value,sandbox?&holder:nullptr));memcpy(value.poolUuid,&id,4);
    B5qLookupLease retired;IOLockLock(session.surfaceLock);
    b5qRememberSurface(&session,id,value,retired);IOLockUnlock(session.surfaceLock);retired.reset();
    if(id<=6)dma[id-1]=value.lookupLease;
@@ -156,15 +165,16 @@ int main(){
   forgetSurfaces(&session,uuid,1);assert(refs==before&&!session.replyHasSurface&&!session.replySurface.lookupLease);
   assert(surfaceGate.locks==surfaceLocks+1&&replyGate.locks==replyLocks+1);
   borrowed.reset();assert(refs==before-1);
-  SurfaceView hole;assert(lookupSurface(&caller,10001,hole));B5qLookupLease retired;
+  SurfaceView hole;assert(lookupSurface(&caller,10001,hole,sandbox?&holder:nullptr));B5qLookupLease retired;
   IOLockLock(session.surfaceLock);b5qRememberSurface(&session,10001,hole,retired);IOLockUnlock(session.surfaceLock);
   assert(!retired&&session.knownCount==oldCount&&session.known[at].id==10001&&session.knownReplaced==replacements);hole={};
   for(auto &entry:session.known)entry={};for(auto &owner:dma)owner.reset();
  }
- assert(!refs&&!maps&&!ports&&lookups==releases&&opened==closed&&!caller.done&&!holder.done);
- puts("PASS actual lookup4/22 + selector1 + known-cache:10000 churn, bounded mappings/references, Dfub releases cache only, DMA owners delay release, separate reply gate,hole reuse,unlocked selector1/clientClose,zero leaks and no guest release");
+ }
+ assert(!forbiddenCalls&&!refs&&!maps&&!ports&&lookups==releases&&opened==closed&&!caller.done&&!holder.done);
+ puts("PASS actual restricted22/unrestricted4 + client destruction + known-cache:10000 churn each, bounded mappings/references, Dfub releases cache only, DMA owners delay release, separate reply gate,hole reuse,unlocked clientClose/final-release,zero leaks and no guest release");
 }
-""".replace('RELEASE_HANDLE',release_handle).replace('VIEW',view).replace('LOOKUP',lookup).replace('CACHE',cache).replace('FORGET',forget))
+""".replace('VIEW',view).replace('LOOKUP',lookup).replace('CACHE',cache).replace('FORGET',forget))
 
 # Actual production cache/lease code: repeated surfaces beyond48, mapped
 # entries, borrowed replies, full-cache non-cached fallback and final close.
@@ -177,7 +187,6 @@ run_code(r'''
 static unsigned opened,closed;
 struct IOUserClient {bool done=false;IOUserClient(){opened++;}void clientClose(){assert(!done);done=true;closed++;}void release(){assert(done);delete this;}};
 #define OSSafeReleaseNULL(p) do{if(p){(p)->release();p=nullptr;}}while(0)
-void releaseFixtureHandle(IOUserClient*,uint32_t){}
 LEASE
 struct SurfaceView {B5qLookupLease lookupLease;};
 struct Mapped {uint32_t mappedSurface=0;};
@@ -188,7 +197,7 @@ struct Session {
 };
 template<class...T>void IOLog(const char*,T...){}
 CACHE
-static void insert(Session &s,unsigned id){SurfaceView v;B5qLookupLease retired;assert(v.lookupLease.adopt(new IOUserClient,7,releaseFixtureHandle));b5qRememberSurface(&s,id,v,retired);}
+static void insert(Session &s,unsigned id){SurfaceView v;B5qLookupLease retired;assert(v.lookupLease.adopt(new IOUserClient));b5qRememberSurface(&s,id,v,retired);}
 int main(){
  {
   Session s;
@@ -225,7 +234,6 @@ run_code(r'''
 static unsigned closed,released,completed,unmapCalls;static int error;
 struct IOUserClient {void clientClose(){closed++;}void release(){delete this;}};
 #define OSSafeReleaseNULL(p) do{if(p){(p)->release();p=nullptr;}}while(0)
-void releaseFixtureHandle(IOUserClient*,uint32_t){}
 LEASE
 struct Memory {void complete(int){completed++;}void release(){released++;}};
 struct QcomIrisBuffer {Memory *memory=nullptr;uint32_t iova=4096;uint64_t bytes=4096;};
@@ -237,7 +245,7 @@ UNMAP
 int main(){
  for(int failure:{0,-12,-5}){
   const unsigned before=closed,wasReleased=released,wasCompleted=completed;
-  Memory memory;Slot slot;B5qLookupLease cache;assert(cache.adopt(new IOUserClient,7,releaseFixtureHandle));
+  Memory memory;Slot slot;B5qLookupLease cache;assert(cache.adopt(new IOUserClient));
   slot.lookupLease=cache;slot.mapped=true;slot.map.memory=&memory;cache.reset();
   error=failure;unmapSlot(slot);
   if(failure){assert(closed==before&&released==wasReleased&&completed==wasCompleted&&slot.lookupLease&&slot.map.memory);error=0;unmapSlot(slot);}
@@ -258,7 +266,6 @@ run_code(r'''
 static unsigned closed;
 struct IOUserClient {void clientClose(){closed++;}void release(){delete this;}};
 #define OSSafeReleaseNULL(p) do{if(p){(p)->release();p=nullptr;}}while(0)
-void releaseFixtureHandle(IOUserClient*,uint32_t){}
 LEASE
 struct Slot {B5qLookupLease lookupLease;};
 struct Media {bool used=false;uint32_t id=0;Slot in[36],out[32];uint8_t scratch[13000]{};}gTable[2];
@@ -267,8 +274,8 @@ bool iris_media_is_up(unsigned d){return d==0;}void *lock(){return nullptr;}
 void IOLockLock(void*){}void IOLockUnlock(void*){}
 OPEN
 int main(){
- assert(gTable[0].in[0].lookupLease.adopt(new IOUserClient,7,releaseFixtureHandle));
- assert(gTable[0].out[0].lookupLease.adopt(new IOUserClient,7,releaseFixtureHandle));
+ assert(gTable[0].in[0].lookupLease.adopt(new IOUserClient));
+ assert(gTable[0].out[0].lookupLease.adopt(new IOUserClient));
  uint32_t id=0;assert(iris_media_open(0,&id)==0&&id==1&&closed==2);
  assert(!gTable[0].in[0].lookupLease&&!gTable[0].out[0].lookupLease);
  assert(iris_media_open(0,&id)==0&&id==2);assert(iris_media_open(0,&id)==Ebusy);
@@ -332,7 +339,7 @@ int main(){Client c;Session s;Header h;h.type=cc("dcan");h.request=91;
  puts("PASS production VT format queries: native ,can reply and request ID,exact live configuration accepted,changed/missing rejected,empty optional capabilities");}
 '''.replace('DECODABLE',decodable).replace('QUERY',format_query))
 
-# Actual 26C5035r writer ABI. CoreVideo/VT can legally hold users>=1.
+# Actual 26C5035r writer ABI: no global use-count query is permitted here.
 # The binary increments seed at lock, and unlock returns that same seed.
 begin=function(source,'bool b5qSurfaceBegin(')
 end=function(source,'bool b5qSurfaceEnd(IOUserClient *client')
@@ -352,7 +359,7 @@ struct IOExternalMethodArguments {
 };
 using IOExternalMethodArgumentsOpaque=IOExternalMethodArguments;
 struct IOUserClient{};
-static unsigned users,seed,locks,unlocks;static bool held,rejectLock,rejectCount;
+static unsigned seed,locks,unlocks;static bool held,rejectLock;
 std::vector<std::string> logs;
 struct IOUserClient2022:IOUserClient{
  int externalMethod(unsigned selector,IOExternalMethodArguments *a){
@@ -366,26 +373,22 @@ struct IOUserClient2022:IOUserClient{
 #define OSDynamicCast(type,p) static_cast<type*>(p)
 void *IOMallocZero(unsigned n){return calloc(1,n);}void IOFree(void *p,unsigned){free(p);}
 int b5q_iris_call_external(IOUserClient*,unsigned,IOExternalMethodArguments*){assert(false);return -1;}
-int surfaceMethod(IOUserClient*,unsigned selector,const uint64_t *input,unsigned count,uint64_t *out,unsigned outCount,void*,unsigned){assert(selector==16&&count==1&&outCount==1&&*input==7);*out=users;return rejectCount?-43:0;}
+[[maybe_unused]] int surfaceMethod(IOUserClient*,unsigned,const uint64_t*,unsigned,uint64_t*,unsigned,void*,unsigned){assert(false&&"writer must never call restricted selector16");return int(0xe00002e2u);}
 void IOLog(const char *format,...){char text[512];va_list args;va_start(args,format);vsnprintf(text,sizeof text,format,args);va_end(args);logs.emplace_back(text);}
 bool b5qSurfaceEnd(IOUserClient *,uint32_t);
 BEGIN
 END
 int main(){IOUserClient2022 c;IOReturn error=-1;
- for(unsigned use:{0u,1u,2u,8u}){
-  users=use;
-  for(unsigned frame=0;frame<2;frame++){
+ for(unsigned frame=0;frame<8;frame++){
    const unsigned before=seed;assert(b5qSurfaceBegin(&c,7,&error)&&error==0&&held&&seed==before+1);
    assert(b5qSurfaceEnd(&c,7)&&!held&&seed==before+1);
-  }
  }
  assert(locks==unlocks&&seed==8);
  rejectLock=true;assert(!b5qSurfaceBegin(&c,7,&error)&&error==-42&&!held);rejectLock=false;
- rejectCount=true;assert(!b5qSurfaceBegin(&c,7,&error)&&error==-43&&!held);rejectCount=false;
- bool lockLog=false,countLog=false;
- for(const auto &line:logs){lockLog|=line.find("step=lock selector=2 status=ffffffd6 users=8 id=7")!=std::string::npos;countLog|=line.find("step=use-count selector=16 status=ffffffd5 users=8 id=7")!=std::string::npos;}
- assert(lockLog&&countLog);
- puts("PASS production writer ABI:users0/1/2/8 accepted, seed advances once per write lock, unlock publishes it, precise bounded failure diagnostics");
+ bool lockLog=false;
+ for(const auto &line:logs){lockLog|=line.find("step=lock selector=2 status=ffffffd6 id=7")!=std::string::npos;}
+ assert(lockLog);
+ puts("PASS production writer ABI:no forbidden use-count query, seed advances once per write lock, unlock publishes it, precise bounded failure diagnostics");
 }
 """.replace('BEGIN',begin).replace('END',end))
 
@@ -450,14 +453,37 @@ run_code(r'''
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 #include "VtWire.h"
 using namespace vtwire;
 using IOReturn=int;
+constexpr int kIOExternalMethodArgumentsCurrentVersion=2,LockResultBytes=0xc68,kIOReturnBadArgument=-2;
 constexpr int kIOReturnSuccess=0,kIOReturnNoMemory=-12,kIODirectionInOut=1,kIOMapAnywhere=1,kIOMemoryIncoherentIOFlush=1;
 static bool held,flushed,rejectBegin,rejectEnd;static unsigned seed,delivered,dbufs,dfubs,closes,completed;static int lastError;
 void *kernel_task=nullptr;
-struct IOUserClient{void release(){closes++;}}client;
+struct IOExternalMethodArguments{
+ uint32_t version=0,selector=0;const void *structureInput=nullptr;uint32_t structureInputSize=0;
+ void *structureOutput=nullptr;uint32_t structureOutputSize=0;
+};
+using IOExternalMethodArgumentsOpaque=IOExternalMethodArguments;
+static bool restrictedClient;
+struct IOUserClient{
+ void release(){closes++;}
+ int externalMethod(unsigned selector,IOExternalMethodArguments *a){
+  if(restrictedClient&&(selector==4||selector==16))return int(0xe00002e2u);
+  assert((selector==2||selector==3)&&a->selector==selector&&a->version==2&&a->structureInputSize==12);
+  const auto *input=static_cast<const uint32_t*>(a->structureInput);assert(input[0]==7&&!input[1]&&!input[2]);
+  if(selector==2){assert(a->structureOutputSize==0xc68&&!held);if(rejectBegin)return -42;held=true;flushed=false;seed++;return 0;}
+  assert(held&&flushed&&a->structureOutputSize==4);if(rejectEnd)return -43;held=false;*static_cast<uint32_t*>(a->structureOutput)=seed;return 0;
+ }
+}client;
+using IOUserClient2022=IOUserClient;
+#define OSDynamicCast(type,p) static_cast<type*>(p)
+void *IOMallocZero(unsigned n){return calloc(1,n);}void IOFree(void *p,unsigned){free(p);}
+int b5q_iris_call_external(IOUserClient *c,unsigned selector,IOExternalMethodArguments *a){return c->externalMethod(selector,a);}
+void IOLog(const char*,...){}
+
 struct IOMemoryMap{uint8_t *bytes;uintptr_t getVirtualAddress(){return uintptr_t(bytes);}void release(){delete this;}};
 struct IOMemoryDescriptor{
  uint8_t *bytes=nullptr;unsigned length=0;
@@ -487,10 +513,9 @@ bool syncFrame(Session*,int64_t){return false;}
 void failed(unsigned stage,int error){assert(stage==60||stage==61||stage==31);lastError=error;}
 void handOverDropped(Session*,int64_t){assert(false);}
 IOUserClient *b5qSurfaceClient(Session*,const SurfaceView&){return &client;}
-bool b5qSurfaceBegin(IOUserClient*,uint32_t,IOReturn *error){
- assert(!held);if(rejectBegin){*error=-42;return false;}*error=0;held=true;flushed=false;seed++;return true;
-}
-bool b5qSurfaceEnd(IOUserClient*,uint32_t){assert(held&&flushed);if(rejectEnd)return false;held=false;return true;}
+bool b5qSurfaceEnd(IOUserClient *,uint32_t);
+REAL_BEGIN
+REAL_END
 bool hostRequest(Session*,const Writer &w,const uint8_t *message,uint64_t){Header h;assert(header(message,w.size(),h)&&h.type==cc("Dbuf"));dbufs++;return true;}
 void forgetSurfaces(Session*,const uint8_t (*)[16],unsigned n){dfubs+=n;}
 bool sendDemt(Session*,const Writer &w,const uint8_t *message,uint64_t,int64_t,bool){
@@ -499,12 +524,13 @@ bool sendDemt(Session*,const Writer &w,const uint8_t *message,uint64_t,int64_t,b
 }
 COPY
 EMIT
-int main(){
+int main(){for(bool sandbox:{false,true}){
+ restrictedClient=sandbox;held=flushed=rejectBegin=rejectEnd=false;seed=delivered=dbufs=dfubs=closes=completed=0;
  uint8_t input[12]={1,2,3,4,5,6,7,8,9,10,11,12},output[12]{};
  Session s;s.replySurface.base=uint64_t(output);s.capture[0].bytes=input;
  IOMemoryDescriptor memory{input,12};s.capture[0].memory=&memory;
  for(unsigned frame=0;frame<2;frame++){
-  IOReturn error=0;assert(b5qSurfaceBegin(&client,7,&error));s.capture[0].writeClient=&client;
+  IOReturn error=0;assert(b5qSurfaceBegin(&client,7,&error));s.capture[0].writeClient=&client;s.capture[0].surfaceId=7;
   assert(emitFrame(&s,0,1,12)&&!held&&!s.capture[0].writeClient&&!s.allocationError);
  }
  assert(delivered==2&&seed==2&&closes==2&&!dbufs&&!dfubs);
@@ -517,12 +543,13 @@ int main(){
  rejectBegin=true;assert(!emitFrame(&s,0,1,12)&&s.allocationError==-12904&&lastError==-42);
  assert(delivered==4&&dbufs==3&&dfubs==1&&!held);rejectBegin=false;
  s.direct=true;s.allocationError=0;IOReturn error=0;assert(b5qSurfaceBegin(&client,7,&error));
- s.capture[0].writeClient=&client;rejectEnd=true;
+ s.capture[0].writeClient=&client;s.capture[0].surfaceId=7;rejectEnd=true;
  assert(emitFrame(&s,0,1,12)&&s.allocationError==-12904&&held&&s.capture[0].writeClient==&client);
  assert(delivered==4&&dfubs==1);rejectEnd=false;assert(b5qSurfaceEnd(&client,7));
- puts("PASS actual direct/copy frame delivery:pixel copy/cache flush/unlock before Demt,seed per frame,no stale delivery on error,failed direct writer retained for teardown ASanUBSan");
+ }
+ puts("PASS actual restricted/unrestricted direct/copy frame delivery:pixel copy/cache flush/unlock before Demt,seed per frame,no stale delivery on error,actual selector2/3,seed per reused surface,failed direct writer retained for teardown ASanUBSan");
 }
-'''.replace('COPY',copy_frame).replace('EMIT',emit_frame))
+'''.replace('REAL_BEGIN',begin).replace('REAL_END',end).replace('COPY',copy_frame).replace('EMIT',emit_frame))
 
 # Run the exact worker's post-emit branch: on publish failure it must leave
 # this frame outstanding for failOutstanding, instead of forgetting it first.
@@ -576,10 +603,9 @@ void IOLockLock(Gate *g){assert(!(held&g->bit));g->mutex.lock();held|=g->bit;}
 void IOLockUnlock(Gate *g){assert(held&g->bit);held&=~g->bit;g->mutex.unlock();}
 std::atomic<unsigned> opened{},closed{},released{};
 struct IOUserClient{
- IOUserClient(){opened++;}void clientClose(){assert(!held);closed++;}void release(){assert(!held);delete this;}
+ IOUserClient(){opened++;}void clientClose(){assert(!held);closed++;}void release(){assert(!held);released++;delete this;}
 };
 #define OSSafeReleaseNULL(p) do{if(p){(p)->release();p=nullptr;}}while(0)
-void releaseHandle(IOUserClient*,uint32_t){assert(!held);released++;}
 LEASE
 struct SurfaceView{B5qLookupLease lookupLease;uint8_t poolUuid[16]{};};
 struct ReplyFlag{bool value=false;operator bool()const{assert(held&1);return value;}void operator=(bool v){assert(held&1);value=v;}};
@@ -601,7 +627,7 @@ void failed(unsigned,int){}
 HOST
 FORGET
 CLEAR
-SurfaceView makeView(unsigned id){SurfaceView v;assert(v.lookupLease.adopt(new IOUserClient,id,releaseHandle));memcpy(v.poolUuid,&id,4);return v;}
+SurfaceView makeView(unsigned id){SurfaceView v;assert(v.lookupLease.adopt(new IOUserClient));memcpy(v.poolUuid,&id,4);return v;}
 void receive(Session *s,const SurfaceView &incoming,bool surface){
  B5qLookupLease retiredReply;SurfaceView view=incoming;
  Header h{};h.request=1;int error=0;struct{const uint8_t *value;}uuid{view.poolUuid};
@@ -627,7 +653,7 @@ int main(){
  s.surfaces=new IOUserClient;b5qClearSurfaces(&s);
  assert(!s.knownCount&&!s.surfaces&&!s.replySurface.lookupLease&&!held);
  for(auto &e:s.known)assert(!e.id&&!e.view.lookupLease);for(auto &f:s.frames)assert(!f.view.lookupLease);
- assert(opened==closed&&released+1==closed);
- puts("PASS production hostRequest/reply/Dfub/session cleanup:1000 concurrent replacements and returns,reply gate enforced,all selector1/clientClose outside session/client-list gates,zero leaks ASanUBSan");
+ assert(opened==closed&&released==closed);
+ puts("PASS production hostRequest/reply/Dfub/session cleanup:1000 concurrent replacements and returns,reply gate enforced,all clientClose/final-release outside session/client-list gates,zero leaks ASanUBSan");
 }
 '''.replace('LEASE',lease).replace('HOST',host_request).replace('FORGET',forget).replace('CLEAR',clear_surfaces).replace('REPLY',reply_update))

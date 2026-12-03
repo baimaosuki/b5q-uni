@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the real serialized board port poll with cached Samsung mailbox events."""
 from pathlib import Path
-import subprocess,tempfile
+import os,subprocess,sys,tempfile
 R=Path(__file__).resolve().parents[2]
 source=(R/'UniXNU-b5q/package/B5qUsbBoard.cpp').read_text()
 def function(name):
@@ -19,6 +19,7 @@ h=r'''
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <array>
 #include <map>
 #include <vector>
@@ -26,6 +27,7 @@ h=r'''
 #include "B5qDpPdic.h"
 #include "B5qDpPort.h"
 using namespace B5qDp;
+uint64_t dpAttachedAt=0,dpQuietAt=0;bool otgOn=false;
 uint64_t nowMs;uint64_t dpNow(){return nowMs;}
 bool locked,openOk=true,sampleOk=true,interruptOk=true;
 B5qMax77705::Cable cableSample;
@@ -43,7 +45,8 @@ struct Max {
 }maxInstance,*maxim=&maxInstance;
 bool openMaxim(){return openOk;}void IOLockLock(int*){assert(!locked);locked=true;}
 void IOLockUnlock(int*){assert(locked);locked=false;}
-template<class... A>void IOLog(const char *,A...){}
+unsigned waitLogs=0;
+template<class... A>void IOLog(const char *fmt,A...){if(strstr(fmt,"pdic-wait-hpd"))waitLogs++;}
 struct PdicIo{};
 unsigned enables,disables,gets;bool boxFail=false;
 std::map<unsigned,std::array<uint8_t,33>> replies;
@@ -64,8 +67,11 @@ std::array<uint8_t,33> packet(unsigned id,uint32_t vdo=0,unsigned count=3){
 }
 '''
 test=r'''
+void tracePort(const B5qDpPortState &p){
+ printf("PORT %u %u %u %d %u %u\n",p.attached,p.configured,p.hpd,p.reverse,p.lanes,p.generation);
+}
 void reset(bool powered=true){
- dpAlt={};dpStarted=dpFailed=false;dpCable=dpPending=0;dpDeadline=nowMs=dpRetryAt=dpStatusAt=0;dpStartAttempts=dpStatusAttempts=0;
+ dpAttachedAt=dpQuietAt=0;dpAlt={};dpStarted=dpFailed=false;dpCable=dpPending=0;dpDeadline=nowMs=dpRetryAt=dpStatusAt=0;dpStartAttempts=dpStatusAttempts=0;
  dpDeferSignature=~0u;dpIrqBits=0;
  locked=false;sampleOk=interruptOk=openOk=true;boxFail=false;enables=disables=gets=0;pdInterrupt=vdmInterrupt=0;requests.clear();positions.clear();
  cableSample={};cableSample.cc0=0x40|(powered?1:2);cableSample.pd=128;cableSample.bc=0x80;cableSample.valid=true;
@@ -112,6 +118,25 @@ int main(){unsigned cases=0;B5qDpPortState out{};
  assert(requests.size()==requestsAfterSix&&enables==1&&!disables);
  assert(b5q_dp_port_poll(&out)&&out.hpd&&!out.hpdIrq);cases++;
 
+ // Real board poll: brief detach, reverse orientation, delayed pd=90
+ // Attention after all6 retries; do not inherit the previous attachment state.
+ for(unsigned orientation:{0u,1u,0u,1u}){
+  cableSample.cc0=0;nowMs+=25;assert(b5q_dp_port_poll(&out)&&!out.configured&&!out.hpd);
+  tracePort(out);
+  cableSample.cc0=uint8_t((orientation?0x80:0x40)|2|8);cableSample.pd=128;cableSample.bc=0x80;
+  replies[0x10]=packet(0x10,2);vdmInterrupt=15;pdInterrupt=12;
+  assert(b5q_dp_port_poll(&out)&&out.configured&&!out.hpd&&out.reverse==int(orientation)&&out.lanes==4&&dpStatusAttempts==0);
+  tracePort(out);
+  const auto generation=out.generation;
+  for(unsigned i=0;i<6;i++){nowMs+=1000;assert(b5q_dp_port_poll(&out)&&out.configured&&!out.hpd);}
+  assert(dpStatusAttempts==6);const auto before=requests.size();const auto beforeLogs=waitLogs;
+  for(unsigned i=0;i<600;i++){nowMs+=100;assert(b5q_dp_port_poll(&out)&&!out.hpd);}
+  assert(waitLogs==beforeLogs+2&&requests.size()==before);nowMs+=1000;
+  replies[6]=packet(6,2|128);pdInterrupt=0x90;
+  assert(b5q_dp_port_poll(&out)&&out.hpd&&out.configured&&out.reverse==int(orientation)&&out.lanes==4&&out.generation==generation&&requests.size()==before);
+  tracePort(out);cases++;
+ }
+
  // Real board event lengths must allow a second ModeVDO, and keep its
  // objectposition through Enter and Configure on later polls.
  reset();replies[3]=packet(3,2|(4u<<8),4);put32(replies[3].data()+12,5|64|(28u<<16));
@@ -152,4 +177,12 @@ int main(){unsigned cases=0;B5qDpPortState out{};
 with tempfile.TemporaryDirectory(prefix='b5q-dp-port-')as td:
  t=Path(td);(t/'test.cpp').write_text(h+'\n'+poll+'\n'+stop+'\n'+test)
  subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(R/'UniXNU-b5q/package'),str(t/'test.cpp'),'-o',str(t/'test')],check=True)
- subprocess.run([str(t/'test')],check=True)
+ result=subprocess.run([str(t/'test')],check=True,text=True,capture_output=True)
+ print(result.stdout,end='')
+ # Replay production parser outputs across the real Owner and persistent
+ # display boundaries. Only mailbox/register/IOKit dependencies are mocked.
+ trace='\n'.join(line[5:]for line in result.stdout.splitlines()if line.startswith('PORT '))
+ assert trace
+ for name in ('test-dp-link-owner.py','test-dp-display.py'):
+  subprocess.run([sys.executable,str(Path(__file__).with_name(name))],check=True,
+    env={**os.environ,'B5Q_DP_PORT_TRACE':trace})

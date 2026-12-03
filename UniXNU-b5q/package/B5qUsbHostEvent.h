@@ -93,17 +93,27 @@ bool interrupter(unsigned runtime,unsigned index,unsigned windowBytes,Read32 rea
 
 // Command Completion points back to the submitted Address/Configure command.
 // Read only its validated Input Context; never use a fixed previous-boot PA.
-struct InputContext {uint64_t command=0,address=0,control[2]{},slot[2]{},ep0[2]{};unsigned type=0;};
+struct InputContext {uint64_t command=0,address=0,control[2]{},slot[2]{},ep0[2]{};unsigned type=0;uint32_t commandControl=0;};
 template<class Read>bool inputContext(uint64_t command,unsigned stride,unsigned slot,Read read,InputContext &out){
  out={};if(!command||(command&15u)||command>UINT64_MAX-16u||(stride!=32&&stride!=64)||slot<2||slot>255)return false;
  uint64_t address=0,word=0;if(!read(command,address)||!read(command+8,word))return false;
  const unsigned type=unsigned(word>>42)&63u;
  if((type!=11&&type!=12&&type!=13)||unsigned(word>>56)!=slot||!address||(address&63u)||address>UINT64_MAX-2u*stride-16u)return false;
- out.command=command;out.address=address;out.type=type;
+ out.command=command;out.address=address;out.type=type;out.commandControl=uint32_t(word>>32);
  return read(address,out.control[0])&&read(address+8,out.control[1])&&
   read(address+stride,out.slot[0])&&read(address+stride+8,out.slot[1])&&
   read(address+2u*stride,out.ep0[0])&&read(address+2u*stride+8,out.ep0[1]);
 }
+// xHCI Slot Context, Samsung xhci.h: DEV_MTT bit25, HUB bit26,
+// Context Entries bits31:27, TT Think Time DWORD2 bits17:16.
+struct SlotFields {
+ unsigned entries,speed,ttHub,ttPort,thinkTime,address,state;bool hub,mtt;
+ explicit SlotFields(const uint64_t (&words)[2]):
+  entries((uint32_t(words[0])>>27)&31u),speed((uint32_t(words[0])>>20)&15u),
+  ttHub(uint32_t(words[1])&255u),ttPort((uint32_t(words[1])>>8)&255u),
+  thinkTime((uint32_t(words[1])>>16)&3u),address(uint32_t(words[1]>>32)&255u),
+  state((uint32_t(words[1]>>32)>>27)&31u),hub(uint32_t(words[0])&(1u<<26)),mtt(uint32_t(words[0])&(1u<<25)){}
+};
 struct Descriptor8 {uint64_t address=0,value=0,setup=0;};
 struct HubRequest {uint64_t setup=0,request=0;unsigned port=0;uint32_t status=0;bool statusRead=false;};
 template<class Read>bool hubRequest(const Event &e,Read read,HubRequest &out){

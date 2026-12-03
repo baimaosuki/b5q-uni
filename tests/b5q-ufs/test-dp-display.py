@@ -366,6 +366,25 @@ int main(){const int baseline=liveObjects;unsigned cases=0;
  printf("PASS external DP %u property/EDID/sRGB/identity/post-register-hotplug/first-client/allocation-failure cases ASanUBSan\n",cases);
 }
 '''
+if os.environ.get('B5Q_DP_PORT_TRACE'):
+ rows=[tuple(map(int,line.split()))for line in os.environ['B5Q_DP_PORT_TRACE'].splitlines()]
+ assert all(len(row)==6 for row in rows)
+ replay=r'''
+ {B5qDpDisplay d;configure(d);const auto config=d.config;IOService provider;
+  assert(d.start(&provider));d.registerService(0);IOUserClient *client=nullptr;
+  assert(!d.newUserClient(nullptr,nullptr,7,&client)&&client==&fakeClient);
+  unsigned online=0;const int rows[][6]={ROWS};
+  for(const auto &row:rows){
+   if(row[0]&&row[1]&&row[2]){assert(d.attachOnline(config)&&d.live&&d.defaultSurface&&d.identity&&d.identity->registered);online++;}
+   else {assert(d.disconnect()&&!d.live&&!d.defaultSurface&&!d.identity);}
+   assert(d.registered&&d.clientCalls==1); // endpoint survives every cable cycle
+  }
+  assert(online);d.stop(&provider);assert(d.resourcesStopped&&!d.live&&!d.defaultSurface);
+ }
+ assert(liveObjects==baseline);
+ puts("PASS production PDIC trace -> persistent display:late HPD attach/hotplug/client survival/replug/rollback ASanUBSan");
+'''.replace('ROWS',','.join('{'+','.join(map(str,row))+'}'for row in rows))
+ property_tests=property_tests.replace(' bool reachedSuccess=false;',replay+' bool reachedSuccess=false;')
 with tempfile.TemporaryDirectory(prefix='b5q-dp-properties-')as td:
  t=Path(td);(t/'test.cpp').write_text(properties+property_methods+property_tests)
  subprocess.run([*CXX,'-std=c++17','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-Wno-missing-field-initializers','-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(R/'UniXNU-b5q/package'),str(t/'test.cpp'),'-o',str(t/'test')],check=True)

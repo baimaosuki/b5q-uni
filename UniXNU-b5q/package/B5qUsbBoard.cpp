@@ -358,6 +358,7 @@ struct PdicIo {
 B5qDp::AltMode dpAlt;bool dpStarted=false,dpFailed=false;uint32_t dpCable=0,dpPending=0;
 uint64_t dpDeadline=0;
 uint64_t dpRetryAt=0,dpStatusAt=0;
+uint64_t dpAttachedAt=0,dpQuietAt=0;
 unsigned dpStartAttempts=0,dpStatusAttempts=0;
 uint32_t dpDeferSignature=~0u,dpIrqBits=0;
 uint64_t dpNow(){uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);return ns/1000000;}
@@ -379,6 +380,8 @@ extern "C" bool b5q_dp_port_poll(B5qDpPortState *out){
   IOLockUnlock(maxim->lock);return true;
  }
  if(!sampled||!cable.attached()||cable.orientation()<0){
+  if(dpStarted)IOLog("B5qDP: pdic-session-end rev=%d duration_ms=%llu status=%08x hpd=%u otg=%u\n",
+    int((dpCable>>6)&3u)-1,dpNow()-dpAttachedAt,dpAlt.status,dpAlt.hpd,otgOn);
   if(dpStarted)mailbox.enable(false);
   dpStarted=dpFailed=false;dpCable=dpPending=0;dpAlt.reset();
   dpDeferSignature=~0u;dpIrqBits=0;
@@ -392,6 +395,7 @@ extern "C" bool b5q_dp_port_poll(B5qDpPortState *out){
   }
   if(!dpStarted&&!dpFailed&&dpNow()>=dpRetryAt){
    ++dpStartAttempts;
+   if(dpStartAttempts==1){dpAttachedAt=dpNow();dpQuietAt=dpNow()+30000;}
    dpStarted=dpAlt.start(mailbox,cable.power()==1&&cable.role()==2,dpStartAttempts>1);
    dpFailed=!dpStarted&&(dpAlt.error!=B5qDp::PdError::Timeout||dpStartAttempts>=3);
    dpRetryAt=dpNow()+1000;dpDeadline=dpNow()+3000;ok=dpStarted;
@@ -410,6 +414,11 @@ extern "C" bool b5q_dp_port_poll(B5qDpPortState *out){
    if(ok&&irqBits&&irqBits!=dpIrqBits)
     IOLog("B5qDP: pdic-irq pd=%02x vdm=%02x pending=%02x phase=%u\n",pd,vdm,dpPending,unsigned(dpAlt.phase));
    if(ok)dpIrqBits=irqBits;
+   if(ok&&dpAlt.phase==B5qDp::AltMode::Phase::Active&&!dpAlt.hpd&&dpStatusAttempts==6&&dpNow()>=dpQuietAt){
+    dpQuietAt=dpNow()+30000;
+    IOLog("B5qDP: pdic-wait-hpd rev=%d duration_ms=%llu status=%08x pd=%02x vdm=%02x vbus=%u power=%u otg=%u listening=1\n",
+      cable.orientation(),dpNow()-dpAttachedAt,dpAlt.status,pd,vdm,!!(cable.bc&0x80),cable.power(),otgOn);
+   }
    if(ok&&dpAlt.phase==B5qDp::AltMode::Phase::Active&&!dpAlt.hpd&&
       dpStatusAttempts<6&&dpNow()>=dpStatusAt){
     ++dpStatusAttempts;dpStatusAt=dpNow()+500;

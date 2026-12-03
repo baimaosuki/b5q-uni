@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test the actual native Owner lifecycle; transport/session have separate tests."""
 from pathlib import Path
-import subprocess,tempfile
+import os,subprocess,tempfile
 R=Path(__file__).resolve().parents[2]
 s=(R/'UniXNU-b5q/package/B5qDpLink.cpp').read_text()
 def method(signature):
@@ -183,6 +183,22 @@ int main(){unsigned cases=0;
  printf("PASS actual native DP Owner %u attach/HPD/polarity/linkloss/retry/failure/stop-retention cases\n",cases);
 }
 '''
+if os.environ.get('B5Q_DP_PORT_TRACE'):
+ rows=[tuple(map(int,line.split()))for line in os.environ['B5Q_DP_PORT_TRACE'].splitlines()]
+ assert all(len(row)==6 for row in rows)
+ replay=r'''
+ {Owner o;unsigned online=0;const int rows[][6]={ROWS};
+  for(const auto &row:rows){B5qDpPortState p{};
+   p.attached=row[0];p.configured=row[1];p.hpd=row[2];p.reverse=row[3];p.lanes=row[4];p.generation=row[5];
+   tick+=1000000;o.update(p);
+   if(p.attached&&p.configured&&p.hpd){assert(o.accepted&&o.io.opened&&o.io.wantedReverse==unsigned(p.reverse));online++;}
+   else assert(!o.accepted&&!o.io.opened);
+  }
+  assert(online&&o.stop()&&!o.io.opened);
+  puts("PASS production PDIC trace -> native Owner:HPD gating/orientation/replug/online/stop ASanUBSan");
+ }
+'''.replace('ROWS',','.join('{'+','.join(map(str,row))+'}'for row in rows))
+ test=test.replace(' ccPower=1;',replay+' ccPower=1;')
 with tempfile.TemporaryDirectory(prefix='b5q-dp-owner-')as td:
  t=Path(td);(t/'test.cpp').write_text(h+body+trace+gate+test)
  subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(R/'UniXNU-b5q/package'),str(t/'test.cpp'),'-o',str(t/'test')],check=True)
