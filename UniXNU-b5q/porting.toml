@@ -1431,6 +1431,11 @@ kind = "source"
 reference = "patches/tools/b5q-metal-failure-diagnostics.patch"
 result = "stack-10: bounded public texture/command failures work without log-gpu; runtime policy switches precede oversized profile text; capabilities, ownership and submission policy unchanged; paired-bundle hardware acceptance pending."
 
+[[area.evidence]]
+kind = "source"
+reference = "patches/tools/b5q-metal-failure-diagnostics.patch"
+result = "Bounded public view/linear failures include requested format/layout; one clean diff per target. No change to resource lifetime; arm64e and patch replay passed, hardware pending."
+
 [[area]]
 id = "network"
 status = "planned"
@@ -1536,6 +1541,11 @@ result = "Actual v27 QcomDwc3 object has zero apps_smmu references. The firmware
 kind = "source"
 reference = "patches/xnu/b5q-necp-identity-diagnostics.patch"
 result = "stack-10: Safari arm64e LC_UUID matches the running image; collect every fat slice and add max64 read-only NECP UUID/policy samples without privacy/security bypass; nehelper root cause awaits hardware evidence."
+
+[[area.evidence]]
+kind = "source"
+reference = "patches/xnu/b5q-necp-identity-diagnostics.patch"
+result = "Read-only NECP includes IPv4 mDNS and IPv6 link-local multicast for PASS/DROP; collector uses20s sample budget and native kern.num_vnodes. Bounded behavior tests passed; hardware pending."
 
 [[area]]
 id = "audio"
@@ -2842,6 +2852,11 @@ kind = "source"
 reference = "package/QcomDwc3.cpp"
 result = "stack-10: initialize eUSB2 PHY after TI3e reset per Samsung; remove fresh PM callout before PMstop; bounded slot2 command history, complete3TRB/EP0 evidence and concurrent sampler guard; FS Hub fix awaits hardware acceptance."
 
+[[area.evidence]]
+kind = "source"
+reference = "package/QcomDwc3.cpp"
+result = "Use per-IR pending/latest windows for command dedup and exclude normal13/26/27 from error credits; retain one scan guard. Repeater->GCC PHY reset150us/POR->core reset tested; hardware pending."
+
 [[area]]
 id = "p2-bluetooth"
 status = "host-verified"
@@ -3060,6 +3075,11 @@ result = "DP current log wireCount assertion follows abstractIODisplay allocatio
 kind = "source"
 reference = "package/B5qDpLink.cpp"
 result = "stack-10: Samsung Configure->host_init enables active-low AUX before HPD; own only GPIO180/183 at Configure, retain genuine HPD gating for DPU/PHY/PLL; hardware acceptance pending."
+
+[[area.evidence]]
+kind = "source"
+reference = "package/B5qDpLink.cpp"
+result = "Keep AUX pins/windows through HPD rise and same-cable retraining; full detach still restores them. Actual Owner/Hardware close/prepareAux/AuxPins tests show no extra GPIO edges; hardware pending."
 
 [[area]]
 id = "p5-controller-protocol"

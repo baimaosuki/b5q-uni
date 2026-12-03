@@ -9,6 +9,33 @@ struct Event {
     uint32_t status, control;
     unsigned completion, type, slot, endpoint, cycle;
 };
+// pending/latest each visit at most16 cells. Keep the previous and current
+// windows per interrupter: overlapping rescans deduplicate, while an event
+// cell reused two cycle wraps later is new after leaving the scanned window.
+struct CommandSeen {
+    struct Key {
+        uint64_t table,parameter;
+        uint32_t status,control;
+        unsigned segment,index;
+        bool operator==(const Key &b) const {
+            return table==b.table&&parameter==b.parameter&&status==b.status&&
+                control==b.control&&segment==b.segment&&index==b.index;
+        }
+    };
+    struct Ring {Key previous[32]{},current[32]{};unsigned count=0,now=0;} rings[3];
+    void clear(){for(auto &ring:rings)ring.count=ring.now=0;}
+    void begin(unsigned source){if(source<3)rings[source].now=0;}
+    bool remember(unsigned source,uint64_t table,unsigned segment,unsigned index,const Event &e){
+        if(source>=3)return false;
+        auto &ring=rings[source];const Key key{table,e.parameter,e.status,e.control,segment,index};
+        for(unsigned i=0;i<ring.now;i++)if(ring.current[i]==key)return false;
+        if(ring.now>=32)return false;
+        ring.current[ring.now++]=key;
+        for(unsigned i=0;i<ring.count;i++)if(ring.previous[i]==key)return false;
+        return true;
+    }
+    void end(unsigned source){if(source<3){auto &ring=rings[source];ring.count=ring.now;for(unsigned i=0;i<ring.count;i++)ring.previous[i]=ring.current[i];}}
+};
 // xHCI 4.6.9: Stop Endpoint may normally retire a transfer with Stopped
 // or Stopped - Length Invalid. Keep genuine downstream failures visible.
 inline bool hubTransferFailure(const Event &event){

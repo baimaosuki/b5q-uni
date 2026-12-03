@@ -162,7 +162,7 @@ bool rcg(uint32_t cmd, uint32_t cfg) {
 }
 bool clocksAndResets() {
     // gcc-sm8550.c: USB30_PRIM_BCR 0x39000, QUSB2PHY_PRIM_BCR 0x12000; the core reset of dwc3_qcom_probe, the PHY reset of its init.
-    volatile uint32_t *core = gGcc.va + 0x39000 / 4, *phy = gGcc.va + 0x12000 / 4;
+    volatile uint32_t *core = gGcc.va + 0x39000 / 4;
     *core = *core | 1u; barrier(); IODelay(20);
     *core = *core & ~1u; barrier();
     // Master 200 MHz from GPLL0 (source 1, half divider 5), mock UTMI 19.2 MHz from XO, as the dtsi assigns them.
@@ -171,12 +171,16 @@ bool clocksAndResets() {
     gTcsrMap.va[0x118 / 4] = gTcsrMap.va[0x118 / 4] | 1u;
     gTcsrMap.va[0x108 / 4] = gTcsrMap.va[0x108 / 4] | 1u;
     barrier();
-    *phy = *phy | 1u; barrier(); IODelay(150);
-    *phy = *phy & ~1u; barrier();
     return true;
 }
 bool repeater(bool init,bool host){return b5q_usb_repeater(init,host);}
 void phyInit() {
+    // Samsung msm_eusb2_phy_init/reset: repeater first, retained clock votes,
+    // GCC_QUSB2PHY_PRIM_BCR for100-150us, then CFG0/POR/PLL. Applies to cold
+    // boot and every role change, not just the first clocksAndResets call.
+    volatile uint32_t *phy = gGcc.va + 0x12000 / 4;
+    *phy |= 1u; barrier(); IODelay(150);
+    *phy &= ~1u; barrier();
     for (const auto &w : kQcomEusb2Init) {
         volatile uint32_t *reg = gPhy.va + w.offset / 4;
         *reg = (*reg & ~(uint32_t)w.mask) | w.value;
@@ -1011,6 +1015,11 @@ bool setCoreRole(int role,bool forceReset=false) {
     QcomDwc3Nub::route(nullptr);
     auto *gctl=gGlobals.va+0x110/4;
     auto *usb2=gGlobals.va+0x200/4,*usb3=gGlobals.va+0x2c0/4;
+    // Both controllers have stopped; the GCC rail/clock votes remain on.
+    // Match cold bring-up: initialize repeater/PHY before resetting the core.
+    *usb2&=~(kUsb2SuspendPhy|kUsb2EnableLpm);*usb3&=~kUsb3SuspendPhy;barrier();
+    if(!repeater(false,role==kRoleHost))return false;
+    phyInit();IOSleep(2);
     *gctl|=1u<<11;
     barrier();IOSleep(100);
     *gctl&=~(1u<<11);barrier();IOSleep(1);
@@ -1019,12 +1028,6 @@ bool setCoreRole(int role,bool forceReset=false) {
     *gctl=(*gctl&~(3u<<12))|((role==kRoleHost?1u:2u)<<12)|kGctlDisableClockGating;
     *usb2&=~(kUsb2SuspendPhy|kUsb2EnableLpm);*usb3&=~kUsb3SuspendPhy;barrier();
     if(role==kRoleHost)restoreHostGlobals();
-    const bool repeaterReady=repeater(false,role==kRoleHost);
-    if(!repeaterReady)return false;
-    // Samsung msm_eusb2_phy_init:715-727 initializes the eUSB2 PHY after
-    // every repeater reset/init. The old path reset TI3e but left the PHY
-    // in the previous role's state. Both controllers have stopped here.
-    phyInit();IOSleep(2);
     gCoreRole=role;
     return true;
 }
@@ -1127,11 +1130,6 @@ bool dmaRead64(uint64_t pa,uint64_t &value){
     return false;
 }
 void captureHostFailures(unsigned source){
-    // The bridge and periodic summary can sample concurrently. Drop only a
-    // redundant diagnostic sample; never serialize AppleUSBXHCI callbacks.
-    static unsigned sampling;
-    if(__atomic_exchange_n(&sampling,1u,__ATOMIC_ACQUIRE))return;
-    struct SampleEnd {unsigned *flag;~SampleEnd(){__atomic_store_n(flag,0u,__ATOMIC_RELEASE);}} sampleEnd{&sampling};
     // Diagnostic-only cross-thread cursor/seen state. Skip a concurrent scan;
     // never block the Apple callback or hold a spinlock across memory maps.
     static bool scanning=false;
@@ -1142,13 +1140,12 @@ void captureHostFailures(unsigned source){
     struct Cursor {uint64_t erst,erdp;};static Cursor cursors[3]{};
     struct HubHistory {uint64_t key,ns,setup,request;uint32_t status,completion;unsigned port;bool statusRead;};
     static HubHistory hubHistory[16]{};static unsigned hubCount=0;
-    static uint64_t addressedAt[256]{};static bool firstCc27=false,firstControlFailure=false;
+    static uint64_t addressedAt[256]{};static bool firstControlFailure=false;
     struct CommandRow {B5qUsbHostEvent::Command command;uint64_t ns;unsigned completion;};
     static CommandRow commands[32]{};static unsigned commandCount=0,commandOverflow=0;
-    static uint64_t lastCommandEvent=0,lastCommandAddress=0;
+    static B5qUsbHostEvent::CommandSeen commandSeen;
 
-    if(epoch!=gHostEpoch){commandCount=commandOverflow=0;lastCommandEvent=lastCommandAddress=0;firstControlFailure=false;hubCount=0;firstCc27=false;memset(hubHistory,0,sizeof hubHistory);memset(addressedAt,0,sizeof addressedAt);epoch=gHostEpoch;count=inputCount=0;memset(inputSeen,0,sizeof inputSeen);memset(seen,0,sizeof seen);memset(cursors,0,sizeof cursors);}
-    if(count>=8u)return;
+    if(epoch!=gHostEpoch){commandCount=commandOverflow=0;commandSeen.clear();firstControlFailure=false;hubCount=0;memset(hubHistory,0,sizeof hubHistory);memset(addressedAt,0,sizeof addressedAt);epoch=gHostEpoch;count=inputCount=0;memset(inputSeen,0,sizeof inputSeen);memset(seen,0,sizeof seen);memset(cursors,0,sizeof cursors);}
     const unsigned cap=gXhciRegs.va[0]&255u,rt=gXhciRegs.va[0x18/4]&~31u;
     if(cap>kXhciRegisterBytes-0x38u)return;
     auto *op=gXhciRegs.va+cap/4;
@@ -1162,6 +1159,7 @@ void captureHostFailures(unsigned source){
     if(!(ir.iman&1u)&&cursor.erst==ir.erst&&cursor.erdp==ir.erdp)return;
     cursor={ir.erst,ir.erdp};
     auto read=[](uint64_t pa,uint64_t &v){return dmaRead64(pa,v);};
+    commandSeen.begin(source);
     auto observe=[&](unsigned segment,unsigned index,const B5qUsbHostEvent::Event &event){
         uint64_t now=0;absolutetime_to_nanoseconds(mach_absolute_time(),&now);
         B5qUsbHostEvent::HubRequest request;
@@ -1176,9 +1174,7 @@ void captureHostFailures(unsigned source){
 
         B5qUsbHostEvent::Command command;
         if(B5qUsbHostEvent::command(event,read,command)){
-            const uint64_t stamp=(ir.erst&~63ULL)^(uint64_t(segment)<<48)^(uint64_t(index)<<32)^event.control;
-            if(stamp!=lastCommandEvent||event.parameter!=lastCommandAddress){
-                lastCommandEvent=stamp;lastCommandAddress=event.parameter;
+            if(commandSeen.remember(source,ir.erst&~63ULL,segment,index,event)){
                 if(commandCount<32)commands[commandCount++]={command,now,event.completion};else ++commandOverflow;
             }
         }
@@ -1198,25 +1194,15 @@ void captureHostFailures(unsigned source){
                 }
             }
         }
-        if(event.type!=32u||event.slot<2u||event.completion==1u||count>=8u)return;
+        if(!B5qUsbHostEvent::hubTransferFailure(event))return;
+        const bool firstControl=event.slot==2&&event.endpoint==1&&!firstControlFailure;
+        if(count>=8u&&!firstControl)return;
         const uint64_t key=(ir.erst&~63ULL)^(uint64_t(segment)<<48)^(uint64_t(index)<<32)^event.parameter^event.control;
         for(unsigned i=0;i<count;i++)if(seen[i]==key)return;
-        seen[count++]=key;
+        if(count<8u)seen[count++]=key;
         const auto fault=B5qUsbHostEvent::failure(event,dcbaa,stride,read);
         IOLog("qcom-dwc3: host-first-packet ns=%llu slot=%u cc=%u address_age_us=%llu address_seen=%u\n",now,event.slot,event.completion,addressedAt[event.slot]&&now>=addressedAt[event.slot]?(now-addressedAt[event.slot])/1000:0,addressedAt[event.slot]!=0);
-        if(event.completion==27&&!firstCc27){
-            firstCc27=true;
-            const unsigned n=hubCount<16?hubCount:16;
-            for(unsigned j=0;j<n;j++){
-                const auto &h=hubHistory[(hubCount-n+j)%16];
-                IOLog("qcom-dwc3: hub-history-before-cc27 ns=%llu age_us=%llu port=%u setup8=%016llx cc=%u statusRead=%u status=%08x\n",h.ns,now>=h.ns?(now-h.ns)/1000:0,h.port,h.request,h.completion,h.statusRead,h.status);
-            }
-            if(fault.contextRead)B5qUsbHostEvent::dequeueTrbs(fault.ep0[1],read,[](unsigned i,uint64_t pa,bool ok,uint64_t lo,uint64_t hi){
-                IOLog("qcom-dwc3: host-cc27-dequeue index=%u pa=%llx read=%u dw=%08x:%08x:%08x:%08x\n",i,pa,ok,uint32_t(lo),uint32_t(lo>>32),uint32_t(hi),uint32_t(hi>>32));
-            });
-        }
-
-        if(event.slot==2&&B5qUsbHostEvent::hubTransferFailure(event)&&!firstControlFailure){
+        if(firstControl){
             firstControlFailure=true;
             for(unsigned i=0;i<commandCount;i++){
                 const auto &c=commands[i];
@@ -1252,6 +1238,7 @@ void captureHostFailures(unsigned source){
     };
     B5qUsbHostEvent::pending(ir.erst&~63ULL,ir.erstsz,ir.erdp,16,read,observe);
     B5qUsbHostEvent::latest(ir.erst&~63ULL,ir.erstsz,ir.erdp,16,read,observe);
+    commandSeen.end(source);
 }
 void dmaDiagnostics(const char *reason){
     if(!gXhciRegs.va||!gGlobals.va)return;

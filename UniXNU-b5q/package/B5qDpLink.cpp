@@ -239,11 +239,12 @@ struct Hardware {
   mxOwned=true;return voteMx(index);
  }
  bool finishRates(){if(!mxOwned)return true;if(!voteMx(0))return false;mxOwned=false;return true;}
- bool close(){
+ bool close(bool keepAux=false){
   if(mxOwned)return false;
-  if(!pins.end(*this))return false;
+  if(!keepAux&&!pins.end(*this))return false;
   opened=cablePresent=false;
-  dp.close();phy.close();disp.close();gcc.close();dpu.close();sel.close();en.close();cmd.close();rsc.close();return true;
+  dp.close();phy.close();disp.close();gcc.close();dpu.close();cmd.close();rsc.close();
+  if(!keepAux){sel.close();en.close();}return true;
  }
 };
 struct Owner {
@@ -418,7 +419,7 @@ struct Owner {
   }
   return false;
  }
- bool stop(){
+ bool stop(bool keepAux=false){
   accepted=false;
   if(display&&!b5q_dp_display_disconnect(display))return stopFailed("display-disconnect");
   if(!display&&!drain(this))return stopFailed("scanout-drain");
@@ -427,7 +428,7 @@ struct Owner {
   OSSafeReleaseNULL(provider);
   if(!session.stop())return stopFailed("session");
   pool.close();dma={};
-  if(!io.close())return stopFailed("hardware-close");
+  if(!io.close(keepAux))return stopFailed("hardware-close");
   stopFailures=0;return true;
  }
  void retry(){
@@ -455,7 +456,7 @@ struct Owner {
    // Samsung dp_usbpd.configure -> dp_display_host_init -> dp_power_init
    // enables AUX/SBU GPIO before checking HPD (dp_display.c:2545).
    // Own only the two GPIO windows here; no DPU/PHY/PLL or fake HPD.
-   if((io.opened||accepted||display)&&!stop())return;
+   if((io.opened||accepted||display)&&!stop(true))return;
    if(nowUs()<retryAt)return;
    if(!io.prepareAux(p.reverse!=0)){retry();return;}
    retryAt=0;return;
@@ -474,7 +475,9 @@ struct Owner {
    }
   }
   if(nowUs()<retryAt)return;
-  if(!stop()){retry();return;}
+  // Configure owns AUX until detach/unconfigure. Quiesce the link without
+  // toggling GPIO183 across HPD rise or same-cable retraining.
+  if(!stop(true)){retry();return;}
   if(!poolReady()){io.close();retry();return;}
   if(!io.open(p.reverse!=0)){io.close();retry();return;}
   const bool discovered=session.discover(p.lanes,p.reverse!=0);

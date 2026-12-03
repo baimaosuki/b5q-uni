@@ -149,11 +149,11 @@ METHOD
 int main(){
  for(int role:{kRoleHost,kRoleDevice}){
   events.clear();assert(setCoreRole(role)&&gCoreRole==role);
-  std::vector<unsigned>want={1,2,3};if(role==kRoleHost)want.push_back(4);want.push_back(role==kRoleHost?5:6);want.push_back(7);want.push_back(8);
+  std::vector<unsigned>want={1,role==kRoleHost?5u:6u,7,8,2,3};if(role==kRoleHost)want.push_back(4);
   assert(events==want);
  }
  events.clear();repeaterOk=false;assert(!setCoreRole(kRoleHost));assert(events.back()==5);
- puts("PASS production role switch:core reset/repeater then PHY init+settle,failed repeater stops before PHY");
+ puts("PASS production role switch:repeater/PHY+settle before core reset/release and host globals,failed repeater stops before PHY");
 }
 """.replace('METHOD',method)
 with tempfile.TemporaryDirectory(prefix='b5q-role-phy-order-')as td:
@@ -191,3 +191,94 @@ int main(){for(int delay:{0,3,100}){IOService port;B5qUsbPortPowerHold hold;gHos
 with tempfile.TemporaryDirectory(prefix='b5q-pm-stop-')as td:
  t=Path(td);(t/'test.cpp').write_text(h)
  subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-no-pie',str(t/'test.cpp'),'-o',str(t/'test')],check=True);subprocess.run([str(t/'test')],check=True)
+
+# Replay the entire production pending+latest capture path, including its
+# counters, bounded history, epoch reset and normal completion filtering.
+text=(root/'UniXNU-b5q/package/QcomDwc3.cpp').read_text()
+a=text.index('void captureHostFailures(unsigned source){');b=text.index('\nvoid dmaDiagnostics',a);capture=text[a:b]
+h=r'''
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstdarg>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+#include "B5qUsbHostEvent.h"
+constexpr unsigned kXhciRegisterBytes=0x8000,kRoleHost=2;
+unsigned gCoreRole=kRoleHost,gHostEpoch=1;uint32_t xhci[kXhciRegisterBytes/4]{},globals[0x800/4]{};
+struct{uint32_t *va=xhci;}gXhciRegs;struct{uint32_t *va=globals;}gGlobals;
+std::map<uint64_t,uint64_t> ram;std::vector<std::string> logs;bool reenter;
+void captureHostFailures(unsigned);
+void IOLog(const char *fmt,...){char out[2048];va_list ap;va_start(ap,fmt);vsnprintf(out,sizeof out,fmt,ap);va_end(ap);logs.emplace_back(out);if(reenter){reenter=false;captureHostFailures(0);}}
+bool dmaRead64(uint64_t pa,uint64_t &v){auto i=ram.find(pa);v=i==ram.end()?0:i->second;return true;}
+uint64_t mach_absolute_time(){static uint64_t t=1000;return ++t;}void absolutetime_to_nanoseconds(uint64_t t,uint64_t *n){*n=t;}
+CAPTURE
+unsigned nextIndex[3]{},cycle[3]{1,1,1};
+uint64_t base(unsigned ir){return 0x4000+uint64_t(ir)*0x1000;}
+unsigned reg(unsigned ir){return 0x1000+0x20+ir*0x20;}
+void reset(){
+ gHostEpoch++;ram.clear();logs.clear();memset(xhci,0,sizeof xhci);xhci[0]=0x40;xhci[0x18/4]=0x1000;xhci[(0x40+0x30)/4]=0x2000;
+ for(unsigned ir=0;ir<3;ir++){nextIndex[ir]=0;cycle[ir]=1;uint64_t table=0x3000+ir*64;ram[table]=base(ir);ram[table+8]=64;xhci[(reg(ir)+8)/4]=1;xhci[(reg(ir)+0x10)/4]=uint32_t(table);xhci[(reg(ir)+0x18)/4]=uint32_t(base(ir));}
+ ram[0x2010]=0x2200;ram[0x2230]=8;
+ ram[0x11000]=0x0008000001000680ull;ram[0x11008]=uint64_t((2u<<10)|(1u<<6)|1u)<<32;
+ ram[0x11010]=0x12000;ram[0x11018]=(uint64_t((3u<<10)|(1u<<16)|1u)<<32)|8u;
+ ram[0x11020]=0;ram[0x11028]=uint64_t((4u<<10)|1u)<<32;
+}
+void push(unsigned ir,unsigned slot,unsigned cc,unsigned type,uint64_t parameter,bool scan=true,unsigned endpoint=1){
+ auto index=nextIndex[ir];uint64_t at=base(ir)+16*index;uint32_t ctl=(slot<<24)|(endpoint<<16)|(type<<10)|cycle[ir];
+ ram[at]=parameter;ram[at+8]=(uint64_t(ctl)<<32)|(cc<<24)|8u;
+ if(++nextIndex[ir]==64){nextIndex[ir]=0;cycle[ir]^=1;}
+ xhci[(reg(ir)+0x18)/4]=uint32_t(base(ir)+16*nextIndex[ir]);if(scan)captureHostFailures(ir);
+}
+void command(unsigned ir,unsigned id){uint64_t pa=0x8000+id*16;ram[pa]=0;ram[pa+8]=(uint64_t((2u<<24)|((9u+id%15)<<10)|1u)<<32);push(ir,2,1,33,pa);}
+unsigned lines(const char *match){unsigned n=0;for(auto &s:logs)n+=s.find(match)!=std::string::npos;return n;}
+void fault(unsigned ir,unsigned commands,unsigned overflow){
+ logs.clear();reenter=true;push(ir,2,6,32,0x11000);
+ assert(lines("s2-cmd #")==commands&&lines("s2-td stage=")==3&&lines("s2-ep0-dw4 read=1 value=00000008 avg_trb=8")==1);
+ for(auto &s:logs)if(s.find("s2-cmd #")!=std::string::npos)assert(s.find("overflow="+std::to_string(overflow)+"\n")!=std::string::npos);
+ assert(lines("host-failure-now")==1);
+}
+int main(){
+ reset();command(0,0);command(0,1);
+ // Unrelated traffic repeatedly shifts ERDP across A/B. Normal slot2 cc's
+ // must not consume one real-failure credit, even after10000 events.
+ for(unsigned i=0;i<10000;i++)push(0,i%2?1:2,i%3==0?13:i%3==1?26:27,32,0x13000+i*16);
+ assert(!lines("host-failure-now"));command(0,2);fault(0,3,0);
+ reset();for(unsigned i=0;i<40;i++)command(0,i);
+ for(unsigned i=0;i<20;i++)push(0,1,1,32,0x14000+i*16);fault(0,32,8);
+ reset();command(0,0);command(1,1);
+ for(unsigned i=0;i<1000;i++){xhci[reg(0)/4]=xhci[reg(1)/4]=1;captureHostFailures(0);captureHostFailures(1);}
+ fault(1,2,0);
+ // The same cell+cycle+command pointer after two complete wraps is a new
+ // command once it has left the previous scan window.
+ reset();command(0,0);for(unsigned i=0;i<127;i++)push(0,1,1,32,0x15000+i*16);command(0,0);fault(0,2,0);
+ // Even8 real failures on another slot cannot starve the first slot2 TD.
+ reset();command(0,0);push(0,2,6,32,0x17000,true,3);assert(!lines("s2-cmd #"));fault(0,1,0);reset();command(0,0);for(unsigned i=0;i<8;i++)push(0,3,6,32,0x16000+i*16);assert(lines("host-failure-now")==8);fault(0,1,0);
+ puts("PASS full production capture:pending+latest rescans10000 events,no command duplication,normal13/26/27 no quota,lateSTALL fullTD,unique overflow8,IR isolation,cycle reuse,epoch reset,reentrant guard,reserved slot2 evidence ASanUBSan");
+}
+'''.replace('CAPTURE',capture)
+with tempfile.TemporaryDirectory(prefix='b5q-usb-capture-')as td:
+ t=Path(td);(t/'capture.cpp').write_text(h)
+ subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-fsanitize=address,undefined','-no-pie','-I'+str(root/'UniXNU-b5q/package'),str(t/'capture.cpp'),'-o',str(t/'test')],check=True)
+ subprocess.run([str(t/'test')],check=True)
+
+# Execute the real PHY init (including the GCC reset) and real Samsung board
+# write table. Probe barriers/delays instead of substituting phyInit itself.
+a=text.index('void phyInit() {');b=text.index('\n// dwc3_qcom_select_utmi_clk',a);init=text[a:b]
+h=r'''
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include "QcomEusb2Phy.h"
+uint32_t gcc[0x13000/4]{},phy[0x200/4]{};struct{volatile uint32_t *va=gcc;}gGcc;struct{volatile uint32_t *va=phy;}gPhy;
+unsigned previous=0,phase=0;bool held150=false,por10=false;
+void barrier(){const bool high=gcc[0x12000/4]&1;if(high&&!previous){assert(phase==0);phase=1;}if(!high&&previous){assert(held150&&phase==1);phase=2;}previous=high;}
+void IODelay(unsigned us){if(us==150){assert(phase==1&&(gcc[0x12000/4]&1));held150=true;}else{assert(us==10&&phase==2&&!(gcc[0x12000/4]&1)&&(phy[0x50/4]&2));por10=true;}}
+INIT
+int main(){for(unsigned i=0;i<3;i++){gcc[0x12000/4]=0xa6;phase=previous=0;held150=por10=false;phyInit();assert(phase==2&&held150&&por10&&gcc[0x12000/4]==0xa6);}puts("PASS actual PHY init:cold/role reinit GCC0x12000 assert150us/deassert before POR10us;unrelated reset bits preserved");}
+'''.replace('INIT',init)
+with tempfile.TemporaryDirectory(prefix='b5q-usb-phy-reset-')as td:
+ t=Path(td);(t/'phy.cpp').write_text(h)
+ subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-no-pie','-I'+str(root/'UniXNU/drivers/QcomDwc3'),str(t/'phy.cpp'),'-o',str(t/'test')],check=True);subprocess.run([str(t/'test')],check=True)

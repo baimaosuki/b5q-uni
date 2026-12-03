@@ -167,12 +167,17 @@ int main(void){
  info.remote_addr.sin.sin_family=AF_INET;info.remote_addr.sin.sin_addr.s_addr=htonl(0xc0a806c6);info.is_platform_binary=1;
  assert(!capture(&other,NULL,&info,&result).ready);assert(!capture(NULL,NULL,&info,&result).ready);
  info.remote_addr.sin.sin_addr.s_addr=htonl(0x08080808);assert(!capture(&safari,NULL,&info,&result).ready);
- info.remote_addr.sin.sin_addr.s_addr=htonl(0xc0a806c6);
- for(unsigned i=0;i<4;i++){struct b5q_necp_snapshot s=capture(&webkit,&safari,&info,&result);assert(s.ready&&s.ids[0]==42&&!s.ids[1]&&s.ids[2]==42&&s.sequence==i+1&&s.result==1&&s.policy==55&&s.platform==1&&s.mask==0x10000007bULL);}
+ info.remote_addr.sin6.sin6_family=AF_INET6;assert(inet_pton(AF_INET6,"ff05::fb",&info.remote_addr.sin6.sin6_addr)==1);assert(!capture(&safari,NULL,&info,&result).ready);
+ for(unsigned i=0;i<4;i++){
+  memset(&info.remote_addr,0,sizeof info.remote_addr);
+  if(i<2){info.remote_addr.sin.sin_family=AF_INET;info.remote_addr.sin.sin_addr.s_addr=htonl(i?0xc0a806c6:0xe00000fbu);}
+  else{info.remote_addr.sin6.sin6_family=AF_INET6;assert(inet_pton(AF_INET6,"ff02::fb",&info.remote_addr.sin6.sin6_addr)==1);}
+  result.routing_result=i==3?NECP_KERNEL_POLICY_RESULT_DROP:NECP_KERNEL_POLICY_RESULT_PASS;result.routing_result_parameter.drop_flags=0;
+  struct b5q_necp_snapshot s=capture(&webkit,&safari,&info,&result);assert(s.ready&&s.ids[0]==42&&!s.ids[1]&&s.ids[2]==42&&s.sequence==i+1&&s.result==result.routing_result&&s.policy==55&&s.platform==1&&s.mask==0x10000007bULL);}
  for(unsigned i=0;i<10000;i++)assert(!capture(&safari,NULL,&info,&result).ready);
  for(unsigned i=4;i<64;i++){seconds++;assert(capture(&safari,NULL,&info,&result).ready);assert(!capture(&safari,NULL,&info,&result).ready);}
  seconds+=1000;assert(!capture(&safari,NULL,&info,&result).ready);assert(lines==64&&lookups==192);
- puts("PASS additive NECP probe:target/local-only,UUID HIT/MISS,no policy mutation,4 burst then1/s,max64,format outside policy lock");
+ puts("PASS additive NECP probe:target/local+IPv4/IPv6mDNS PASS/ordinaryDROP,UUID HIT/MISS,no policy mutation,4 burst then1/s,max64,format outside policy lock");
 }
 """.replace('PROBE',probe)
 with tempfile.TemporaryDirectory(prefix='b5q-necp-behavior-')as td:

@@ -32,10 +32,10 @@ Read-only bounded Safari/WebKit local-policy UUID evidence; no policy changes.
 +   (result->routing_result_parameter.drop_flags&NECP_KERNEL_POLICY_DROP_FLAG_LOCAL_NETWORK));
 + if(info->remote_addr.sa.sa_family==AF_INET){
 +  const uint32_t address=ntohl(info->remote_addr.sin.sin_addr.s_addr);
-+  local|=(address>>24)==10||(address>>20)==0xac1||(address>>16)==0xc0a8||(address>>16)==0xa9fe;
++  local|=(address>>24)==10||(address>>20)==0xac1||(address>>16)==0xc0a8||(address>>16)==0xa9fe||address==0xe00000fbu;
 + }else if(info->remote_addr.sa.sa_family==AF_INET6){
 +  local|=IN6_IS_ADDR_LINKLOCAL(&info->remote_addr.sin6.sin6_addr)||
-+      (info->remote_addr.sin6.sin6_addr.s6_addr[0]&0xfe)==0xfc;
++      (info->remote_addr.sin6.sin6_addr.s6_addr[0]&0xfe)==0xfc||IN6_IS_ADDR_MC_LINKLOCAL(&info->remote_addr.sin6.sin6_addr);
 + }
 + if(!local)return;
 + static unsigned guard,count;static time_t previous_second;

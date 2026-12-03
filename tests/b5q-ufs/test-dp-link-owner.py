@@ -23,7 +23,15 @@ body="""struct Owner {
  bool poolReady(){return poolPass;}
  bool startDisplay(){return startPass;}
  static bool drain(Owner *p){return p->drainPass;}
-"""+method(' bool stopFailed(')+method(' bool stop(){')+method(' void retry(){')+method(' void update(')+'};'
+"""+method(' bool stopFailed(')+method(' bool stop(bool keepAux=false){')+method(' void retry(){')+method(' void update(')+'};'
+closeStart=s.index(' bool close(bool keepAux=false){',s.index('struct Hardware {'));closeBrace=s.index('{',closeStart);depth=0
+for at in range(closeBrace,len(s)):
+ depth+=(s[at]=='{')-(s[at]=='}')
+ if not depth:nativeClose=s[closeStart:at+1].replace('bool close(', 'bool closeHardware(',1);break
+auxStart=s.index(' bool prepareAux(',s.index('struct Hardware {'));auxBrace=s.index('{',auxStart);depth=0
+for at in range(auxBrace,len(s)):
+ depth+=(s[at]=='{')-(s[at]=='}')
+ if not depth:nativeAux=s[auxStart:at+1];break
 traceStart=s.index(' void trace(',s.index('struct Hardware {'));traceBrace=s.index('{',traceStart);depth=0
 for at in range(traceBrace,len(s)):
  depth+=(s[at]=='{')-(s[at]=='}')
@@ -43,6 +51,7 @@ h=r'''
 #include <string>
 #include <vector>
 #include "B5qDpDpu.h"
+#include "B5qDpBoard.h"
 #include "B5qDpPort.h"
 #include "B5qDpModes.h"
 #include "B5qDpAux.h"
@@ -64,13 +73,19 @@ bool b5q_dp_display_disconnect(IOService *p){return p->disconnectPass;}
 void b5q_dp_lid_online(bool){}
 void IOLockLock(int*){}void IOLockUnlock(int*){}
 struct Hardware {
- bool opened=false,mxOwned=false,fault=false,openPass=true,closePass=true,online=true;
- unsigned wantedReverse=0,opens=0,closes=0,auxChanges=0;bool auxOwned=false;
- bool prepareAux(bool reverse){if(!auxOwned||wantedReverse!=unsigned(reverse))auxChanges++;auxOwned=true;wantedReverse=reverse;return true;}struct{volatile uint32_t *va=nullptr;}sel,en,dpu;
+ bool opened=false,mxOwned=false,fault=false,openPass=true,closePass=true,online=true,cablePresent=false;
+ unsigned wantedReverse=0,opens=0,closes=0,auxChanges=0,gpioWrites=0;B5qDp::AuxPins pins;bool &auxOwned=pins.owned;
+ struct Window {uint32_t words[2]{};uint32_t *va=nullptr;bool open(uint64_t,unsigned){va=words;return true;}void close(){va=nullptr;}}sel,en,dpu,dp,phy,disp,gcc,cmd,rsc;
+ uint32_t gpioRead(unsigned pin,unsigned offset){auto &w=pin==180?sel:en;assert(w.va);uint32_t n=w.words[offset/4];return offset?(n&~1u)|((n>>1)&1u):n;}
+ void gpioWrite(unsigned pin,unsigned offset,uint32_t value){auto &w=pin==180?sel:en;assert(w.va);gpioWrites++;if(pin==183&&offset==4&&(w.words[1]&2)&&!(value&2))auxChanges++;w.words[offset/4]=value;}
+ void delay(unsigned us){assert(us==100);}
+ AUX
  bool connected(){return opened&&online;}
  uint32_t read(B5qDp::Block,unsigned){return 0;}
- bool open(bool reverse){opens++;wantedReverse=reverse;opened=true;dpu.va=reinterpret_cast<uint32_t*>(1);return openPass;}
- bool close(){closes++;if(!closePass)return false;opened=false;dpu.va=nullptr;auxOwned=false;return true;}
+ bool open(bool reverse){opens++;if(!prepareAux(reverse))return false;opened=true;dpu.va=reinterpret_cast<uint32_t*>(1);return openPass;}
+ CLOSE
+ bool close(bool keepAux=false){closes++;return closePass&&closeHardware(keepAux);}
+
 };
 namespace B5qDp {
 template<class Io>struct Session {
@@ -97,6 +112,7 @@ template<class Io>struct Session {
 };
 }
 '''
+h=h.replace('AUX',nativeAux).replace('CLOSE',nativeClose)
 trace='struct TraceHardware {uint32_t traceCount=0;'+nativeTrace+'};\n'
 gate='void roleTransition(bool dpEnabled){for(unsigned once=0;once<1;once++){'+roleGate+'transitions++;}}\n'
 test=r'''
@@ -109,8 +125,10 @@ unsigned cases=0;
   assert(!o.io.opened&&o.io.auxOwned&&o.io.auxChanges==1&&!o.accepted);
   for(unsigned i=0;i<10000;i++)o.update(p);
   assert(o.io.auxChanges==1&&!o.io.opens);
-  p.hpd=true;o.update(p);assert(o.accepted&&o.io.opened);
-  p.hpd=false;o.update(p);assert(!o.io.opened&&o.io.auxOwned);
+  const auto writes=o.io.gpioWrites;
+  p.hpd=true;o.update(p);assert(o.accepted&&o.io.opened&&o.io.auxOwned&&o.io.auxChanges==1&&o.io.gpioWrites==writes);
+  o.session.healthy=false;o.update(p);assert(o.accepted&&o.io.auxOwned&&o.io.auxChanges==1&&o.io.gpioWrites==writes);o.session.healthy=true;
+  p.hpd=false;o.update(p);assert(!o.io.opened&&o.io.auxOwned&&o.io.auxChanges==1&&o.io.gpioWrites==writes);
   p.attached=false;o.update(p);assert(!o.io.auxOwned&&!o.io.opened);}
 
  {Owner o;auto p=port();o.update(p);assert(o.accepted&&o.io.opens==1&&o.session.trains==1);

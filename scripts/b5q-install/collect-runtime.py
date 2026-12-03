@@ -155,8 +155,8 @@ def main():
         uuid_job = pool.submit(capture_image_uuids)
         aliases_job = pool.submit(capture, 'cryptex-alias-signatures.txt', aliases)
         gpu_job = pool.submit(capture, 'webkit-gpu-sample.txt',
-            'date -u; uptime; pid=$(pgrep -f "com.apple.WebKit.GPU" | head -n 1); '
-            'if test -n "$pid"; then /usr/bin/sample "$pid" 3 10; else echo "WebKit.GPU not running"; fi', 6)
+            'date -u; uptime; pid=$(pgrep -f "[c]om.apple.WebKit.GPU" | head -n 1); '
+            'if test -n "$pid"; then /usr/bin/sample "$pid" 3 10; else echo "WebKit.GPU not running"; fi', 20)
 
         for tick in range(0, a.seconds, 15):
             delay = started+tick-time.monotonic()
@@ -164,7 +164,7 @@ def main():
                 time.sleep(delay)
             capture('identity-necp-'+str(tick)+'.txt',
                     'date -u; uptime; ps -A -o pid=,ppid=,%cpu=,comm= | grep -E "Safari|WebKit.Networking|nehelper"; '
-                    'sysctl kern.maxvnodes kern.numvnodes vm.swapusage kern.memorystatus_vm_pressure_level; vm_stat; sysctl net.necp; '
+                    'sysctl kern.maxvnodes kern.num_vnodes vm.swapusage kern.memorystatus_vm_pressure_level; vm_stat; sysctl net.necp; '
                     '/sbin/dmesg | grep -E "B5qIdentity:|B5qNECP:"')
         aliases_job.result();uuid_job.result();gpu_job.result()
         stream.result()

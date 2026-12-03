@@ -553,3 +553,37 @@ int main(void){for(parsed=-1;parsed<=8;parsed++){vm_compressor_swap_init_swap_fi
 """.replace('LIMIT',limit)
  (t/'test.c').write_text(h);subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-no-pie',str(t/'test.c'),'-o',str(t/'test')],check=True);subprocess.run([str(t/'test')],check=True)
 print('PASS native XNU swapfile ceiling:default5,positive override8,no allocator/file-create in initializer')
+
+# Run the real collector timeout/redaction function with a simulated slow
+# symbolication step. No SSH, privacy changes or device access occurs here.
+import shlex,types,re
+module=ast.parse((R/'scripts/b5q-install/collect-runtime.py').read_text())
+main=next(n for n in module.body if isinstance(n,ast.FunctionDef)and n.name=='main')
+capture_fn=next(n for n in main.body if isinstance(n,ast.FunctionDef)and n.name=='capture')
+sample_call=next(n for n in ast.walk(main)if isinstance(n,ast.Call)and isinstance(n.func,ast.Attribute)and n.func.attr=='submit'and len(n.args)>1 and isinstance(n.args[1],ast.Constant)and n.args[1].value=='webkit-gpu-sample.txt')
+command=ast.literal_eval(sample_call.args[2]);budget=ast.literal_eval(sample_call.args[3])
+pattern=re.search(r'pgrep -f "([^"]+)"',command)[1]
+assert re.search(pattern,'/System/Library/com.apple.WebKit.GPU')and not re.search(pattern,command)
+class SlowSample:
+ TimeoutExpired=subprocess.TimeoutExpired
+ def __init__(self):self.seconds=12
+ def run(self,args,**kwargs):
+  remote=shlex.split(args[-1]);wrapper=remote[remote.index('-e')+1];seconds=int(re.search(r'alarm (\d+)',wrapper)[1]);assert kwargs['timeout']==seconds+3
+  if self.seconds>seconds:raise self.TimeoutExpired(args,kwargs['timeout'],output=b'partial stack',stderr=b'partial errors')
+  return types.SimpleNamespace(returncode=0,stdout='complete symbolicated report',stderr='')
+with tempfile.TemporaryDirectory(prefix='collector-timeout-')as td:
+ slow=SlowSample();namespace=dict(subprocess=slow,ssh=['ssh','fixture'],password='synthetic-fixture-value',shlex=shlex,clean=collector.clean,a=types.SimpleNamespace(out=Path(td)))
+ exec(compile(ast.Module(body=[capture_fn],type_ignores=[]),'<production collector>','exec'),namespace)
+ assert namespace['capture']('sample.txt',command,budget)==0
+ assert 'complete symbolicated report'in(Path(td)/'sample.txt').read_text()
+ slow.seconds=budget+1;assert namespace['capture']('timeout.txt',command,budget)==124
+ assert '[TIMEOUT]'in(Path(td)/'timeout.txt').read_text()
+print('PASS production collector:12s symbolication succeeds,over-budget timeout preserves partial evidence,pgrep excludes its own command')
+
+# Each target is represented by one clean diff, so no later hunk depends on
+# an earlier partial application to the same file.
+seen_targets=set()
+for line in (R/'UniXNU-b5q/patches/tools/b5q-metal-failure-diagnostics.patch').read_text().splitlines():
+ if line.startswith('+++ b/'):
+  target=line[6:];assert target not in seen_targets,target;seen_targets.add(target)
+print('PASS Metal failure patch:unique target diffs and complete production replay')
