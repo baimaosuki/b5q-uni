@@ -52,8 +52,37 @@ extern task_t proc_task(proc_t);
 extern uint64_t proc_uniqueid(proc_t);
 extern kern_return_t task_info(task_t,task_flavor_t,task_info_t,mach_msg_type_number_t *);
 static struct b5q_cpu_window cpu;
+// Read-only identity evidence for the NECP application/responsible UUID
+// investigation. Pinned proc_private.h/codesign.h contracts; never access
+// proc layout or change CS flags. The iterator retains proc across reads.
+extern void proc_getexecutableuuid(proc_t,unsigned char *,unsigned long);
+extern int cs_valid(proc_t),csproc_get_platform_binary(proc_t);
+struct identity_row {int pid,valid,platform,error;uint64_t flags;unsigned char uuid[16];char name[32];};
+static struct identity_row identityRows[16],identityPrevious[16];
+static unsigned identityCount,identityPreviousCount;
+static void identitySample(proc_t proc){
+ const char *name=proc_best_name(proc);
+ if(strcmp(name,"Safari")&&strcmp(name,"nehelper")&&strcmp(name,"com.apple.WebKit.Networking"))return;
+ if(identityCount>=16)return;
+ struct identity_row *row=&identityRows[identityCount++];memset(row,0,sizeof *row);
+ row->pid=proc_pid(proc);strlcpy(row->name,name,sizeof row->name);
+ proc_getexecutableuuid(proc,row->uuid,sizeof row->uuid);
+ row->error=proc_csflags(proc,&row->flags);row->valid=cs_valid(proc);row->platform=csproc_get_platform_binary(proc);
+}
+static void identityPrint(void){
+ for(unsigned i=0;i<identityCount;i++){
+  const struct identity_row *row=&identityRows[i];bool unchanged=false;
+  for(unsigned j=0;j<identityPreviousCount;j++)if(!memcmp(row,&identityPrevious[j],sizeof *row))unchanged=true;
+  if(unchanged)continue;
+  const unsigned char *u=row->uuid;
+  IOLog("B5qIdentity: pid=%d name=%s uuid=%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x csflags=%llx status=%d valid=%d platform=%d\n",
+    row->pid,row->name,u[0],u[1],u[2],u[3],u[4],u[5],u[6],u[7],u[8],u[9],u[10],u[11],u[12],u[13],u[14],u[15],row->flags,row->error,row->valid,row->platform);
+ }
+ memcpy(identityPrevious,identityRows,sizeof identityRows);identityPreviousCount=identityCount;
+}
+
 static int cpuSample(proc_t proc,void *unused){
- (void)unused;task_t task=proc_task(proc);if(!task)return 0;
+ (void)unused;identitySample(proc);task_t task=proc_task(proc);if(!task)return 0;
  task_absolutetime_info_data_t info={0};mach_msg_type_number_t count=TASK_ABSOLUTETIME_INFO_COUNT;
  if(task_info(task,TASK_ABSOLUTETIME_INFO,(task_info_t)&info,&count)!=KERN_SUCCESS)return 0;
  uint64_t ns=0;absolutetime_to_nanoseconds(info.total_user+info.total_system,&ns);
@@ -68,7 +97,7 @@ static void reporter(void *arg, wait_result_t result) {
     for (;;) {
         IOSleep(30000);
         const uint64_t now=mach_absolute_time();uint64_t elapsed=0;absolutetime_to_nanoseconds(now-previous,&elapsed);previous=now;
-        b5q_cpu_begin(&cpu,elapsed/1000000);proc_iterate(1u,cpuSample,NULL,NULL,NULL);
+        identityCount=0;b5q_cpu_begin(&cpu,elapsed/1000000);proc_iterate(1u,cpuSample,NULL,NULL,NULL);identityPrint();
         b5q_cpu_print(&cpu,emitLine,NULL);
         sampleKernelThreads(elapsed/1000000);
         struct b5q_proc_window w = b5q_proc_snapshot(&counts, rows);

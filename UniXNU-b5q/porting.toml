@@ -1117,6 +1117,10 @@ kind = "source"
 reference = "tests/b5q-ufs/test-dp-display.py; artifacts/b5q-frame-lifecycle-work/dp-regressions.log; artifacts/b5q-frame-lifecycle-work/dp-target.log"
 result = "本地编译与行为验证通过；未刷机，硬件验收pending。"
 
+[[area.evidence]]
+source = "2026-12-03 upstream memory / PR_SWAP review"
+result = "B5qUsbBoard now re-arms PDIC after PR_SWAP/Detached/stale Status with bounded 500/1000/2000ms recovery; replay covers both orientations, HPD and restart faults. No PHY/charging writes; hardware pending."
+
 [[area]]
 id = "input"
 status = "planned"
@@ -1412,6 +1416,10 @@ result = "CI44930613230 completed success; actual final objects, archive-member 
 kind = "source"
 reference = "UniXNU-b5q/patches/tools/b5q-async-scanout.patch; artifacts/b5q-frame-lifecycle-work/metal-target.log; artifacts/b5q-frame-lifecycle-work/redlines-mainline.txt"
 result = "本地编译与行为验证通过；未刷机，硬件验收pending。"
+
+[[area.evidence]]
+source = "2026-12-03 upstream memory / PR_SWAP review"
+result = "Reviewed official AdrenoMetal bfb49d4e + UniXNU 13774047 userspace slices and CrossDarwin idle import/BO caps/pressure counter fixes; paired Rust worker-start, Turnip and two-file TrustCache. Host/arm64e checks pass; hardware pending."
 
 [[area]]
 id = "network"
@@ -2500,6 +2508,10 @@ result = "5 exact target plists/MachServices/KeepAlive/pressured-exit plus origi
 kind = "source"
 reference = "reports/batch1-final.json"
 result = "Complete local source preflight before one package-only CI; actual final ADT/APFS/signature/contents verification still pending. Source proof is distinguished from final hardware acceptance."
+
+[[area.evidence]]
+source = "2026-12-03 upstream memory / PR_SWAP review"
+result = "B5qProcTop reads executable UUID/csflags through pinned proc APIs; collect-runtime captures first-minute Cryptex aliases/LC_UUID/NECP evidence. No NECP/TCC changes; actual helper cache UUID values remain unobserved."
 
 [[area]]
 id = "batch1-proctop-closure"

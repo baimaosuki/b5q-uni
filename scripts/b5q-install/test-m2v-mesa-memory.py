@@ -202,6 +202,89 @@ int main() {
 '''
 
 
+
+def overlay_reclaim_tests(component):
+    """Execute the production idle-prune and pressure-poll bodies."""
+    source=(component/'NativeBridgeMetalFrontend.mm').read_text()
+    prune=function(source,'static void pruneHeldImports(bool all,std::vector<NBBuffer *> &gone) {')
+    prune=prune.replace('NBBuffer *','std::shared_ptr<Buffer>')
+    start=source.index('dispatch_source_set_event_handler(pollTimer,^{')+len('dispatch_source_set_event_handler(pollTimer,^{')
+    end=source.index('\n    });',start)
+    poll=source[start:end]
+    code=r"""
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <atomic>
+#include <memory>
+#include <vector>
+#include <map>
+#include <tuple>
+static unsigned alive;
+struct Buffer{Buffer(){alive++;}~Buffer(){alive--;}};
+struct Surface{int refs;};
+long CFGetRetainCount(Surface *p){return p->refs;}
+struct HeldImport{std::shared_ptr<Buffer> buffer;Surface *surface;uint64_t lastUsedNs;};
+std::map<std::tuple<uint64_t,uint64_t,uint64_t>,HeldImport> gHeldImports;
+std::atomic<uint64_t>gHeldImportAgeEvictions{},gHeldImportRetainSkipped{},gPressurePollSamples{},gPressurePollTrims{};
+uint64_t clockNs=10000000000ull,idleNs=5000000000ull;
+uint64_t heldImportIdleNs(){return idleNs;}
+constexpr int CLOCK_UPTIME_RAW=1;
+uint64_t clock_gettime_nsec_np(int){return clockNs;}
+PRUNE
+struct vm_statistics64_data_t{uint64_t free_count,speculative_count;};
+using mach_msg_type_number_t=unsigned;using host_info64_t=vm_statistics64_data_t *;using mach_port_t=unsigned;using kern_return_t=int;
+constexpr int HOST_VM_INFO64_COUNT=2,HOST_VM_INFO64=4,KERN_SUCCESS=0;
+uint64_t vm_page_size=4096,freePages,specPages;unsigned ports=0,trimCalls=0,idleTrims=0;int sampleError=0;
+mach_port_t mach_host_self(){ports++;return 17;}
+unsigned mach_task_self(){return 19;}
+int mach_port_deallocate(unsigned task,mach_port_t port){assert(task==19&&port==17&&ports);ports--;return 0;}
+int host_statistics64(mach_port_t host,int kind,host_info64_t info,mach_msg_type_number_t *count){assert(host==17&&kind==4&&*count==2);info->free_count=freePages;info->speculative_count=specPages;return sampleError;}
+void native_bridge_metal_relieve_memory(){trimCalls++;}
+bool isRenderServer(){return false;}
+void trimTurnipBoCache(unsigned age){assert(age==5);idleTrims++;}
+void pollMemory(){POLL}
+int main(){
+ Surface external{3},onlyImport{1};std::vector<std::shared_ptr<Buffer>> gone;
+ auto active=std::make_shared<Buffer>(); // a command/texture independently retains its buffer
+ gHeldImports[{1,2,3}]={active,&external,clockNs-idleNs};
+ gHeldImports[{4,5,6}]={std::make_shared<Buffer>(),&onlyImport,clockNs};
+ gHeldImports[{7,8,9}]={std::make_shared<Buffer>(),&external,clockNs};
+ pruneHeldImports(false,gone);assert(gHeldImports.size()==1&&gone.size()==2&&gHeldImportAgeEvictions==1&&alive==3);
+ gone.clear();assert(alive==2&&active.use_count()==1); // cache eviction never destroys in-flight owners
+ idleNs=0;clockNs+=10000000000ull;pruneHeldImports(false,gone);assert(gHeldImports.size()==1&&gone.empty());
+ pruneHeldImports(true,gone);assert(gHeldImports.empty());gone.clear();active.reset();assert(!alive);
+ // Speculative pages are already included in HOST_VM_INFO64.free_count.
+ freePages=60000;specPages=60000;
+ for(unsigned i=0;i<10000;i++)pollMemory();
+ assert(trimCalls==10000&&gPressurePollSamples==10000&&gPressurePollTrims==10000&&!ports);
+ freePages=65536;pollMemory();assert(trimCalls==10000&&idleTrims==1&&!ports);
+ sampleError=1;pollMemory();assert(gPressurePollSamples==10001&&!ports);
+ puts("PASS production idle imports:live owners survive/cache holds age out/pressure all/disabled age;poll speculative once/10000 samples/port balance ASanUBSan");
+}
+""".replace('PRUNE',prune).replace('POLL',poll)
+    with tempfile.TemporaryDirectory(prefix='b5q-metal-pressure-')as td:
+        f=Path(td)/'memory.cpp';f.write_text(code);exe=f.with_suffix('')
+        subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-fno-sanitize-recover=all',str(f),'-o',str(exe)],check=True)
+        subprocess.run([str(exe)],check=True)
+
+
+    # Execute the production Rust age parser in fresh processes: OnceLock
+    # must not make a boot override sticky across independent callers/tests.
+    rust=(component/'bridge/NativeMetalPurge.rs').read_text()
+    age=function(rust,'pub fn age() -> Duration {')
+    code='use std::time::Duration;\n'+age+'\nfn main(){println!("{}",age().as_millis());}\n'
+    with tempfile.TemporaryDirectory(prefix='b5q-purge-age-') as td:
+        source=Path(td)/'age.rs';source.write_text(code);exe=Path(td)/'age'
+        compiler=shutil.which('rustc')or str(Path.home()/'.cargo/bin/rustc')
+        subprocess.run([compiler,str(source),'-o',str(exe)],check=True)
+        for value,want in [(None,2000),('0',50),('49',50),('5000',5000),('300001',300000),('bad',2000)]:
+            env=dict(os.environ);env.pop('NATIVE_METAL_PURGE_AGE_MS',None)
+            if value is not None:env['NATIVE_METAL_PURGE_AGE_MS']=value
+            assert int(subprocess.check_output([str(exe)],env=env))==want
+    print('PASS production purge-age parser:default 2s/valid override/clamps/invalid fallback')
+
+
 def main():
     WORK.mkdir(parents=True, exist_ok=True)
     require(run(['git', '-C', UNIXNU, 'rev-parse', 'HEAD']).decode().strip() == HEAD,
@@ -284,4 +367,6 @@ def main():
         for check in checks: print('PASS', check, flush=True)
 
 if __name__ == '__main__':
-    main()
+    import sys
+    if len(sys.argv)==3 and sys.argv[1]=='--overlay-component':overlay_reclaim_tests(Path(sys.argv[2]))
+    else:main()

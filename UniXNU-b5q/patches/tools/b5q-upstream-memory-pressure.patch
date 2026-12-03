@@ -1,0 +1,209 @@
+CrossDarwin reviewed slices: 81befe04e0c03406bf381fa9fb53a0befaa20687 (purge-age prerequisite), cc5aab4dd4823a3fcf0f8fa32416b8f147a65415, 5d425dbcb52f853fffac5f3eba4a988d2bff624d, 2cfdb0adac82063195dc949a0bf5340cd572bb7b, a41337a429ce752ab15006e2cde3dd3d032d9944 (host-port release only).
+Idle import holds, bounded BO caps, opt-in pressure poll; excludes N1/N2/N3 executors.
+
+--- a/NativeBridgeMetalFrontend.mm
++++ b/NativeBridgeMetalFrontend.mm
+@@ -1337,16 +1337,16 @@
+ // mapping, allocation identity or size needs a separate import; ordinary
+ // caller-owned no-copy buffers do not enter this cache.
+ static NSMapTable<NSValue *,NBBuffer *> *gSurfaceImports;
+-static std::mutex gSurfaceImportLock;
++static std::mutex &gSurfaceImportLock=*new std::mutex;
+ // Core Animation makes a texture of each window surface at every frame and drops it when the frame completes, so the weak table
+ // lost the import between frames and each frame imported every surface again (allocate, map, free). As Metal keeps a surface's GPU
+ // mapping for as long as the surface lives, an import stays held while anything else in this process still retains its surface (the
+ // import's own retain is the only one left once the surface is gone), and everything held goes back when the system reports memory
+-// pressure. No count or age limit: held imports whose surface is gone are let go at the next import, at every command buffer's
++// pressure. An idle age also releases this cache hold (live textures/commands keep their own references): held imports whose surface is gone are let go at the next import, at every command buffer's
+ // completion and on memory pressure (native_bridge_metal_trim_surface_imports).
+ #include <map>
+ #include <tuple>
+-struct HeldImport {NBBuffer *buffer;IOSurfaceRef surface;};
++struct HeldImport {NBBuffer *buffer;IOSurfaceRef surface;uint64_t lastUsedNs;};
+ // Under gSurfaceImportLock. Never destroyed: a completion thread may still trim it while the process exits.
+ static auto &gHeldImports=*new std::map<std::tuple<uint64_t,uint64_t,uint64_t>,HeldImport>;
+ // Blind-spot observations, emitted by the existing diag telemetry only.
+@@ -1354,13 +1354,54 @@
+ static std::mutex gResidualUseLock;
+ static auto &gResidualUseIds=*new std::set<uint32_t>;
+ static std::atomic<uint64_t> gResidualUseIdSamples;
++static bool gHeldImportTimerArmed=false;
++static std::atomic<uint64_t> gHeldImportAgeEvictions,gHeldImportRetainSkipped;
+ static NSUInteger gSurfaceImportsPruned=64;     // the table size at which dead associations are next pruned
+ // Drops (into `gone`, released by the caller outside the lock) every held import whose surface only the import still retains, or every
+ // one when `all`.
++static uint64_t heldImportIdleNs(void) {
++ static uint64_t cached=[]() -> uint64_t {
++  const char *v=getenv("NATIVE_METAL_IMPORT_IDLE_MS");
++  if(!v || !*v)return 5000ULL*1000000ULL;
++  char *end=nullptr;
++  unsigned long long ms=strtoull(v,&end,10);
++  if(end==v)return 5000ULL*1000000ULL;
++  if(ms==0)return 0;
++  if(ms<500)ms=500;
++  if(ms>300000)ms=300000;
++  return (uint64_t)ms*1000000ULL;
++ }();
++ return cached;
++}
++static void trimHeldImports(bool all);
++static void pruneHeldImports(bool all,std::vector<NBBuffer *> &gone);
++static void armHeldImportTrimLocked(void) {
++ if(gHeldImportTimerArmed || gHeldImports.empty() || !heldImportIdleNs())return;
++ gHeldImportTimerArmed=true;
++ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2LL*NSEC_PER_SEC),
++  dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
++   std::vector<NBBuffer *> gone;
++   {
++    std::lock_guard<std::mutex> lock(gSurfaceImportLock);
++    gHeldImportTimerArmed=false;
++    pruneHeldImports(false,gone);
++    if(!gHeldImports.empty())armHeldImportTrimLocked();
++   }
++   gone.clear();
++  });
++}
++// Drops (into `gone`, released by the caller outside the lock) every held import whose surface only the import still retains,
++// or that has been idle for `heldImportIdleNs()` (releasing wired IOSurfaces of background tabs/windows even when memory pressure
++// notifications have not fired), or every one when `all`.
+ static void pruneHeldImports(bool all,std::vector<NBBuffer *> &gone) {
++ const uint64_t idleNs=all?0:heldImportIdleNs();
++ const uint64_t nowNs=idleNs?clock_gettime_nsec_np(CLOCK_UPTIME_RAW):0;
+  for(auto it=gHeldImports.begin();it!=gHeldImports.end();) {
+-  if(all || CFGetRetainCount(it->second.surface)<=1){gone.push_back(it->second.buffer);it=gHeldImports.erase(it);}
+-  else ++it;
++  if(all || CFGetRetainCount(it->second.surface)<=1 ||
++     (idleNs && nowNs>=it->second.lastUsedNs && nowNs-it->second.lastUsedNs>=idleNs)) {
++   if(!all&&idleNs&&nowNs>=it->second.lastUsedNs&&nowNs-it->second.lastUsedNs>=idleNs)gHeldImportAgeEvictions++;
++   gone.push_back(it->second.buffer);it=gHeldImports.erase(it);
++  } else {gHeldImportRetainSkipped++;++it;}
+  }
+ }
+ static void trimHeldImports(bool all) {
+@@ -1372,6 +1413,7 @@
+ // The system's memory pressure events this process got, for the telemetry's PE row: [0] warnings, [1] critical ones, [2] the blocks
+ // the runtime gave back at them.
+ static std::atomic<uint64_t> gPressureEvents[3];
++static std::atomic<uint64_t> gPressurePollSamples,gPressurePollTrims;
+ // Discards the buffers, textures and heaps the caller declared Volatile or Empty that nothing uses (NativeMetalPurge.rs): all of
+ // them for cause 0, the system's memory pressure signal, as the kernel purges volatile memory when it needs pages; for cause 1 those
+ // idle for idleMs. The bytes discarded. Nothing with the boot argument gpu-purge=0.
+@@ -1459,6 +1501,33 @@
+    native_bridge_metal_relieve_memory();
+   });
+   dispatch_activate(source);
++  const char *pollEnv=getenv("METAL2VULKAN_PRESSURE_POLL");
++  if(pollEnv && strcmp(pollEnv,"1")==0) {
++   static dispatch_source_t pollTimer;
++   pollTimer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_global_queue(QOS_CLASS_UTILITY,0));
++   if(pollTimer) {
++    dispatch_source_set_timer(pollTimer,dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),5*NSEC_PER_SEC,1*NSEC_PER_SEC);
++    dispatch_source_set_event_handler(pollTimer,^{
++     vm_statistics64_data_t vm{};
++     mach_msg_type_number_t count=HOST_VM_INFO64_COUNT;
++     mach_port_t host=mach_host_self();
++     kern_return_t kr=host_statistics64(host,HOST_VM_INFO64,(host_info64_t)&vm,&count);
++     mach_port_deallocate(mach_task_self(),host);
++     if(kr==KERN_SUCCESS) {
++      // HOST_VM_INFO64 already includes speculative pages in free_count.
++      const uint64_t freeBytes=(uint64_t)vm.free_count*vm_page_size;
++      gPressurePollSamples.fetch_add(1,std::memory_order_relaxed);
++      if(freeBytes<(256ull<<20)) {
++       gPressurePollTrims.fetch_add(1,std::memory_order_relaxed);
++       native_bridge_metal_relieve_memory();
++      } else if(!isRenderServer()) {
++       trimTurnipBoCache(5);
++      }
++     }
++    });
++    dispatch_activate(pollTimer);
++   }
++  }
+  });
+ }
+ // The entry records the surface object the import itself retains, never the caller's: a hit may come with another object for the same
+@@ -1466,7 +1535,8 @@
+ // authentication inside CFGetRetainCount, called from pruneHeldImports at a command buffer's completion).
+ static void holdImport(uint64_t identity,uint64_t address,uint64_t bytes,NBBuffer *buffer,std::vector<NBBuffer *> &gone) {
+  pruneHeldImports(false,gone);
+- gHeldImports[{identity,address,bytes}]={buffer,buffer.importedSurface};
++ gHeldImports[{identity,address,bytes}]={buffer,buffer.importedSurface,clock_gettime_nsec_np(CLOCK_UPTIME_RAW)};
++ armHeldImportTrimLocked();
+ }
+ static uint32_t surfaceSeed(const void *context);
+ static NBBuffer *surfaceBuffer(IOSurfaceRef surface,void *base,size_t bytes) {
+@@ -7759,6 +7829,7 @@
+     for(const auto &entry:gHeldImports){++held;heldBytes+=nmb_buffer_length(entry.second.buffer.handle);}}
+    row("PE warn %llu crit %llu freed %llu | imports held %llu %lluM | tuc flush %llu",(ull)gPressureEvents[0].load(),
+     (ull)gPressureEvents[1].load(),(ull)gPressureEvents[2].load(),(ull)held,(ull)(heldBytes>>20),(ull)bc[4]);
++   row("PE poll %llu/%llu import-age %llu retain-kept %llu",(ull)gPressurePollSamples.load(),(ull)gPressurePollTrims.load(),(ull)gHeldImportAgeEvictions.load(),(ull)gHeldImportRetainSkipped.load());
+   }
+   // Two-plane YCbCr surface textures (video frames; bridge patch 0035): made over their planes alone and made with a converted
+   // image, images made later at a slot binding that could not read the planes in place, textures another call made whole, the
+--- a/NativeAdrenoMetalPlugin.mm
++++ b/NativeAdrenoMetalPlugin.mm
+@@ -411,17 +411,26 @@
+         else setenv("METAL2VULKAN_LAZY_STAGING", "1", 1);
+         if (bootArgSet("m2v-trim-reserves=0")) unsetenv("METAL2VULKAN_TRIM_RESERVES");
+         else setenv("METAL2VULKAN_TRIM_RESERVES", "1", 1);
++        const char *prog = getprogname();
++        const bool isCompositor = prog && (!strcmp(prog, "WindowServer") || !strcmp(prog, "backboardd"));
++        const bool tightBoCache = !bootArgSet("tu-bo-cache-tight=0");
++        if (bootArgSet("m2v-pressure-poll=1")) setenv("METAL2VULKAN_PRESSURE_POLL", "1", 1);
++        else unsetenv("METAL2VULKAN_PRESSURE_POLL");
+         char m6Val[32] = {};
+         if (bootArgValue("m2v-reserve-idle-ms=", m6Val, sizeof m6Val)) setenv("METAL2VULKAN_RESERVE_IDLE_MS", m6Val, 1);
+-        else unsetenv("METAL2VULKAN_RESERVE_IDLE_MS");
++        else setenv("METAL2VULKAN_RESERVE_IDLE_MS", "2000", 1);
+         if (bootArgValue("m2v-reserve-low-water-mb=", m6Val, sizeof m6Val)) setenv("METAL2VULKAN_RESERVE_LOW_WATER_MB", m6Val, 1);
+         else unsetenv("METAL2VULKAN_RESERVE_LOW_WATER_MB");
++        if (bootArgValue("m2v-purge-age-ms=", m6Val, sizeof m6Val)) setenv("NATIVE_METAL_PURGE_AGE_MS", m6Val, 1);
++        else unsetenv("NATIVE_METAL_PURGE_AGE_MS");
++        if (bootArgValue("m2v-import-idle-ms=", m6Val, sizeof m6Val)) setenv("NATIVE_METAL_IMPORT_IDLE_MS", m6Val, 1);
++        else unsetenv("NATIVE_METAL_IMPORT_IDLE_MS");
+         if (bootArgSet("tu-bo-cache-trim=0")) unsetenv("TU_DARWIN_BO_CACHE_IDLE_TRIM");
+         else setenv("TU_DARWIN_BO_CACHE_IDLE_TRIM", "1", 1);
+         if (bootArgValue("tu-bo-cache-max-bo-mb=", m6Val, sizeof m6Val)) setenv("TU_DARWIN_BO_CACHE_MAX_BO_MB", m6Val, 1);
+-        else unsetenv("TU_DARWIN_BO_CACHE_MAX_BO_MB");
++        else setenv("TU_DARWIN_BO_CACHE_MAX_BO_MB", tightBoCache ? (isCompositor ? "8" : "2") : (isCompositor ? "16" : "8"), 1);
+         if (bootArgValue("tu-bo-cache-max-mb=", m6Val, sizeof m6Val)) setenv("TU_DARWIN_BO_CACHE_MAX_MB", m6Val, 1);
+-        else unsetenv("TU_DARWIN_BO_CACHE_MAX_MB");
++        else setenv("TU_DARWIN_BO_CACHE_MAX_MB", tightBoCache ? (isCompositor ? "24" : "4") : (isCompositor ? "48" : "16"), 1);
+         // tu-autotune=0..4: M5.0 promoted default ON = profiled (tu-autotune=1); =0 restores legacy bandwidth mode.
+         unsetenv("TU_AUTOTUNE_ALGO");
+         unsetenv("TU_AUTOTUNE_FLAGS");
+--- a/bridge/NativeMetalPurge.rs
++++ b/bridge/NativeMetalPurge.rs
+@@ -5,7 +5,7 @@
+ //! their recipes. Frontend handles stay stable. Command holds, views and child resources
+ //! prevent discards; handing out a CPU pointer or GPU address pins the placement.
+ //! Pressure signals discard eligible resources immediately. Age sweeps use the runtime's
+-//! 250 ms idle clock. A discarded resource answers Empty, including after its recreation.
++//! configurable idle age. A discarded resource answers Empty, including after its recreation.
+ //! `NATIVE_METAL_PURGE=0` retains resource state without discarding allocations.
+ 
+ use metal2vulkan_runtime::Device;
+@@ -80,9 +80,21 @@
+         Arc::new(Purge { device: device.clone(), on: purge_on(), listed: Mutex::new(Vec::new()), counts: Counts::default(), start: Instant::now() })
+     }
+ 
+-    /// The runtime's 250 ms idle clock also bounds the consumer's volatile placements.
++    /// Idle age before a Volatile or Empty resource is discarded without memory pressure.
++    /// Defaults to 2000 ms (8x above the 250 ms thrash point while reclaiming volatile surfaces 2.5x sooner);
++    /// overridable via `NATIVE_METAL_PURGE_AGE_MS` (clamped to 50..=300000 ms).
+     pub fn age() -> Duration {
+-        Duration::from_millis(250)
++        const DEFAULT_AGE_MS: u64 = 2_000;
++        const MIN_AGE_MS: u64 = 50;
++        const MAX_AGE_MS: u64 = 300_000;
++        static AGE: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
++        *AGE.get_or_init(|| {
++            let ms = std::env::var("NATIVE_METAL_PURGE_AGE_MS")
++                .ok()
++                .and_then(|v| v.trim().parse::<u64>().ok())
++                .map_or(DEFAULT_AGE_MS, |v| v.clamp(MIN_AGE_MS, MAX_AGE_MS));
++            Duration::from_millis(ms)
++        })
+     }
+ 
+     fn now_ms(&self) -> u64 {

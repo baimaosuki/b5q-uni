@@ -27,7 +27,7 @@ h=r'''
 #include "B5qDpPdic.h"
 #include "B5qDpPort.h"
 using namespace B5qDp;
-uint64_t dpAttachedAt=0,dpQuietAt=0;bool otgOn=false;
+uint64_t dpAttachedAt=0,dpQuietAt=0;bool otgOn=false;unsigned dpRecoveryAttempts=0,dpPower=0;bool dpRecovering=false;
 uint64_t nowMs;uint64_t dpNow(){return nowMs;}
 bool locked,openOk=true,sampleOk=true,interruptOk=true;
 B5qMax77705::Cable cableSample;
@@ -48,14 +48,14 @@ void IOLockUnlock(int*){assert(locked);locked=false;}
 unsigned waitLogs=0;
 template<class... A>void IOLog(const char *fmt,A...){if(strstr(fmt,"pdic-wait-hpd"))waitLogs++;}
 struct PdicIo{};
-unsigned enables,disables,gets;bool boxFail=false;
+unsigned enables,disables,gets;bool boxFail=false;bool detachStatus=false,detachStart=false;
 std::map<unsigned,std::array<uint8_t,33>> replies;
 std::vector<unsigned> requests,positions;
 struct TestMailbox {
  PdError error=PdError::None;
  explicit TestMailbox(PdicIo&){}
- bool enable(bool on){assert(locked);if(on)enables++;else disables++;error=boxFail?PdError::Io:PdError::None;return !boxFail;}
- bool request(unsigned cmd,unsigned pos=0,uint32_t=0,bool=false){assert(locked);requests.push_back(cmd);positions.push_back(pos);error=boxFail?PdError::Io:PdError::None;return !boxFail;}
+ bool enable(bool on){assert(locked);if(on){enables++;if(detachStart){detachStart=false;error=PdError::Detached;return false;}}else disables++;error=boxFail?PdError::Io:PdError::None;return !boxFail;}
+ bool request(unsigned cmd,unsigned pos=0,uint32_t=0,bool=false){assert(locked);requests.push_back(cmd);positions.push_back(pos);if(cmd==16&&detachStatus){error=PdError::Detached;return false;}error=boxFail?PdError::Io:PdError::None;return !boxFail;}
  bool get(unsigned id,uint8_t out[33]){assert(locked);gets++;if(boxFail||!replies.count(id)){error=PdError::Io;return false;}
   for(unsigned i=0;i<33;i++)out[i]=replies[id][i];return true;}
 };
@@ -71,7 +71,7 @@ void tracePort(const B5qDpPortState &p){
  printf("PORT %u %u %u %d %u %u\n",p.attached,p.configured,p.hpd,p.reverse,p.lanes,p.generation);
 }
 void reset(bool powered=true){
- dpAttachedAt=dpQuietAt=0;dpAlt={};dpStarted=dpFailed=false;dpCable=dpPending=0;dpDeadline=nowMs=dpRetryAt=dpStatusAt=0;dpStartAttempts=dpStatusAttempts=0;
+ dpRecoveryAttempts=dpPower=0;dpRecovering=detachStatus=detachStart=false;dpAttachedAt=dpQuietAt=0;dpAlt={};dpStarted=dpFailed=false;dpCable=dpPending=0;dpDeadline=nowMs=dpRetryAt=dpStatusAt=0;dpStartAttempts=dpStatusAttempts=0;
  dpDeferSignature=~0u;dpIrqBits=0;
  locked=false;sampleOk=interruptOk=openOk=true;boxFail=false;enables=disables=gets=0;pdInterrupt=vdmInterrupt=0;requests.clear();positions.clear();
  cableSample={};cableSample.cc0=0x40|(powered?1:2);cableSample.pd=128;cableSample.bc=0x80;cableSample.valid=true;
@@ -136,6 +136,48 @@ int main(){unsigned cases=0;B5qDpPortState out{};
   assert(b5q_dp_port_poll(&out)&&out.hpd&&out.configured&&out.reverse==int(orientation)&&out.lanes==4&&out.generation==generation&&requests.size()==before);
   tracePort(out);cases++;
  }
+
+ // Captured PR_SWAP: source/reverse active8a, sink-transition99,
+ // mid-command Detached/empty cached packet, stable sinkDFP b1.
+ for(unsigned fault:{0u,1u,2u}){
+  reset(false);cableSample.cc0=0x8a;replies[0x10]=packet(0x10,2);
+  vdmInterrupt=15;pdInterrupt=12;assert(b5q_dp_port_poll(&out)&&out.configured&&out.reverse==1&&!out.hpd);
+  if(fault==0){detachStatus=true;nowMs+=500;
+   assert(!b5q_dp_port_poll(&out)&&!dpFailed&&dpRecovering&&out.error==unsigned(PdError::Detached));detachStatus=false;
+  }else if(fault==1){replies[0x10]={};replies[0x10][0]=0x4b;replies[0x10][1]=0x10;nowMs+=500;
+   assert(!b5q_dp_port_poll(&out)&&!dpFailed&&dpRecovering&&out.error==unsigned(PdError::Packet));
+  }
+  cableSample.cc0=0x99;nowMs+=10;assert(b5q_dp_port_poll(&out)&&!out.configured&&!dpFailed);
+  const unsigned before=enables;nowMs=dpRetryAt-1;assert(b5q_dp_port_poll(&out)&&enables==before);
+  // If the detach is visible between polls it is a fresh attachment. A
+  // detach inside a mailbox command was exercised above and must recover too.
+  if(fault==2){cableSample.cc0=0;assert(b5q_dp_port_poll(&out)&&!out.attached);}
+  cableSample.cc0=0xb1;cableSample.pd=0x80;cableSample.bc=0x85;
+  replies[0x10]=packet(0x10,2|128);nowMs+=2500;vdmInterrupt=15;pdInterrupt=12;
+  assert(b5q_dp_port_poll(&out)&&out.configured&&out.hpd&&out.reverse==1&&out.lanes==4&&!dpFailed);
+  assert(requests[requests.size()-3]==1); // sinkDFP explicitly restarts Discover
+  cases++;
+ }
+ // A transient mailbox detach during the restart itself uses the same
+ // bounded recovery budget, rather than permanently latching Failed.
+ reset(false);active(out);cableSample.cc0=0x71;
+ assert(b5q_dp_port_poll(&out)&&dpRecovering&&!dpFailed);
+ nowMs=dpRetryAt;detachStart=true;
+ assert(!b5q_dp_port_poll(&out)&&dpRecovering&&!dpFailed&&dpRecoveryAttempts==2);
+ nowMs=dpRetryAt;vdmInterrupt=15;pdInterrupt=12;
+ assert(b5q_dp_port_poll(&out)&&out.configured&&out.hpd&&!dpFailed);cases++;
+ // A broken active session cannot restart unboundedly even if each new
+ // negotiation succeeds then produces another stale Status packet.
+ reset();active(out);replies[0x10]={};replies[0x10][0]=0x4b;replies[0x10][1]=0x10;
+ for(unsigned attempt=0;attempt<4;attempt++){
+  dpAlt.hpd=false;nowMs+=500;assert(!b5q_dp_port_poll(&out)&&!out.configured);
+  if(attempt<3){assert(!dpFailed&&dpRecoveryAttempts==attempt+1);nowMs=dpRetryAt;
+   replies[0x10]=packet(0x10,2|128);vdmInterrupt=15;pdInterrupt=12;
+   assert(b5q_dp_port_poll(&out)&&out.configured);
+   replies[0x10]={};replies[0x10][0]=0x4b;replies[0x10][1]=0x10;
+  }else assert(dpFailed&&dpRecoveryAttempts==3);
+ }
+ {const unsigned before=enables;nowMs+=60000;assert(b5q_dp_port_poll(&out)&&enables==before);cases++;}
 
  // Real board event lengths must allow a second ModeVDO, and keep its
  // objectposition through Enter and Configure on later polls.

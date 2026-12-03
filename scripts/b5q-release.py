@@ -115,8 +115,8 @@ class Release:
             prior+=previous['GPUBundle_cdhashes']
         if any(not isinstance(value,str)for value in prior):raise ValueError('Prior plugin CDHash must be text')
         prior=sorted(set(value.strip().lower() for value in prior))
-        if len(prior)>1 or any(not re.fullmatch('[0-9a-f]{40}',v)for v in prior):
-            raise ValueError('Keep at most one valid prior plugin CDHash')
+        if len(prior)>(2 if record else 1) or any(not re.fullmatch('[0-9a-f]{40}',v)for v in prior):
+            raise ValueError('Keep at most one verified previous plugin/Turnip pair')
         if not prior:raise ValueError('Plugin update requires --prior-plugin-package or --keep-prior-plugin-cdhash for first-boot compatibility')
         self.prior_plugin_cdhashes=prior
         if getattr(self.args,'reuse_metal_overlay',None):

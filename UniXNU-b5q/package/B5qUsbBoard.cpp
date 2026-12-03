@@ -359,7 +359,8 @@ B5qDp::AltMode dpAlt;bool dpStarted=false,dpFailed=false;uint32_t dpCable=0,dpPe
 uint64_t dpDeadline=0;
 uint64_t dpRetryAt=0,dpStatusAt=0;
 uint64_t dpAttachedAt=0,dpQuietAt=0;
-unsigned dpStartAttempts=0,dpStatusAttempts=0;
+unsigned dpStartAttempts=0,dpStatusAttempts=0,dpRecoveryAttempts=0,dpPower=0;
+bool dpRecovering=false;
 uint32_t dpDeferSignature=~0u,dpIrqBits=0;
 uint64_t dpNow(){uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);return ns/1000000;}
 }
@@ -370,6 +371,17 @@ extern "C" bool b5q_dp_port_poll(B5qDpPortState *out){
  B5qMax77705::Cable cable;const bool sampled=B5qMax77705::readCable(*maxim,cable);
  PdicIo io;B5qDp::Mailbox<PdicIo> mailbox(io);bool ok=sampled;
  const uint32_t signature=sampled?cable.dpSessionSignature():0;
+ // Power role is deliberately absent from dpSessionSignature: a PR_SWAP
+ // keeps the data lanes. Mailbox/VDM state may nevertheless be reset by it.
+ auto recover=[&](B5qDp::PdError reason){
+  if(dpRecoveryAttempts>=3){dpAlt.reject(reason);return false;}
+  ++dpRecoveryAttempts;const unsigned delayMs=dpRecoveryAttempts==1?500:dpRecoveryAttempts==2?1000:2000;
+  (void)mailbox.enable(false);dpStarted=dpFailed=false;dpPending=dpIrqBits=0;
+  dpAlt.reject(reason);dpRecovering=true;dpStartAttempts=dpStatusAttempts=0;
+  dpRetryAt=dpNow()+delayMs;dpStatusAt=0;
+  IOLog("B5qDP: pdic-recover reason=%u attempt=%u/3 settle_ms=%u power=%u rev=%d\n",
+    unsigned(reason),dpRecoveryAttempts,delayMs,cable.power(),cable.orientation());return true;
+ };
  // Source must establish VBUS before optional DP opcode discovery can
  // wait on the same role worker. Keep an existing active DP link intact.
  if(sampled&&!dpStarted&&cable.sourceVbus(cable.role())&&!(cable.bc&0x80)){
@@ -385,20 +397,31 @@ extern "C" bool b5q_dp_port_poll(B5qDpPortState *out){
   if(dpStarted)mailbox.enable(false);
   dpStarted=dpFailed=false;dpCable=dpPending=0;dpAlt.reset();
   dpDeferSignature=~0u;dpIrqBits=0;
-  dpRetryAt=dpStatusAt=0;dpStartAttempts=dpStatusAttempts=0;
+  dpRetryAt=dpStatusAt=0;dpStartAttempts=dpStatusAttempts=dpRecoveryAttempts=dpPower=0;dpRecovering=false;
  }else{
   if(signature!=dpCable){
    if(dpStarted)mailbox.enable(false);
    dpAlt.reset();dpStarted=dpFailed=false;dpCable=signature;dpPending=0;
    dpIrqBits=0;
-   dpRetryAt=dpStatusAt=0;dpStartAttempts=dpStatusAttempts=0;
+   dpRetryAt=dpStatusAt=0;dpStartAttempts=dpStatusAttempts=dpRecoveryAttempts=0;dpPower=0;dpRecovering=false;
   }
+  if(dpPower&&dpPower!=cable.power()&&cable.role()==2&&(dpStarted||dpFailed||dpRecovering)){
+   // No charger/OTG writes: only re-arm the original PDIC negotiation after
+   // the role worker has had the settling interval to complete PR_SWAP.
+   if(!recover(B5qDp::PdError::Detached)){(void)mailbox.enable(false);dpStarted=false;dpFailed=true;}
+  }
+  dpPower=cable.power();
   if(!dpStarted&&!dpFailed&&dpNow()>=dpRetryAt){
    ++dpStartAttempts;
    if(dpStartAttempts==1){dpAttachedAt=dpNow();dpQuietAt=dpNow()+30000;}
-   dpStarted=dpAlt.start(mailbox,cable.power()==1&&cable.role()==2,dpStartAttempts>1);
+   const bool forceIdentity=dpRecovering||dpStartAttempts>1;
+   dpStarted=dpAlt.start(mailbox,cable.power()==1&&cable.role()==2,forceIdentity);
+   if(dpStarted)dpRecovering=false;
    dpFailed=!dpStarted&&(dpAlt.error!=B5qDp::PdError::Timeout||dpStartAttempts>=3);
    dpRetryAt=dpNow()+1000;dpDeadline=dpNow()+3000;ok=dpStarted;
+   if(!dpStarted&&(dpAlt.error==B5qDp::PdError::Detached||
+      (dpRecovering&&dpAlt.error==B5qDp::PdError::Packet)))
+    (void)recover(dpAlt.error);
    IOLog("B5qDP: pdic-start ok=%u sinkDfp=%u role=%d power=%u sig=%x err=%u mbx=%u\n",
      dpStarted,cable.power()==1&&cable.role()==2,cable.role(),cable.power(),signature,unsigned(dpAlt.error),unsigned(mailbox.error));
   }
@@ -426,6 +449,7 @@ extern "C" bool b5q_dp_port_poll(B5qDpPortState *out){
     // A missed HPD interrupt must not permanently strand an active Alt Mode.
     const bool requested=mailbox.request(16,dpAlt.modePosition,1,true);
     if(requested)dpPending|=1u<<4;
+    else {ok=false;dpAlt.reject(mailbox.error);} // Do not consume a stale/empty reply after Detached.
     IOLog("B5qDP: pdic-status-retry attempt=%u ok=%u err=%u\n",dpStatusAttempts,requested,unsigned(mailbox.error));
    }
    // Firmware can omit an earlier VDM interrupt. Recover its cached packet
@@ -462,9 +486,16 @@ extern "C" bool b5q_dp_port_poll(B5qDpPortState *out){
     retryIdentity=dpAlt.phase==B5qDp::AltMode::Phase::Identity&&dpStartAttempts<3;
     ok=false;dpAlt.reject(B5qDp::PdError::Timeout);}
    if(!ok||dpAlt.phase==B5qDp::AltMode::Phase::Failed){
+    const auto reason=dpAlt.error!=B5qDp::PdError::None?dpAlt.error:mailbox.error;
+    const bool transient=reason==B5qDp::PdError::Detached||
+      (reason==B5qDp::PdError::Packet&&dpStatusAttempts>0);
+    if(transient&&recover(reason)){
+     // The next poll must observe a valid attachment after bounded settling.
+    }else{
     const bool disabled=mailbox.enable(false);dpStarted=false;dpFailed=!(retryIdentity&&disabled);
     if(!dpFailed){dpPending=0;dpIrqBits=0;dpRetryAt=dpNow()+1000;
      IOLog("B5qDP: pdic-retry attempt=%u force-identity=1\n",dpStartAttempts+1);}
+    }
    }
   }
  }
@@ -479,5 +510,5 @@ extern "C" void b5q_dp_port_stop(void){
  if(!openMaxim())return;IOLockLock(maxim->lock);
  if(dpStarted){PdicIo io;B5qDp::Mailbox<PdicIo> mailbox(io);mailbox.enable(false);}
  dpStarted=dpFailed=false;dpPending=dpCable=0;dpAlt.reset();dpDeferSignature=~0u;dpIrqBits=0;
- dpRetryAt=dpStatusAt=0;dpStartAttempts=dpStatusAttempts=0;IOLockUnlock(maxim->lock);
+ dpRetryAt=dpStatusAt=0;dpStartAttempts=dpStatusAttempts=dpRecoveryAttempts=dpPower=0;dpRecovering=false;IOLockUnlock(maxim->lock);
 }

@@ -1,0 +1,57 @@
+Bounded failure telemetry and effective reclaim-policy fields; no change to image ownership or callbacks.
+
+--- a/NativeBridgeMetalFrontend.mm
++++ b/NativeBridgeMetalFrontend.mm
+@@ -798,9 +798,17 @@
++static NSString *lastError();
+ static void refuseSurface(uint32_t step,IOSurfaceRef surface,MTLTextureDescriptor *d,NSUInteger plane,uint64_t offset,uint64_t row) {
+  gSurfaceRefusals++;
+  SurfaceRefusal r={step,surface?IOSurfaceGetPixelFormat(surface):0,surface?(uint32_t)IOSurfaceGetPlaneCount(surface):0,(uint32_t)plane,
+                    d?(uint32_t)d.pixelFormat:0,offset,row,surface?IOSurfaceGetAllocSize(surface):0,d?d.width:0,d?d.height:0,
+                    surface?IOSurfaceGetWidth(surface):0,surface?IOSurfaceGetHeight(surface):0,textureRotation(d),textureFlag(d,"framebufferOnly")};
+- std::lock_guard<std::mutex> lock(gProblemLock);gSurfaceLastRefusal=r;
++ {std::lock_guard<std::mutex> lock(gProblemLock);gSurfaceLastRefusal=r;}
++ // Failure-only blind spot: WebKit does not enable the render-server's
++ // texture-log. Preserve the first four refusals without logging each frame.
++ static std::atomic<uint32_t> reports;
++ if(reports.fetch_add(1,std::memory_order_relaxed)<4)
++  NBLOG(@"native-metal: surface-refusal step=%u id=%u desc=%llux%llu fmt=%u plane=%u rows=%llu alloc=%llu error=%@",
++   step,surface?IOSurfaceGetID(surface):0,(unsigned long long)r.width,(unsigned long long)r.height,
++   d?(uint32_t)d.pixelFormat:0,(unsigned)plane,(unsigned long long)row,(unsigned long long)r.allocation,lastError());
+ }
+ static void noteFormat(uint32_t format,bool made) {
+  std::lock_guard<std::mutex> lock(gProblemLock);
+--- a/bridge/NativeMetalObjects.rs
++++ b/bridge/NativeMetalObjects.rs
+@@ -247,6 +247,10 @@
+         std::env::var("TU_DARWIN_BO_CACHE_IDLE_TRIM").unwrap_or_else(|_|"0".into()),
+         std::env::var("NATIVE_METAL_PURGE").unwrap_or_else(|_|"1".into()),
+         std::env::var("SHENG_DIAG").unwrap_or_else(|_|"0".into()));
++    let mut text=text;
++    for name in ["METAL2VULKAN_PRESSURE_POLL", "METAL2VULKAN_RESERVE_IDLE_MS", "NATIVE_METAL_IMPORT_IDLE_MS", "NATIVE_METAL_PURGE_AGE_MS", "TU_DARWIN_BO_CACHE_MAX_MB", "TU_DARWIN_BO_CACHE_MAX_BO_MB"] {
++        text.push_str(&format!("{name}={}\n", std::env::var(name).unwrap_or_else(|_| "default".into())));
++    }
+     let text: String = text.chars().take(64 * 1024).collect();
+     let _ = std::fs::write(path, text);
+ }
+--- a/tools/test-surface-retirement-monitor.py
++++ b/tools/test-surface-retirement-monitor.py
+@@ -23,11 +23,18 @@
+ #include <new>
+ #include <thread>
+ #include <vector>
++#include <set>
++#include <cstdint>
+ extern "C" id class_createInstance(Class, unsigned long);
+ using NSUInteger=unsigned long;
+ constexpr bool NO=false;
+ struct Surface {unsigned refs=1,uses=0;std::mutex *lock=nullptr;};
+ using IOSurfaceRef=Surface *;
++static std::atomic<uint64_t> gUseStillNonzero,gResidualUseIdSamples;
++static std::mutex gResidualUseLock;
++static auto &gResidualUseIds=*new std::set<uint32_t>;
++static bool IOSurfaceIsInUse(Surface *s){return s->uses!=0;}
++static uint32_t IOSurfaceGetID(Surface *s){return uint32_t(uintptr_t(s));}
+ static void checkUnlocked(Surface *s) {
+     if(!s->lock->try_lock())std::abort();
+     s->lock->unlock();

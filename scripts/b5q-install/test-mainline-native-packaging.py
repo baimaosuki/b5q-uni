@@ -206,7 +206,7 @@ with tempfile.TemporaryDirectory(prefix='overlay-trust-lifecycle-') as td:
   try:pair_overlay(R/'UniXNU',tree,overlay,trust,keep_prior_plugin_cdhash=prior)
   except ValueError:assert trust.read_bytes()==before;return
   raise AssertionError('invalid prior or current plugin trust accepted')
- for prior in ([old,current],['0'*39],['0'*42],['g'*40],['00 '*20],[None],None,bytes(20)):
+ for prior in ([old,current,newer],['0'*39],['0'*42],['g'*40],['00 '*20],[None],None,bytes(20)):
   refused_prior(prior)
  signed_overlay(4,multiple=True);refused_prior([])
  signed_overlay(3)
@@ -217,6 +217,26 @@ with tempfile.TemporaryDirectory(prefix='overlay-trust-lifecycle-') as td:
  trust.write_bytes(bundle(modules+[modules[-1]]));refused_prior([])
  malformed=bytearray(modules[-1]);malformed[-1]=1
  trust.write_bytes(bundle(originals+[bytes(malformed)]));refused_prior([])
+ # A rebuilt Turnip is executable too: both current hashes and the last
+ # installed pair must be trusted, with no older generation accumulation.
+ signed_overlay(7);main_raw=exe.read_bytes();main_hash=inspect_code_directories(main_raw)[0]['cdhash']
+ signed_overlay(8);library_raw=exe.read_bytes();library_hash=inspect_code_directories(library_raw)[0]['cdhash']
+ library_name='NativeAdrenoMetal.bundle/Contents/MacOS/libvulkan_freedreno.dylib'
+ (overlay/library_name).write_bytes(library_raw);exe.write_bytes(main_raw)
+ report=json.loads((overlay/'overlay.json').read_text());report['cdhashes']=[main_hash]
+ report['files'][name]=dict(bytes=len(main_raw),sha256=hashlib.sha256(main_raw).hexdigest())
+ report['files'][library_name]=dict(bytes=len(library_raw),sha256=hashlib.sha256(library_raw).hexdigest())
+ report['library_cdhashes']=[library_hash];report['Turnip_unchanged']=False
+ (overlay/'overlay.json').write_text(json.dumps(report));trust.write_bytes(baseline)
+ actual=pair_overlay(R/'UniXNU',tree,overlay,trust,keep_prior_plugin_cdhash=[old,current])
+ modules,known=trust_codec.modules(trust.read_bytes())
+ assert {main_hash,library_hash,old,current}<=known and modules[:-1]==originals
+ prior_modules=trust.read_bytes();bad=copy.deepcopy(report);bad['library_cdhashes']=[old]
+ (overlay/'overlay.json').write_text(json.dumps(bad))
+ try:pair_overlay(R/'UniXNU',tree,overlay,trust)
+ except ValueError:assert trust.read_bytes()==prior_modules
+ else:raise AssertionError('unverified Turnip accepted')
+ print('PASS current plugin/Turnip pair and previous pair trusted; original modules unchanged, corrupt library refused')
  print('PASS bounded current/prior plugin trust lifecycle, upstream module bytes, idempotence and invalid-input rejection')
 
 # The existing release entry must carry only the explicitly selected previous
@@ -230,6 +250,8 @@ with tempfile.TemporaryDirectory(prefix='release-prior-plugin-')as td:
  release.args=SimpleNamespace(reuse_firmware_run=None,reuse_loader_ci=None,mode='resume',keep_prior_plugin_cdhash=[],prior_plugin_package=str(package))
  release.command=lambda *args:None
  release.preflight();assert release.prior_plugin_cdhashes==[previous]
+ package.write_text(json.dumps(dict(passed=True,GPUBundle_cdhashes=[previous,'56'*20],GPUBundle_transition_cdhashes=[older])))
+ release.preflight();assert set(release.prior_plugin_cdhashes)=={previous,'56'*20}
  release.args.prior_plugin_package=None
  try:release.preflight()
  except ValueError:pass
@@ -423,3 +445,21 @@ with tempfile.TemporaryDirectory(prefix='native-system-bind-',dir=W) as td:
  (t/'target.c').write_text(head+view)
  subprocess.run([llvm/'clang','-target','arm64e-apple-macos27.0','-isysroot',sdk,'-O2','-Wall','-Wextra','-Werror','-c',t/'target.c','-o',t/'view.o'],env=dict(os.environ,LD_LIBRARY_PATH=str(R/'tools/llvm21/usr/lib/x86_64-linux-gnu')),check=True)
  print('PASS native GPU System-view helpers arm64e SDK compile; full private VFS translation units validated by CI')
+
+# The production overlay sequence must apply against the installed base,
+# including worker-start and its matching Turnip patch. No binary hash pins.
+from b5q_display import OVERLAY_PATCHES,apply_mesa
+with tempfile.TemporaryDirectory(prefix='paired-upstream-overlay-',dir=W)as td:
+ t=Path(td);tree=R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree'
+ component,_=overlay_frontend(tree,t,[R/'UniXNU-b5q/patches/tools'/name for name in OVERLAY_PATCHES])
+ from b5q_m2v import qualified_source,runtime_patches
+ runtime=qualified_source(R/'sources/b5q-mainline-alignment/metal2vulkan-34cffff2d3b02417',
+     [*runtime_patches(R/'UniXNU'),component/'bridge/patches/0096-consumer-worker-start.patch'])
+ assert runtime.is_dir()
+ mesa=t/'mesa';original=R/'artifacts/b5q-mainline-alignment-local/mesa-work'
+ revision=subprocess.check_output(['git','-C',str(original),'rev-parse','HEAD'],text=True).strip()
+ subprocess.run(['git','clone','--quiet','--shared','--no-checkout',str(original),str(mesa)],check=True)
+ subprocess.run(['git','-C',str(mesa),'checkout','--quiet','--detach',revision],check=True)
+ pins=json.loads((R/'UniXNU/scripts/data/adreno-compiler-inputs.json').read_text())
+ apply_mesa(mesa,[*[R/'UniXNU'/name for name in pins['patches']],R/'UniXNU-b5q/patches/tools/turnip-darwin-fence-watcher-qos.patch'],revision)
+ print('PASS production overlay and paired runtime/Turnip patch order; installed baseline stays separate')
