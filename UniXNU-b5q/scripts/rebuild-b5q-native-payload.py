@@ -260,7 +260,7 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
     assert b'B5qBacklight: stage=request level=%u count=%u\n'in raw
     for n in ['NativeSandboxGrantProcess','backboardd,WindowServer,corebrightnessd','force-brightness-control']:
         assert n.encode()+b'\0'in raw,n
-    for marker in [b'path=framebuffer',b'B5qVM: state phase=',b'B5qVM: enable-swap flags=',b'B5qWifi: power-begin',b'hub-history-before-cc27',b'host-cc27-dequeue',b'B5qVideo: surface-lookup',b'B5qVideo: request-details',b'B5qVideo: tile-format']:
+    for marker in [b'path=framebuffer',b'B5qVM: state phase=',b'B5qVM: enable-swap flags=',b'B5qWifi: power-begin',b'qcom-dwc3: s2-cmd #',b'qcom-dwc3: s2-td stage=',b'qcom-dwc3: s2-ep0-dw4 ',b'B5qVideo: surface-lookup',b'B5qVideo: request-details',b'B5qVideo: tile-format']:
         assert marker in raw,('missing current linked diagnostic',marker)
     # Validate the returned regulatory behavior boundary, not removed log text.
     from b5q_abi import object_symbols

@@ -2123,6 +2123,11 @@ kind = "source"
 reference = "reports/batch1-final.json"
 result = "Complete local source preflight before one package-only CI; actual final ADT/APFS/signature/contents verification still pending. Source proof is distinguished from final hardware acceptance."
 
+[[area.evidence]]
+kind = "source"
+reference = "scripts/rebuild-b5q-native-payload.py"
+result = "Require genuine slot2 command/TD/EP0 evidence in returned binaries; stopped-cc27 log text is obsolete. Actual candidate passed complete ABI/PAC/signature/ESP checks; native TEXT spare256B, hardware pending."
+
 [[area]]
 id = "diagnostics"
 status = "implemented"
