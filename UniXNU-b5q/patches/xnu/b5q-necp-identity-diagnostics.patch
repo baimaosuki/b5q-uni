@@ -11,7 +11,7 @@ Read-only bounded Safari/WebKit local-policy UUID evidence; no policy changes.
 + * under the existing shared policy lock; format outside that lock. */
 +struct b5q_necp_snapshot {
 + uuid_t app,real,responsible;
-+ uint32_t ids[3],result,policy,drop_flags,mask,sequence;
++ uint32_t ids[3],result,policy,drop_flags,sequence;uint64_t mask;
 + int pid,platform,info_platform;
 + bool ready;
 +};
@@ -67,8 +67,8 @@ Read-only bounded Safari/WebKit local-policy UUID evidence; no policy changes.
 +   ((s->drop_flags&NECP_KERNEL_POLICY_DROP_FLAG_LOCAL_NETWORK)&&!(s->drop_flags&NECP_KERNEL_POLICY_DROP_FLAG_SUPPRESS_ALERTS)?"PROMPT-DROP":"DROP"):"OTHER";
 + uuid_string_t app,real,owner;
 + uuid_unparse(s->app,app);uuid_unparse(s->real,real);uuid_unparse(s->responsible,owner);
-+ printf("B5qNECP: sample=%u/64 pid=%d platform=%d info_platform=%d policy=%u result=%u decision=%s drop=%x mask=%x\n",
-+  s->sequence,s->pid,s->platform,s->info_platform,s->policy,s->result,decision,s->drop_flags,s->mask);
++ printf("B5qNECP: sample=%u/64 pid=%d platform=%d info_platform=%d policy=%u result=%u decision=%s drop=%x mask=%llx\n",
++  s->sequence,s->pid,s->platform,s->info_platform,s->policy,s->result,decision,s->drop_flags,(unsigned long long)s->mask);
 + printf("B5qNECP: sample=%u application_uuid=%s id=%u hit=%u\n",s->sequence,app,s->ids[0],s->ids[0]!=0);
 + printf("B5qNECP: sample=%u real_application_uuid=%s id=%u hit=%u\n",s->sequence,real,s->ids[1],s->ids[1]!=0);
 + printf("B5qNECP: sample=%u responsible_application_uuid=%s id=%u hit=%u\n",s->sequence,owner,s->ids[2],s->ids[2]!=0);

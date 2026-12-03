@@ -146,7 +146,7 @@ struct Proc{const char *name;int pid,platform;};typedef struct Proc *proc_t;
 struct necp_socket_info{union{struct sockaddr sa;struct sockaddr_in sin;struct sockaddr_in6 sin6;}remote_addr;int is_platform_binary;};
 struct necp_aggregate_result{unsigned routing_result,policy_id;struct{unsigned drop_flags;}routing_result_parameter;};
 struct necp_uuid_id_mapping{uint32_t id;};
-static unsigned necp_kernel_application_policies_condition_mask=123,lines,lookups;static time_t seconds=10;static bool policyLocked;
+static uint64_t necp_kernel_application_policies_condition_mask=0x10000007bULL;static unsigned lines,lookups;static time_t seconds=10;static bool policyLocked;
 static const char *proc_best_name(proc_t p){return p->name;}static int proc_pid(proc_t p){return p->pid;}
 static int necp_is_platform_binary(proc_t p){return p->platform;}
 static void microuptime(struct timeval *t){t->tv_sec=seconds;t->tv_usec=0;}
@@ -168,7 +168,7 @@ int main(void){
  assert(!capture(&other,NULL,&info,&result).ready);assert(!capture(NULL,NULL,&info,&result).ready);
  info.remote_addr.sin.sin_addr.s_addr=htonl(0x08080808);assert(!capture(&safari,NULL,&info,&result).ready);
  info.remote_addr.sin.sin_addr.s_addr=htonl(0xc0a806c6);
- for(unsigned i=0;i<4;i++){struct b5q_necp_snapshot s=capture(&webkit,&safari,&info,&result);assert(s.ready&&s.ids[0]==42&&!s.ids[1]&&s.ids[2]==42&&s.sequence==i+1&&s.result==1&&s.policy==55&&s.platform==1);}
+ for(unsigned i=0;i<4;i++){struct b5q_necp_snapshot s=capture(&webkit,&safari,&info,&result);assert(s.ready&&s.ids[0]==42&&!s.ids[1]&&s.ids[2]==42&&s.sequence==i+1&&s.result==1&&s.policy==55&&s.platform==1&&s.mask==0x10000007bULL);}
  for(unsigned i=0;i<10000;i++)assert(!capture(&safari,NULL,&info,&result).ready);
  for(unsigned i=4;i<64;i++){seconds++;assert(capture(&safari,NULL,&info,&result).ready);assert(!capture(&safari,NULL,&info,&result).ready);}
  seconds+=1000;assert(!capture(&safari,NULL,&info,&result).ready);assert(lines==256&&lookups==192);
