@@ -94,6 +94,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
+      # Patched GPU sources are reusable only for identical ordered inputs.
+      # Never restore an older patch tree through a toolchain-only prefix.
       - name: Restore GPU source and incremental compiler caches
         id: gpu-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
@@ -109,10 +111,9 @@ jobs:
             UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree/build/turnip-smoke
             ~/.cargo/registry
             ~/.cargo/git/db
-          key: ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v2-${{ hashFiles('UniXNU/scripts/data/adreno-compiler-inputs.json', 'UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/components.toml', 'UniXNU-b5q/patches/tools/**', 'UniXNU-b5q/scripts/b5q_m2v.py', 'UniXNU-b5q/scripts/b5q_display.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v3-${{ hashFiles('UniXNU/scripts/data/adreno-compiler-inputs.json', 'UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/components.toml', 'UniXNU-b5q/patches/tools/**', 'UniXNU-b5q/scripts/b5q_m2v.py', 'UniXNU-b5q/scripts/b5q_display.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v2-${{ hashFiles('UniXNU/scripts/data/adreno-compiler-inputs.json', 'UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/components.toml', 'UniXNU-b5q/patches/tools/**', 'UniXNU-b5q/scripts/b5q_m2v.py', 'UniXNU-b5q/scripts/b5q_display.py') }}-
-            ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v2-
+            ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v3-${{ hashFiles('UniXNU/scripts/data/adreno-compiler-inputs.json', 'UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/components.toml', 'UniXNU-b5q/patches/tools/**', 'UniXNU-b5q/scripts/b5q_m2v.py', 'UniXNU-b5q/scripts/b5q_display.py') }}-
       - name: Restore Homebrew downloads
         id: brew-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
