@@ -730,7 +730,7 @@ index 0d76d14..a2a4e75 100644
    Status = GetMap (&Map, &Capacity, &MapSize, &Key, &Stride);
    if (EFI_ERROR (Status)) { goto Fail; }
    FirmwareFdt = ((InputsOffset != MAX_UINTN) || (OutsideOffset != MAX_UINTN)) ? LocateFirmwareFdt (Map, MapSize, Stride) : 0;
-@@ -1258,9 +1295,15 @@ Boot (
+@@ -1258,9 +1295,16 @@ Boot (
      Status = GetMap (&Map, &Capacity, &MapSize, &Key, &Stride);
      if (EFI_ERROR (Status)) { goto Fail; }
    }
@@ -745,7 +745,9 @@ index 0d76d14..a2a4e75 100644
 -  ReleaseOutsidePayload = (InputsOffset != MAX_UINTN) && (OutsideOffset != MAX_UINTN) &&
 +  ReleaseOutsidePayload = (UsbAdt.Ready == MAX_UINTN) && (InputsOffset != MAX_UINTN) && (OutsideOffset != MAX_UINTN) &&
                            !DarwinBootArgDisabled (CommandLine, "payload-disk-outside=0");
-   OutsideBootServices = (OutsideOffset != MAX_UINTN) &&
+-  OutsideBootServices = (OutsideOffset != MAX_UINTN) &&
++  // Samsung firmware DMA owners are still live after ExitBootServices.
++  OutsideBootServices = (UsbAdt.Ready == MAX_UINTN) && (DpAdt.Ready == MAX_UINTN) && (OutsideOffset != MAX_UINTN) &&
                          !DarwinBootArgDisabled (CommandLine, "outside-bs=0");
 @@ -1268,9 +1311,9 @@ Boot (
      Print (L"DARWINBOOT: payload disk not located; disabling outside-bs for safety\n");

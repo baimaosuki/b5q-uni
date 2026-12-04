@@ -227,6 +227,7 @@ jobs:
           set -euo pipefail
           ./unixnu defconfig b5q_macos_defconfig --device ../UniXNU-b5q --os "$OS_PROFILE"
           ./unixnu tree --device ../UniXNU-b5q --os "$OS_PROFILE"
+          git -C out/b5q/macos-27.3-26C5035r/b5q_macos/tree/drivers/ArmCpu apply -p3 "$GITHUB_WORKSPACE/UniXNU-b5q/patches/tools/b5q-armcpu-smp-serial-lock.patch"
       - name: Prepare native container seed and signed board stand-in
         if: ${{ !inputs.reuse_kernel_run }}
         run: |

@@ -381,6 +381,13 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
             keep_prior_plugin_cdhash=keep_prior_plugin_cdhash)
         audio_report=pair_audio_hal(ci,W,trust_path,keep_prior_audio_hal_cdhash)
         trust=trust_path.read_bytes()
+        trust_codec=load('paired_trust_codec',R/'UniXNU-b5q/scripts/pair-b5q-seed-trust.py')
+        baseline_modules,_=trust_codec.modules(baseline_trust.read_bytes())
+        paired_modules,paired_hashes=trust_codec.modules(trust)
+        assert all(module in paired_modules for module in baseline_modules),'upstream trust module changed'
+        required=set(overlay_report['cdhashes']+overlay_report.get('library_cdhashes',[])+list(keep_prior_plugin_cdhash))
+        if audio_report:required.update([audio_report['cdhash'],*keep_prior_audio_hal_cdhash])
+        assert required<=paired_hashes,'current/installed previous executable absent from trust'
         for cdhash in overlay_report['overlay_cdhashes']:
             assert bytes.fromhex(cdhash) in trust,'plugin CDHash absent from paired ESP'
         if audio_report:assert bytes.fromhex(audio_report['cdhash']) in trust
@@ -440,6 +447,7 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
         proof=subprocess.check_output([str(OLD/'verify-native-log'),str(esp),str(OLD/'native-log-gpt.bin')],text=True)
         (W/'native-log-proof.txt').write_text(proof)
     result=dict(passed=True,status='HOST_VERIFIED_PENDING_HARDWARE',ci_run=expected['id'],commit=expected['head_sha'],esp=rec(esp),members=members,
+        current_and_previous_executables_trusted=True,upstream_trust_modules_unchanged=True,
         fixups=board['payload']['text_fixups'],kernel_args_bytes=len(line.encode()),linked_boot_policy_verified=True,backlight_source_identity_verified=True,
         GPUBundle=str(plugin),GPUBundle_cdhashes=sorted(set(overlay_report['cdhashes']+overlay_report.get('library_cdhashes',[]))),GPUBundle_transition_cdhashes=overlay_report.get('kept_prior_plugin_cdhashes',[]),GPUBundle_trust=overlay_report,GPUBundle_rebuilt=reuse_metal_overlay is None,firmware_rebuilt=any(j['name']=='b5q UEFI source build' and j['conclusion']=='success' for j in json.loads((W/'ci-jobs.json').read_text())),firmware=rec(fd),loader=rec(loader),loader_source=loader_source,runtime_rebuilt=False,system_Data_rebuilt=False,system_partition_written=False,GPT_written=False,
         native_UUID_preserved=True,hardware_verified=False,payload_built_locally=payload_template_ci is not None or audio_report is not None,CI_conclusion=expected['conclusion'])

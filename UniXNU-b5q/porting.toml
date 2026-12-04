@@ -9,6 +9,7 @@ summary = "Samsung Galaxy Z Flip5 SM-F7310; original F7310ZCS7EYF3 GPU and stati
 [[area]]
 id = "configuration"
 upstream_alignment = "UniXNU f383c9fa：板级Samsung handoff重基DarwinBoot59fcf5d，移除已被主线吸收的Metal/ArmCpu补丁；GPU/Metal/loader本地编译与150项XNU补丁通过，CI及实机待验。"
+smp_trust_recovery = "ArmCpu7620b651补回启动串行/GICD锁/原子计数；Samsung loader保留DMA所有权并有界记录outside范围；按stack10实装Metal/Turnip/HAL签名配对TrustCache，冷启动实机待验。"
 status = "host-verified"
 components = ["ArmDTPlatform", "ArmCpu", "DarwinBoot", "XnuPrelink", "SoftwareAES", "AppleKeyStoreState", "GopFramebuffer", "Adreno740", "AdrenoMetal", "QcomDwc3", "QcomGeniSpi", "RamBlock", "VerifiedRoot"]
 paths = ["board.toml", "feeds.toml", "configs/**", "scripts/package.sh", "README.md", "local.toml.example", "package/B5qBootPolicy.c"]

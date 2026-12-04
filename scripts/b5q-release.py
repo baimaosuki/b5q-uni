@@ -39,6 +39,34 @@ def git(*args):
     return subprocess.check_output(['git','-C',str(ROOT),*args],text=True).strip()
 
 
+def verified_previous_package(path):
+    """Validate the actual signed previous binaries, not just copied CDHashes."""
+    path=Path(path);record=json.loads(path.read_text())
+    if not record.get('passed'):raise ValueError('Previous package is not verified')
+    sys.path.insert(0,str(ROOT/'UniXNU-b5q/scripts'))
+    from b5q_codesign import inspect_code_directories
+    def binary(relative,expected):
+        source=path.parent/relative;raw=source.read_bytes()
+        directories=inspect_code_directories(raw)
+        if (not directories or any(not d['page_hashes_valid'] or raw[d['offset']+39]!=12 for d in directories)
+                or {d['cdhash']for d in directories}!=set(expected)):
+            raise ValueError('Previous signed executable differs: '+relative)
+        return sha(source)
+    if record.get('GPUBundle_cdhashes'):
+        expected=set(record['GPUBundle_cdhashes']);actual=set()
+        for name in ['NativeAdrenoMetal','libvulkan_freedreno.dylib']:
+            relative='NativeAdrenoMetal.bundle/Contents/MacOS/'+name
+            raw=(path.parent/relative).read_bytes();dirs=inspect_code_directories(raw)
+            hashes={d['cdhash']for d in dirs}
+            binary(relative,hashes);actual.update(hashes)
+        if actual!=expected:raise ValueError('Previous Metal/Turnip pair differs from its package')
+    else:raise ValueError('Previous package has no Metal/Turnip identity')
+    if record.get('AudioHAL'):
+        hal=record['AudioHAL'];digest=binary('B5qAudio.driver/Contents/MacOS/B5qAudio',[hal['cdhash']])
+        if digest!=hal['executable']['sha256']:raise ValueError('Previous HAL hash differs')
+    return record
+
+
 class Release:
     def __init__(self,args):
         self.args=args;self.config=json.loads((ROOT/args.config).read_text())
@@ -111,8 +139,7 @@ class Release:
         prior=list(self.args.keep_prior_plugin_cdhash)
         record=self.args.prior_plugin_package
         if record:
-            previous=json.loads((ROOT/record).read_text())
-            if not previous.get('passed'):raise ValueError('Prior plugin package is not verified')
+            previous=verified_previous_package(ROOT/record)
             prior+=previous['GPUBundle_cdhashes']
         if any(not isinstance(value,str)for value in prior):raise ValueError('Prior plugin CDHash must be text')
         prior=sorted(set(value.strip().lower() for value in prior))
@@ -123,8 +150,7 @@ class Release:
         hal_prior=list(getattr(self.args,'keep_prior_audio_hal_cdhash',[]))
         hal_record=getattr(self.args,'prior_audio_hal_package',None) or record
         if hal_record:
-            previous=json.loads((ROOT/hal_record).read_text())
-            if not previous.get('passed'):raise ValueError('Prior HAL package is not verified')
+            previous=verified_previous_package(ROOT/hal_record)
             if previous.get('AudioHAL'):hal_prior.append(previous['AudioHAL']['cdhash'])
         if any(not isinstance(v,str) for v in hal_prior):raise ValueError('Prior HAL CDHash must be text')
         hal_prior=sorted(set(v.strip().lower() for v in hal_prior))

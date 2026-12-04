@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Run actual DP ADT parser, EFI selection and retention gate with old gates."""
 from pathlib import Path
-import subprocess,tempfile
+import argparse,subprocess,tempfile
 R=Path(__file__).resolve().parents[2]
+p=argparse.ArgumentParser(description=__doc__)
+p.add_argument('--loader',type=Path,default=R/'UniXNU/drivers/DarwinBoot')
+loader=p.parse_args().loader.resolve()
 s=(R/'tests/b5q-ufs/test-media-loader.c').read_text().replace('int main(void)','int qualified_media_main(void)')
 s+=r'''
 #include "B5qDpDmaLoader.h"
@@ -37,5 +40,5 @@ int main(void){assert(!qualified_media_main());services.LocateProtocol=dpLocate;
 '''
 with tempfile.TemporaryDirectory(prefix='b5q-dp-loader-')as td:
  t=Path(td);(t/'test.c').write_text(s)
- subprocess.run(['cc','-std=c11','-O1','-g','-fsanitize=address,undefined','-I'+str(R/'tests/b5q-ufs'),'-I'+str(R/'UniXNU/drivers/DarwinBoot/DarwinBootPkg/Driver'),'-I'+str(R/'uefi-b5q/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe'),str(t/'test.c'),'-o',str(t/'test')],check=True)
+ subprocess.run(['cc','-std=c11','-O1','-g','-fsanitize=address,undefined','-I'+str(R/'tests/b5q-ufs'),'-I'+str(loader/'DarwinBootPkg/Driver'),'-I'+str(R/'uefi-b5q/Platforms/Samsung/b5qPkg/Drivers/B5qHandoffDxe'),str(t/'test.c'),'-o',str(t/'test')],check=True)
  subprocess.run([str(t/'test')],check=True)

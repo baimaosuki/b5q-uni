@@ -5,6 +5,7 @@
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/storage/IOBlockStorageDevice.h>
 #include <libkern/OSKextLib.h>
+#include <libkern/c++/OSData.h>
 #include <libkern/c++/OSSymbol.h>
 #include <mach/kmod.h>
 #include <pexpert/pexpert.h>
@@ -18,6 +19,22 @@ extern "C" uint32_t ml_outside_memory_pages,ml_outside_memory_refused;
 extern "C" void b5q_storage_base_init(void) __asm__("__GLOBAL__sub_I_IOBlockStorageDevice.cpp");
 extern "C" void b5q_storage_ram_init(void) __asm__("__GLOBAL__sub_I_NativeRamBlock.cpp");
 static const OSMetaClass *parent;
+static void logOutsideRanges() {
+    auto *chosen=IORegistryEntry::fromPath("/chosen",gIODTPlane);
+    if(!chosen)return;
+    const char *keys[]={"darwinboot-memory-outside","darwinboot-memory-outside-kept"};
+    for(unsigned kind=0;kind<2;kind++) {
+        auto *data=OSDynamicCast(OSData,chosen->getProperty(keys[kind]));
+        if(!data || data->getLength()%16 || data->getLength()>64*16)continue;
+        for(unsigned i=0;i<unsigned(data->getLength())/16;i++) {
+            uint64_t pair[2];memcpy(pair,static_cast<const uint8_t*>(data->getBytesNoCopy())+i*16,16);
+            if(!pair[1])continue;
+            IOLog("B5qMemory: outside-%s #%u base=%llx bytes=%llx\n",kind?"kept":"input",i,
+                  (unsigned long long)pair[0],(unsigned long long)pair[1]);
+        }
+    }
+    chosen->release();
+}
 extern "C" const OSMetaClass *native_source_storage_parent(void) {
     if(!parent)panic("B5qRamStorage: base initialized before original storage family");
     return parent;
@@ -55,6 +72,7 @@ extern "C" void b5q_ram_storage_start(void) {
         IOLog("B5qMemory: after-outside-adoption physical-bytes=%llu minimum=%llu target=%llu\n",
               (unsigned long long)max_mem,(unsigned long long)minimum,(unsigned long long)(6ULL<<30));
         IOLog("B5qMemory: outside adopted=%u refused=%u pages\n",ml_outside_memory_pages,ml_outside_memory_refused);
+        logOutsideRanges();
         if(max_mem<minimum)panic("B5qMemory: less than required 4.5 GiB usable physical RAM");
         if(seed && !container)panic("B5qMemory: persistent profile must not load a RAM Data seed");
     }

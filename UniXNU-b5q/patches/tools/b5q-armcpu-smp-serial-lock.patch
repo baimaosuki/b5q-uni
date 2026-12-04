@@ -1,0 +1,64 @@
+diff --git a/drivers/ArmCpu/ArmCpu.cpp b/drivers/ArmCpu/ArmCpu.cpp
+index 8e4db55..e25adbe 100644
+--- a/drivers/ArmCpu/ArmCpu.cpp
++++ b/drivers/ArmCpu/ArmCpu.cpp
+@@ -161,6 +161,20 @@ static const uint32_t kSgiPpiEnable = 1U | (1U << 27);
+ 
+ static const uint32_t kIpiSpiBase = 1008;   // INTIDs 1008..1015 stand for 'IPI to logical core 0..7'
+ 
++// Shared GICD_CTLR RMWs also run on secondary startup/resume when gRemoteGic is false.
++static volatile uint32_t gDistLock = 0;
++static IOLock *gSmpStartLock = nullptr;
++static inline void distLock (void)
++{
++  while (__atomic_exchange_n (&gDistLock, 1U, __ATOMIC_ACQUIRE)) {
++    __asm__ volatile ("yield" ::: "memory");
++  }
++}
++static inline void distUnlock (void)
++{
++  __atomic_store_n (&gDistLock, 0U, __ATOMIC_RELEASE);
++}
++
+ // Device registers. The hypervisor traps and emulates the GIC, and it can decode only a single load or store of one register without
+ // writeback; any other form (a post-indexed load the compiler picks for a loop over a register file, a pair) comes back as a
+ // synchronous external abort. Each access is therefore one instruction with its address in a register (tools/check-mmio-access.py).
+@@ -549,7 +563,10 @@ void ArmCpu::enableGic (void)
+   if (!secondary) { gBootAffinity = affinity & 0xff00ffffffULL; }
+   if (!secondary || !gRemoteGic) {
+     write32 (redist + 0x10000, 0x100, kSgiPpiEnable);
++    distLock ();
+     write32 (dist, 0, read32 (dist, 0) | 0x12U);
++    __asm__ volatile ("dsb sy" ::: "memory");
++    distUnlock ();
+   }
+   value = 1;
+   __asm__ volatile ("msr icc_igrpen1_el1, %0\n\tdsb sy\n\tisb" :: "r" (value) : "memory");
+@@ -609,6 +626,8 @@ bool ArmCpu::start (IOService *provider)
+     if (gBootRegistered != 0) { drainPending (); }
+     return true;
+   } else {
++    gSmpStartLock = IOLockAlloc ();
++    if (!gSmpStartLock) { panic ("ArmCpu: SMP start lock allocation failed"); }
+     uint64_t bootMpidr;
+     __asm__ volatile ("mrs %0, mpidr_el1" : "=r" (bootMpidr));
+     armcpu_boot_mpidr = static_cast<uint32_t> (bootMpidr);
+@@ -739,7 +758,9 @@ void ArmCpu::startThread (void *argument, wait_result_t)
+   armcpu_smp_step[self->logicalId] = 3;
+   // Kernels that leave the start to the driver block here until the new core reaches the scheduler; a core that never arrives only
+   // stalls this helper thread. Kernels that start a core when it registers return at once.
++  if (gSmpStartLock) { IOLockLock (gSmpStartLock); }
+   processor_start (self->machProcessor);
++  if (gSmpStartLock) { IOLockUnlock (gSmpStartLock); }
+   // Once every secondary core has started, the scheduler sets up its cluster edges (Edge migration and steal rules).
+   static uint32_t started = 0;
+   // armcpu-edge=0 leaves the Edge matrix all-disallowed (no thread moves between clusters). On iPadOS 27 the matrix fails the scheduler's
+@@ -783,7 +804,7 @@ void ArmCpu::initCPU (bool boot)
+     enableCPUTimeBase (true);
+     setCPUState (kIOCPUStateRunning);
+     armcpu_smp_step[logicalId] = 7;
+-    if (boot) { armcpu_smp_running = armcpu_smp_running + 1; }
++    if (boot) { __atomic_add_fetch (&armcpu_smp_running, 1U, __ATOMIC_RELAXED); }
+     // XNU clears SIGPdisabled for a core the first time that core takes an IPI, and cpu_signal() silently skips a core until then; Apple's
+     // CPU driver provokes it with a self-IPI from initCPU (osfmk/kern/machine.c, processor_up).
+     // Back from platform sleep the self-IPI is sent whatever armcpu-self-ipi says: processor_cpu_reinit waits for it.

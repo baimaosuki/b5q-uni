@@ -253,23 +253,45 @@ with tempfile.TemporaryDirectory(prefix='overlay-trust-lifecycle-') as td:
 from types import SimpleNamespace
 release_tool=load('native_release_transition',R/'scripts/b5q-release.py')
 with tempfile.TemporaryDirectory(prefix='release-prior-plugin-')as td:
- package=Path(td)/'package.json';previous='12'*20;older='34'*20
- package.write_text(json.dumps(dict(passed=True,GPUBundle_cdhashes=[previous],GPUBundle_transition_cdhashes=[older],AudioHAL=dict(cdhash=previous,transition_cdhashes=[older]))))
+ t=Path(td);prior=R/'artifacts/b5q-stack10-final'
+ for bundle_name in ['NativeAdrenoMetal.bundle','B5qAudio.driver']:
+  shutil.copytree(prior/bundle_name,t/bundle_name)
+ package=t/'package.json';record=json.loads((prior/'package.json').read_text());older='34'*20
+ record['GPUBundle_transition_cdhashes']=[older];record['AudioHAL']['transition_cdhashes']=[older]
+ package.write_text(json.dumps(record))
+ previous=record['GPUBundle_cdhashes'];hal=record['AudioHAL']['cdhash']
  release=object.__new__(release_tool.Release)
  release.args=SimpleNamespace(reuse_firmware_run=None,reuse_loader_ci=None,mode='resume',keep_prior_plugin_cdhash=[],prior_plugin_package=str(package))
  release.command=lambda *args:None
- release.preflight();assert release.prior_plugin_cdhashes==[previous] and release.prior_audio_hal_cdhashes==[previous]
- package.write_text(json.dumps(dict(passed=True,GPUBundle_cdhashes=[previous,'56'*20],GPUBundle_transition_cdhashes=[older],AudioHAL=dict(cdhash=previous,transition_cdhashes=[older]))))
- release.preflight();assert set(release.prior_plugin_cdhashes)=={previous,'56'*20}
+ release.preflight();assert set(release.prior_plugin_cdhashes)==set(previous) and release.prior_audio_hal_cdhashes==[hal]
+ assert older not in release.prior_plugin_cdhashes and older not in release.prior_audio_hal_cdhashes
+ release.args.keep_prior_audio_hal_cdhash=[hal];release.preflight()
  release.args.prior_plugin_package=None
  try:release.preflight()
  except ValueError:pass
  else:raise AssertionError('plugin update without prior installed plugin was accepted')
- release.args.keep_prior_plugin_cdhash=[previous,older]
+ release.args.keep_prior_plugin_cdhash=previous
  try:release.preflight()
  except ValueError:pass
- else:raise AssertionError('multiple previous plugins were accepted')
- print('PASS release preflight requires one explicit previous plugin and ignores older transition history')
+ else:raise AssertionError('multiple standalone previous hashes without a verified pair were accepted')
+ print('PASS release preflight requires a verified previous plugin pair and ignores older transition history')
+
+# A verified package must identify the actual retained signed binaries too.
+with tempfile.TemporaryDirectory(prefix='release-signed-prior-')as td:
+ t=Path(td);prior=R/'artifacts/b5q-stack10-final';record=json.loads((prior/'package.json').read_text())
+ for bundle_name in ['NativeAdrenoMetal.bundle','B5qAudio.driver']:
+  shutil.copytree(prior/bundle_name,t/bundle_name)
+ package=t/'package.json';package.write_text(json.dumps(record))
+ release_tool.verified_previous_package(package)
+ executable=t/'B5qAudio.driver/Contents/MacOS/B5qAudio';raw=executable.read_bytes();bad=bytearray(raw);bad[4096]^=1;executable.write_bytes(bad)
+ try:release_tool.verified_previous_package(package)
+ except ValueError:pass
+ else:raise AssertionError('previous HAL with corrupted signed page accepted')
+ executable.write_bytes(raw);bad=copy.deepcopy(record);bad['GPUBundle_cdhashes']=['00'*20];package.write_text(json.dumps(bad))
+ try:release_tool.verified_previous_package(package)
+ except ValueError:pass
+ else:raise AssertionError('previous package with mismatched Metal/Turnip hashes accepted')
+ print('PASS actual previous Metal/Turnip/HAL signatures and package hashes, corruption and wrong-generation refusal')
 
 # Kernel-only dispatch must reuse the qualified plugin instead of rebuilding
 # its frontend, bridge or translator. Keep payload/kernel builds selected.

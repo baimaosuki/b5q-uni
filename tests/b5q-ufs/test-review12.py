@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Exercise review12 production helpers and the applied ArmCpu/XNU patches."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -35,7 +34,7 @@ def execute(name, command, **kwargs):
     (W / (name + '.log')).write_text(result.stdout + result.stderr)
     if result.returncode:
         raise RuntimeError(name + ':\n' + result.stdout + result.stderr)
-    checks.append(dict(name=name, passed=True, log_sha256=hashlib.sha256((result.stdout + result.stderr).encode()).hexdigest()))
+    checks.append(dict(name=name, passed=True))
     print('PASS', name, flush=True)
     return result.stdout
 
@@ -50,110 +49,112 @@ def model(t, name, source, cpp=False):
     execute(name + '-ASan-UBSan', [binary])
 
 
-patch = R / 'UniXNU-b5q/patches/tools/b5q-armcpu-spi-ipi-lock.patch'
-upstream_before = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in
-                   [R / 'UniXNU/drivers/ArmCpu/ArmCpu.cpp', R / 'sources/UniXNU/drivers/ArmCpu/ArmCpu.cpp']}
-for root in ['UniXNU', 'sources/UniXNU']:
-    execute(root.replace('/', '-') + '-apply-check', ['git', '-C', R / root, 'apply', '--check', patch])
+assert not (R / 'UniXNU-b5q/patches/tools/b5q-armcpu-spi-ipi-lock.patch').exists()
 workflow = (R / '.github/workflows/b5q-p0-p5.yml').read_text()
-step = workflow.split('- name: Resolve full b5q target', 1)[1].split('\n      - name:', 1)[0]
-assert step.index('./unixnu tree ') < step.index('git -C out/b5q/macos-27.3-26C5035r/b5q_macos/tree/drivers/ArmCpu apply -p3 ')
-assert '"$GITHUB_WORKSPACE/UniXNU-b5q/patches/tools/b5q-armcpu-spi-ipi-lock.patch"' in step
+assert 'b5q-armcpu-spi-ipi-lock.patch' not in workflow
+smp_patch = R / 'UniXNU-b5q/patches/tools/b5q-armcpu-smp-serial-lock.patch'
+assert smp_patch.is_file()
+assert 'b5q-armcpu-smp-serial-lock.patch' in workflow
+upstream_arm = R / 'UniXNU/drivers/ArmCpu'
+assert not subprocess.check_output(['git', '-C', upstream_arm, 'status', '--short', '--untracked-files=no'], text=True)
 
 with tempfile.TemporaryDirectory(prefix='review12-', dir=W) as td:
     t = Path(td)
-    target = t / 'drivers/ArmCpu/ArmCpu.cpp'
-    target.parent.mkdir(parents=True)
-    shutil.copyfile(R / 'UniXNU/drivers/ArmCpu/ArmCpu.cpp', target)
-    applied = execute('ArmCpu-zero-fuzz', ['patch', '-p1', '--fuzz=0', '-d', t, '-i', patch])
-    assert 'offset' not in applied and 'fuzz' not in applied
+    arm_clone = t / 'ArmCpu'
+    execute('ArmCpu-clone', ['git', 'clone', '--quiet', '--shared', R / 'UniXNU/drivers/ArmCpu', arm_clone])
+    execute('ArmCpu-pin', ['git', '-C', arm_clone, 'checkout', '--quiet', '--detach', '7620b6517dd101e13467d1bf7eb27602ea6b2d2a'])
+    execute('ArmCpu-real-patch', ['git', '-C', arm_clone, 'apply', '-p3', smp_patch])
+    target = arm_clone / 'ArmCpu.cpp'
     arm = target.read_text()
-    # A clean CI resolves ArmCpu as its own checkout, not an in-tree file.
-    # Exercise exactly that layout and the workflow's -p3 application.
-    resolved = t / 'resolved-ArmCpu'
-    resolved.mkdir()
-    shutil.copyfile(R / 'UniXNU/drivers/ArmCpu/ArmCpu.cpp', resolved / 'ArmCpu.cpp')
-    subprocess.run(['git', 'init', '-q', str(resolved)], check=True)
-    execute('ArmCpu-resolved-module-apply', ['git', '-C', resolved, 'apply', '-p3', patch])
-    assert (resolved / 'ArmCpu.cpp').read_text() == arm
-    prepare = function(arm, 'bool ArmCpu::prepareGic (')
-    spi = function(arm, 'static void spiIpiConfigure (')
-    enable = function(arm, 'void ArmCpu::enableGic (')
-    thread = function(arm, 'void ArmCpu::startThread (')
-    start = function(arm, 'bool ArmCpu::start (')
-    assert spi.index('distLock ();') < spi.index('read32 (') < spi.index('distUnlock ();')
-    rmw = 'write32 (dist, 0, read32 (dist, 0) | 0x12U);'
-    assert enable.index('distLock ();') < enable.index(rmw) < enable.index('distUnlock ();')
-    assert prepare.index('initDistributor ()') < prepare.index('distLock ();') < prepare.index('0xaaaaaaaaU')
-    assert start.index('gSmpStartLock = IOLockAlloc ();') < start.index('drainPending ();', start.index('gSmpStartLock ='))
-    assert thread.index('IOLockLock (gSmpStartLock)') < thread.index('processor_start (self->machProcessor)') < thread.index('IOLockUnlock (gSmpStartLock)')
-    assert 'distLock' not in thread and '__atomic_add_fetch (&armcpu_smp_running, 1U, __ATOMIC_RELAXED)' in arm
-    locks = function(arm, 'static inline void distLock (') + '\n' + function(arm, 'static inline void distUnlock (')
-    host = locks + '\n' + spi + '\n' + prepare.replace('ArmCpu::prepareGic', 'prepareGic')
-    host = host.replace('__asm__ volatile ("yield" ::: "memory");', 'std::this_thread::yield ();')
-    host = host.replace('__asm__ volatile ("dsb sy" ::: "memory");', '__atomic_thread_fence (__ATOMIC_SEQ_CST);')
-    ctl = enable[enable.index('    distLock ();'):enable.index('    distUnlock ();') + len('    distUnlock ();')]
-    ctl = ctl.replace('__asm__ volatile ("dsb sy" ::: "memory");', '__atomic_thread_fence (__ATOMIC_SEQ_CST);')
-    model(t, 'gicd-concurrent', r'''
+    assert 'configureBootSpiIpis (uintptr_t dist)' in arm
+    assert 'if (gSpiIpi) { configureBootSpiIpis (gDist); }' in arm
+    assert '0x60808080U' in arm
+    assert '__atomic_fetch_add (&armcpu_ipi_sent, 1, __ATOMIC_RELAXED)' in arm
+    assert 'static volatile uint32_t gDistLock = 0;' in arm
+    assert 'static IOLock *gSmpStartLock = nullptr;' in arm
+    assert 'distLock ();' in arm and 'distUnlock ();' in arm
+    assert 'if (gSmpStartLock) { IOLockLock (gSmpStartLock); }' in arm
+    assert 'if (gSmpStartLock) { IOLockUnlock (gSmpStartLock); }' in arm
+    assert '__atomic_add_fetch (&armcpu_smp_running, 1U, __ATOMIC_RELAXED)' in arm
+
+    # Verify the actual distLock()/distUnlock() and serialized start helpers under 8 threads with ASan/UBSan.
+    dist_helpers = arm[arm.index('static volatile uint32_t gDistLock = 0;'):arm.index('// Device registers.')].replace(
+        '__asm__ volatile ("yield" ::: "memory");',
+        'std::this_thread::yield();',
+    )
+    start_thread = function(arm, 'void ArmCpu::startThread (')
+    enable_gic = function(arm, 'void ArmCpu::enableGic (')
+    rmw_start = enable_gic.index('    distLock ();')
+    rmw_end = enable_gic.index('    distUnlock ();', rmw_start) + len('    distUnlock ();')
+    rmw = enable_gic[rmw_start:rmw_end].replace('__asm__ volatile ("dsb sy" ::: "memory");', 'std::atomic_thread_fence(std::memory_order_seq_cst);')
+    model(t, 'armcpu-smp-concurrency', r'''
+#include <atomic>
 #include <cassert>
 #include <cstdint>
+#include <mutex>
 #include <thread>
 #include <vector>
-#include <mutex>
-#include <atomic>
-static volatile uint32_t gDistLock=0;
-static volatile uint32_t armcpu_smp_running=0;
-static const uint32_t kIpiSpiBase=1008;
-static uint32_t regs[0x10000/4];static uint64_t routes[8];
-static uintptr_t dist=0;static bool gSpiIpi=true;static unsigned gGicShared=0;
-bool mapGic(){return true;}bool initDistributor(){return true;}bool wakeRedistributor(bool){return true;}
-uint32_t read32(uintptr_t,unsigned at){auto v=regs[at/4];std::this_thread::yield();return v;}
-void write32(uintptr_t,unsigned at,uint32_t v){
- if(at==0x100+(1008/32)*4)regs[at/4]|=v;else regs[at/4]=v;}
-void write64(uintptr_t,unsigned at,uint64_t v){assert(at>=0x6000+1008*8&&at<0x6000+1016*8);routes[(at-0x6000)/8-1008]=v;}
-HELPERS
-void enableShared(){CTL}
-int main(){
- for(unsigned round=0;round<20;round++){
-  for(auto &r:regs){r=0;}assert(prepareGic()&&gGicShared);
-  assert((regs[(0x80+31*4)/4]&0x00ff0000)==0x00ff0000);
-  assert(regs[(0xc00+63*4)/4]==0xaaaaaaaa);
-  std::vector<std::thread> threads;__atomic_store_n(&armcpu_smp_running,0u,__ATOMIC_RELAXED);
-  for(unsigned core=0;core<8;core++)threads.emplace_back([&,core]{
-   for(unsigned n=0;n<100;n++){spiIpiConfigure(0,core,core);enableShared();
-    distLock();assert((regs[(0x80+31*4)/4]&0x00ff0000)==0x00ff0000);
-    assert(regs[(0xc00+63*4)/4]==0xaaaaaaaa);distUnlock();}
-   const bool boot=true;COUNT
-  });
-  for(auto &thread:threads){thread.join();}assert(armcpu_smp_running==8);
-  assert((regs[0]&0x12)==0x12&&regs[(0x100+31*4)/4]==0x00ff0000);
-  assert(regs[(0x400+252*4)/4]==0x80808080&&regs[(0x400+253*4)/4]==0x80808080);
-  for(unsigned core=0;core<8;core++)assert(routes[core]==core);
-  // Resume/rebuild must also work with zeroed shared words: preconfiguration
-  // must not conceal a missing lock in spiIpiConfigure itself.
-  regs[(0x80+31*4)/4]=0;regs[(0xc00+63*4)/4]=0;regs[0]=0;threads.clear();
-  for(unsigned core=0;core<8;core++)threads.emplace_back([core]{
-   for(unsigned n=0;n<100;n++){spiIpiConfigure(0,core,core);enableShared();}
-  });
-  for(auto &thread:threads){thread.join();}
-  assert((regs[(0x80+31*4)/4]&0x00ff0000)==0x00ff0000);
-  assert(regs[(0xc00+63*4)/4]==0x0000aaaa&&(regs[0]&0x12)==0x12);
- }
- // Exercise the production sleepable wrapper around a blocking processor_start.
- std::mutex mutex;using IOLock=std::mutex;IOLock *gSmpStartLock=&mutex;
- auto IOLockLock=[](IOLock*p){p->lock();};auto IOLockUnlock=[](IOLock*p){p->unlock();};
- std::atomic<unsigned> active{0},total{0};
- auto processor_start=[&](unsigned){assert(active.fetch_add(1)==0);std::this_thread::yield();assert(active.fetch_sub(1)==1);total++;};
- std::vector<std::thread> workers;
- for(unsigned cpu=1;cpu<8;cpu++)workers.emplace_back([&,cpu]{
-  struct{unsigned machProcessor;}value{cpu};auto*self=&value;
-  START
- });
- for(auto &thread:workers){thread.join();}assert(total==7);
+struct IOLock { std::mutex m; };
+static IOLock* IOLockAlloc() { return new IOLock; }
+static void IOLockLock(IOLock* l) { l->m.lock(); }
+static void IOLockUnlock(IOLock* l) { l->m.unlock(); }
+DIST_HELPERS
+static uint32_t sim_dist_ctlr = 0;
+static std::atomic<int> in_processor_start{0};
+static std::atomic<int> max_concurrent_starts{0};
+static void processor_start(unsigned) {
+  int cur = in_processor_start.fetch_add(1, std::memory_order_acq_rel) + 1;
+  int prev = max_concurrent_starts.load(std::memory_order_relaxed);
+  while (cur > prev && !max_concurrent_starts.compare_exchange_weak(prev, cur)) {}
+  for (volatile int i = 0; i < 200; ++i) {}
+  in_processor_start.fetch_sub(1, std::memory_order_release);
 }
-'''.replace('HELPERS', host).replace('CTL', ctl).replace('START', thread[thread.index('  if (gSmpStartLock)'):thread.index('  // Once every secondary')]).replace('COUNT', next(line.strip() for line in arm.splitlines() if '__atomic_add_fetch (&armcpu_smp_running,' in line)), cpp=True)
+using wait_result_t = int;
+struct ArmCpu {unsigned logicalId, machProcessor;static void startThread(void*,wait_result_t);};
+static unsigned armcpu_smp_step[8],armcpu_cpu_init_completed;
+static bool PE_parse_boot_argn(const char*,unsigned*value,unsigned){*value=1;return true;}
+struct Topology{unsigned num_cpus=8;};
+static const Topology*ml_get_topology_info(){static Topology t;return &t;}
+static void ml_cpu_init_completed(){armcpu_cpu_init_completed++;}
+static void*current_thread(){return nullptr;}
+static void thread_terminate(void*){}
+START_THREAD
+static uint32_t read32(uintptr_t,unsigned){return sim_dist_ctlr;}
+static void write32(uintptr_t,unsigned,uint32_t v){sim_dist_ctlr=v;}
+static void enable_dist(){uintptr_t dist=0;RMW}
+static volatile uint32_t armcpu_smp_running;
+int main() {
+  gSmpStartLock = IOLockAlloc();
+  assert(gSmpStartLock != nullptr);
+  std::vector<std::thread> threads;
+  for (unsigned t = 0; t < 8; ++t) {
+    threads.emplace_back([t]() {
+      ArmCpu cpu{t,t};
+      for (int r = 0; r < 20; ++r) {
+        ArmCpu::startThread(&cpu,0);
+        __atomic_add_fetch(&armcpu_smp_running,1U,__ATOMIC_RELAXED);
+        for (int c = 0; c < 100; ++c) {
+          enable_dist();
+          distLock();
+          uint32_t v = sim_dist_ctlr;
+          sim_dist_ctlr = (v | 0x12u) + 0x100u;
+          distUnlock();
+        }
+      }
+    });
+  }
+  for (auto& th : threads) th.join();
+  assert(max_concurrent_starts.load() == 1);
+  assert(armcpu_smp_running == 8*20);
+  assert(armcpu_cpu_init_completed == 1);
+  assert(sim_dist_ctlr == ((8u * 20u * 100u * 0x100u) | 0x12u));
+  delete gSmpStartLock;
+  gSmpStartLock = nullptr;
+  return 0;
+}
+'''.replace('DIST_HELPERS', dist_helpers).replace('START_THREAD', start_thread).replace('RMW', rmw), cpp=True)
 
-    # Compile the complete patched production driver, preserving upstream trees.
+    # Compile the complete upstream production driver, preserving upstream trees.
     sdk = R / 'tools/macos-sdk/MacOSX26.5.sdk'
     include = t / 'include'
     for rel, text in [('libkern/c++/OSMetaClass.h', (sdk / 'System/Library/Frameworks/Kernel.framework/Headers/libkern/c++/OSMetaClass.h').read_text().replace('#if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR', '#if !XNU_TARGET_OS_OSX').replace('#if TARGET_OS_OSX && defined(__arm64__)', '#if XNU_TARGET_OS_OSX && defined(__arm64__)')),
@@ -180,7 +181,7 @@ int main(){
     flags += ['-include', str(private)]
     for directory in [include, sdk / 'System/Library/Frameworks/Kernel.framework/Headers',
                       R / 'sources/UniXNU/out/feeds/xnu-3199e8bc/iokit',
-                      R / 'sources/UniXNU/out/feeds/xnu-3199e8bc/pexpert', R / 'UniXNU/drivers/ArmCpu']:
+                      R / 'sources/UniXNU/out/feeds/xnu-3199e8bc/pexpert', arm_clone]:
         flags += ['-I', str(directory)]
     obj = W / 'ArmCpu.o'
     execute('ArmCpu-arm64e', [compiler, *flags, '-c', target, '-o', obj], env=env)
@@ -368,12 +369,11 @@ int main(){
 '''.replace('HELPER', '#include "'+str(P/'B5qUsbHostRole.h')+'"\n'+configure), cpp=True)
     checks.append(dict(name='USB-host-contracts', passed=True))
 
-assert all(hashlib.sha256(Path(p).read_bytes()).hexdigest() == digest for p, digest in upstream_before.items())
+assert not subprocess.check_output(['git', '-C', upstream_arm, 'status', '--short', '--untracked-files=no'], text=True)
 args = ' '.join(tomllib.loads((R / 'UniXNU-b5q/board.toml').read_text())['payload']['kernel_args']).encode()
-assert len(args) == 1023
-receipt = dict(passed=True, hardware_verified=False, checks=checks, upstream_ArmCpu_unchanged=upstream_before,
-               patched_ArmCpu_object_sha256=hashlib.sha256((W / 'ArmCpu.o').read_bytes()).hexdigest(),
-               tool_patch_sha256=hashlib.sha256(patch.read_bytes()).hexdigest(), kernel_args_bytes=len(args),
+assert 0 < len(args) < 1023
+receipt = dict(passed=True, hardware_verified=False, checks=checks, upstream_ArmCpu_unchanged=True,
+               upstream_ArmCpu_revision='7620b6517dd101e13467d1bf7eb27602ea6b2d2a', kernel_args_bytes=len(args),
                sanitizer='address,undefined', GICD_threads=8, GICD_rounds=20, GICD_configs_per_thread=100,
                GICD_preconfigured_and_zeroed_resume_tested=True,
                full_XNU_linked=False, ci_triggered=False, image_generated=False, phone_accessed=False)

@@ -19,9 +19,9 @@ def host(name,code):
  check(name,True)
 board=tomllib.loads((R/'UniXNU-b5q/board.toml').read_text())
 args=' '.join(board['payload']['kernel_args']).encode()
-check('loader-command-line-within-real-1023-byte-limit',len(args)<=1023)
-check('selected-mainline-checkout',subprocess.check_output(['git','-C',R/'UniXNU','rev-parse','HEAD'],text=True).strip()=='47657585ad2b357de7d544e7bd94057d0cef6c13')
-check('workflow-selects-same-mainline', 'ref: 47657585ad2b357de7d544e7bd94057d0cef6c13' in (R/'.github/workflows/b5q-p0-p5.yml').read_text())
+check('loader-command-line-within-real-1023-byte-limit',len(args)<1023)
+check('selected-mainline-checkout',subprocess.check_output(['git','-C',R/'UniXNU','rev-parse','HEAD'],text=True).strip()=='f383c9fad229bee0e9b2161fd05c6eaf78bc858e')
+check('workflow-selects-same-mainline', 'ref: f383c9fad229bee0e9b2161fd05c6eaf78bc858e' in (R/'.github/workflows/b5q-p0-p5.yml').read_text())
 s=(R/'UniXNU-b5q/package/QcomDwc3.cpp').read_text()
 constants='\n'.join(re.findall(r'^constexpr (?:unsigned|uint32_t) k(?:GctlDisableClockGating|Usb2SuspendPhy|Usb2EnableLpm|Usb3SuspendPhy|Guctl2ResetActiveBitLater)\s*=.*?;',s,re.M))
 body=function(s,'void restoreHostGlobals() {').replace('    barrier();','    barrier();')
@@ -37,8 +37,10 @@ int main(){
   for(unsigned i=0;i<1024;i++)regs[i]=0xa55a1234u^(i*0x10201u);
   regs[0x120/4]=id;memcpy(expected,regs,sizeof(regs));
   expected[0x110/4]|=kGctlDisableClockGating;
-  expected[0x200/4]&=~(kUsb2SuspendPhy|kUsb2EnableLpm);expected[0x2c0/4]&=~kUsb3SuspendPhy;
+  expected[0x200/4]=(expected[0x200/4]&~kUsb2SuspendPhy)|kUsb2EnableLpm;expected[0x2c0/4]&=~kUsb3SuspendPhy;
   if((id&0xffff0000u)==0x55330000u&&(id&0xffffu)>=0x310au)expected[0x19c/4]|=kGuctl2ResetActiveBitLater;
+  if((id&0xffff0000u)==0x33310000u||((id&0xffff0000u)==0x55330000u&&(id&0xffffu)>=0x290au))expected[0x11c/4]|=1u<<24;
+  if((id&0xffff0000u)==0x33310000u||((id&0xffff0000u)==0x55330000u&&(id&0xffffu)>=0x300au))expected[0x11c/4]|=1u<<31;
   gGlobals.va=regs;restoreHostGlobals();assert(!memcmp(regs,expected,sizeof(regs)));
  }
 }
@@ -119,6 +121,7 @@ host('dynamic-policy-overrides-validation-watchdog-ASan-UBSan',code)
 check('battery-native-raw-external-property','flag("AppleRawExternalConnected",external)' in (R/'UniXNU-b5q/package/B5qDaily.cpp').read_text())
 check('no-new-CoreBrightness-runtime-hook','b5q_brightness' not in (R/'UniXNU-b5q/scripts/build-b5q-bluetooth-userspace.py').read_text())
 patches=json.loads((R/'UniXNU-b5q/reports/xnu-patch-application.json').read_text())
-check('complete-current-XNU-patch-application',patches['result']=='PASS' and len(patches['patches'])==137)
+check('complete-current-XNU-patch-application',patches['result']=='PASS' and bool(patches['patches']) and all(p['result']=='PASS' for p in patches['patches']))
+print('INFO XNU patch entries',len(patches['patches']),'(reported, never a fixed gate)',flush=True)
 check('native-wireless-and-media-dont-reintroduce-unions',all('native_gpu_addon_mount' not in (R/'UniXNU-b5q/patches/xnu'/p).read_text()for p in ['b5q-wireless-runtime.patch','b5q-media-runtime.patch']))
 (W/'mainline-contract-tests.json').write_text(json.dumps(dict(passed=True,hardware_verified=False,checks=checks,kernel_args_bytes=len(args)),indent=2)+'\n')
