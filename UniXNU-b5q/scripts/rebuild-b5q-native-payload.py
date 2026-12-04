@@ -332,7 +332,15 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
     if reuse_metal_overlay is None:
         overlay_meta,=ci.rglob('overlay.json');overlay=overlay_meta.parent
     else:overlay=Path(reuse_metal_overlay).resolve()
-    tree=R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree'
+    # Local resolver trees may symlink clean upstream components. Reproduce
+    # CI's prepared board sources in isolation; never patch those symlinks.
+    validation_tree=tempfile.TemporaryDirectory(prefix='paired-display-source-',dir=W)
+    tree=Path(validation_tree.name)
+    for component in ('AdrenoMetal','GopFramebuffer'):
+        destination=tree/'drivers'/component;destination.parent.mkdir(parents=True,exist_ok=True)
+        run('git','clone','--quiet','--shared',R/'UniXNU/drivers'/component,destination)
+    from b5q_display import prepare as prepare_display
+    prepare_display(tree)
     overlay_report=validate_overlay(tree,overlay)
     plugin=W/'NativeAdrenoMetal.bundle'
     shutil.copytree(overlay/'NativeAdrenoMetal.bundle',plugin,dirs_exist_ok=True)
@@ -463,7 +471,7 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
             transition_cdhashes=audio_report['trust']['kept_prior_cdhashes'],trust=audio_report['trust'],
             executable=rec(W/'B5qAudio.driver/Contents/MacOS/B5qAudio'),installation_required=True,
             destination='/Library/Audio/Plug-Ins/HAL/B5qAudio.driver')
-    (W/'package.json').write_text(json.dumps(result,indent=2)+'\n');print('PASS ESP-only package',esp,flush=True)
+    (W/'package.json').write_text(json.dumps(result,indent=2)+'\n');validation_tree.cleanup();print('PASS ESP-only package',esp,flush=True)
 
 
 if __name__=='__main__':
