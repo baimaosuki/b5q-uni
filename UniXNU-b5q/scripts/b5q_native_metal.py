@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import struct
 import subprocess
@@ -79,21 +80,36 @@ def prepare_source(tree,device,source=None):
     if json.loads((prepared/'manifests/mesa_pin.json').read_text())['mesa_commit']!=MESA_COMMIT:raise ValueError('V2 Mesa pin differs')
     return prepared
 
-def stage_scanout(tree,device,build):
+def prepare_scanout_headers(tree,device,build):
     # These are the same board-patched generic presenter and wire ABI used by
     # V1. Apply its async fence patch in isolation, with no V1 frontend/runtime.
     presenter=build/'AdrenoMetal';presenter.mkdir(parents=True,exist_ok=True)
     for name in ('GpuScanoutClient.h','GpuScanoutPresenter.h'):
         shutil.copyfile(tree/'drivers/AdrenoMetal'/name,presenter/name)
     run('git','init','--quiet',build)
-    run('git','-C',build,'apply','--include=GpuScanoutClient.h','--include=GpuScanoutPresenter.h',
+    run('git','-C',build,'apply','--include=AdrenoMetal/GpuScanoutClient.h','--include=AdrenoMetal/GpuScanoutPresenter.h',
         '--directory=AdrenoMetal',device/'patches/tools/b5q-async-scanout.patch')
+    # V2 uses native queue retirement; these optional V1-wide diagnostic
+    # callbacks have no implementation in the standalone V2 executable.
+    p=presenter/'GpuScanoutClient.h';text=p.read_text()
+    text,n=re.subn(r'^extern "C" void NB(?:WaitInFlight|TraceSwap)\([^\n]*;\n','',text,flags=re.M)
+    if n!=2:raise ValueError('Scanout diagnostic declarations changed')
+    for hook in ('        if (NBWaitInFlight) NBWaitInFlight(offeredUs);\n',
+                 '                const uint64_t copiedUs=clock_gettime_nsec_np(CLOCK_UPTIME_RAW)/1000;\n',
+                 '                if(NBTraceSwap)NBTraceSwap(pendingOffered_,copiedUs,clock_gettime_nsec_np(CLOCK_UPTIME_RAW)/1000,\n                    (uint32_t)pendingSwap_.sequence,(uint32_t)result);\n'):
+        if text.count(hook)!=1:raise ValueError('Async scanout adaptation no longer matches')
+        text=text.replace(hook,'')
+    p.write_text(text)
+    p=presenter/'GpuScanoutPresenter.h';text=p.read_text()
+    text=text.replace(' __attribute__((weak_import))','').replace('        if (!nmb_scanout_convert_air || !native_bridge_metal_library_with_air) return false;\n','')
+    p.write_text(text)
+    return presenter
+
+
+def stage_scanout(tree,device,build):
+    prepare_scanout_headers(tree,device,build)
     gop=build/'GopFramebuffer';gop.mkdir(exist_ok=True)
     for name in ('NativeGOPWire.h','NativeHalfCodes.h'):shutil.copyfile(tree/'drivers/GopFramebuffer'/name,gop/name)
-    # The weak V1 loader symbols are provided directly by B5qMetalV2.h.
-    p=presenter/'GpuScanoutPresenter.h';s=p.read_text()
-    s=s.replace(' __attribute__((weak_import))','').replace('        if (!nmb_scanout_convert_air || !native_bridge_metal_library_with_air) return false;\n','')
-    p.write_text(s)
     assembler=shutil.which('llvm-as') or '/opt/homebrew/opt/llvm/bin/llvm-as'
     bc=build/'scanout.bc';run(assembler,tree/'drivers/AdrenoMetal/shaders/scanout_convert.ll','-o',bc)
     mtlb=scanout_metallib(bc.read_bytes());(build/'scanout.metallib').write_bytes(mtlb)

@@ -147,7 +147,8 @@ def validate_kernel_reuse(root,reuse,ci):
              'UniXNU-b5q/scripts/rebuild-b5q-native-payload.py',
              'UniXNU-b5q/porting.toml','.github/workflows/b5q-p0-p5.yml',
              'scripts/b5q-release.py','scripts/b5q-install/test-mainline-native-packaging.py',
-             'scripts/b5q-install/check-returned-cache.py','scripts/b5q-install/check-stage-returned-objects.py'}
+             'scripts/b5q-install/check-returned-cache.py','scripts/b5q-install/check-stage-returned-objects.py',
+             'tests/b5q-ufs/test-dp-presentation.py'}
     subprocess.run(['git','-C',str(root),'merge-base','--is-ancestor',reuse['source_commit'],'HEAD'],check=True)
     changed=set(subprocess.check_output(['git','-C',str(root),'diff','--name-only',reuse['source_commit'],'HEAD'],text=True).splitlines())
     if changed-allowed:raise ValueError('Reused kernel inputs changed: '+str(sorted(changed-allowed)))
@@ -169,7 +170,8 @@ def stage_kernel(source,work):
              'UniXNU-b5q/scripts/rebuild-b5q-native-payload.py',
              'UniXNU-b5q/porting.toml','.github/workflows/b5q-p0-p5.yml',
              'scripts/b5q-release.py','scripts/b5q-install/test-mainline-native-packaging.py',
-             'scripts/b5q-install/check-returned-cache.py','scripts/b5q-install/check-stage-returned-objects.py'}
+             'scripts/b5q-install/check-returned-cache.py','scripts/b5q-install/check-stage-returned-objects.py',
+             'tests/b5q-ufs/test-dp-presentation.py'}
     changed=set(subprocess.check_output(['git','-C',str(root),'diff','--name-only',transfer['commit'],'HEAD'],text=True).splitlines())
     if changed-allowed:raise ValueError('Kernel inputs changed: '+str(sorted(changed-allowed)))
     for name,row in transfer['files'].items():

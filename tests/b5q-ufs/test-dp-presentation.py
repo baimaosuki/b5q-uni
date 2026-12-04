@@ -109,78 +109,87 @@ with tempfile.TemporaryDirectory(prefix='b5q-dp-presentation-')as td:
 # Exercise the asynchronous scanout client's real source. Only Objective-C
 # block syntax is translated to a C++ callable; the transport and completion
 # bodies stay intact. No Apple GPU is modeled as completing before its fence.
-import re,shutil
+import re,shutil,sys
 component=R/'UniXNU/drivers/AdrenoMetal'
 with tempfile.TemporaryDirectory(prefix='b5q-async-present-')as td:
- t=Path(td)
- for n in ('GpuScanoutPresenter.h','GpuScanoutClient.h'):shutil.copyfile(component/n,t/n)
+ t=Path(td);base=t/'base';base.mkdir()
+ for n in ('GpuScanoutPresenter.h','GpuScanoutClient.h'):shutil.copyfile(component/n,base/n)
+ subprocess.run(['git','-C',str(base),'apply','--include=GpuScanoutPresenter.h','--include=GpuScanoutClient.h',str(R/'UniXNU-b5q/patches/tools/b5q-samsung-panel-metal.patch')],check=True)
+ for n in ('GpuScanoutPresenter.h','GpuScanoutClient.h'):shutil.copyfile(base/n,t/n)
  subprocess.run(['git','-C',str(t),'apply','--include=GpuScanoutPresenter.h','--include=GpuScanoutClient.h',str(R/'UniXNU-b5q/patches/tools/b5q-async-scanout.patch')],check=True)
- client=(t/'GpuScanoutClient.h').read_text()
- begin=client.index('    bool serveOne(');end=client.index('\n};',begin)
- body=client[begin:end].replace('^(gpupresent::Result result)','[this](gpupresent::Result result)')
- stats=client[client.index('struct Stats {'):client.index('\nclass Client')]
- code=r"""
-#include <cassert>
-#include <cstdint>
-#include <cstdio>
-#include <mutex>
-#include <condition_variable>
-#include <functional>
-#include <future>
-#include <chrono>
-#include <atomic>
-#include <unistd.h>
-struct NGPWait{uint64_t timeout_ms;};
-struct NGPSwap{uint64_t address=4096,bytes=4096,stride=64;uint32_t width=16,height=16,reserved=1,format=1;uint64_t sequence=1;};
-struct NGPComplete{uint64_t sequence;uint32_t status,reserved;};
-constexpr unsigned NGP_METHOD_WAIT_SWAP=2,NGP_METHOD_COMPLETE_SWAP=3,NGP_BGRX8888=1;
-using Clock=std::chrono::steady_clock;
-uint64_t clock_gettime_nsec_np(int){return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();}
-constexpr int CLOCK_UPTIME_RAW=0;
-uint64_t mach_absolute_time(){return clock_gettime_nsec_np(0);}
-struct mach_timebase_info_data_t{unsigned numer,denom;};
-void mach_timebase_info(mach_timebase_info_data_t *p){p->numer=p->denom=1;}
-void (*NBWaitInFlight)(uint64_t)=nullptr;
-void (*NBTraceSwap)(uint64_t,uint64_t,uint64_t,uint32_t,uint32_t)=nullptr;
-namespace gpupresent{
-struct Scanout{void *base;size_t bytes,stride;unsigned width,height,rotation;};
-struct Frame{const void *base;size_t bytes,stride;unsigned width,height,mapping,format;};
-enum Result{kOk,kBadFrame,kBadScanout,kNoResource,kGpuFailed};
-std::atomic<bool> gHalfRows{false};
-struct Presenter{
- std::mutex lock;std::function<void(Result)> pending;bool refuse=false;
- Result present(Frame,std::function<void(Result)> fn){std::lock_guard<std::mutex> l(lock);if(refuse)return kNoResource;assert(!pending);pending=std::move(fn);return kOk;}
- void finish(Result result){std::function<void(Result)> fn;{std::lock_guard<std::mutex> l(lock);fn=std::move(pending);}assert(fn);fn(result);}
-};}
-STATS
-struct Transport{void *context;int (*call)(void*,uint32_t,const void*,size_t,void*,size_t);int (*mapScanout)(void*,uint64_t*,uint64_t*);void (*mark)(void*,uint32_t);};
-class Client{public:
- Client(gpupresent::Presenter *p,Transport tr,Stats *s){presenter_=p;transport_=tr;stats_=s;}
- BODY
-};
-struct Backend{
- std::atomic<unsigned> waits{0},completes{0};std::atomic<uint32_t> lastStatus{0};
- static int call(void *c,uint32_t method,const void *in,size_t,void *out,size_t){auto &b=*static_cast<Backend*>(c);
-  if(method==NGP_METHOD_WAIT_SWAP){assert(b.waits.load()==b.completes.load());unsigned n=++b.waits;*(NGPSwap*)out=NGPSwap{};((NGPSwap*)out)->sequence=n;return 0;}
-  assert(method==NGP_METHOD_COMPLETE_SWAP);const auto &v=*(const NGPComplete*)in;assert(v.sequence==b.waits);b.lastStatus=v.status;++b.completes;return 0;
+ clients=[(t/'GpuScanoutClient.h').read_text()]
+ sys.path.insert(0,str(R/'UniXNU-b5q/scripts'))
+ from b5q_native_metal import prepare_scanout_headers
+ tree=t/'tree';target=tree/'drivers/AdrenoMetal';target.mkdir(parents=True)
+ for n in ('GpuScanoutPresenter.h','GpuScanoutClient.h'):shutil.copyfile(base/n,target/n)
+ prepared=prepare_scanout_headers(tree,R/'UniXNU-b5q',t/'v2')
+ clients.append((prepared/'GpuScanoutClient.h').read_text())
+ for variant,client in enumerate(clients):
+  begin=client.index('    bool serveOne(');end=client.index('\n};',begin)
+  body=client[begin:end].replace('^(gpupresent::Result result)','[this](gpupresent::Result result)')
+  stats=client[client.index('struct Stats {'):client.index('\nclass Client')]
+  code=r"""
+ #include <cassert>
+ #include <cstdint>
+ #include <cstdio>
+ #include <mutex>
+ #include <condition_variable>
+ #include <functional>
+ #include <future>
+ #include <chrono>
+ #include <atomic>
+ #include <unistd.h>
+ struct NGPWait{uint64_t timeout_ms;};
+ struct NGPSwap{uint64_t address=4096,bytes=4096,stride=64;uint32_t width=16,height=16,reserved=1,format=1;uint64_t sequence=1;};
+ struct NGPComplete{uint64_t sequence;uint32_t status,reserved;};
+ constexpr unsigned NGP_METHOD_WAIT_SWAP=2,NGP_METHOD_COMPLETE_SWAP=3,NGP_BGRX8888=1;
+ using Clock=std::chrono::steady_clock;
+ uint64_t clock_gettime_nsec_np(int){return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();}
+ constexpr int CLOCK_UPTIME_RAW=0;
+ uint64_t mach_absolute_time(){return clock_gettime_nsec_np(0);}
+ struct mach_timebase_info_data_t{unsigned numer,denom;};
+ void mach_timebase_info(mach_timebase_info_data_t *p){p->numer=p->denom=1;}
+ void (*NBWaitInFlight)(uint64_t)=nullptr;
+ void (*NBTraceSwap)(uint64_t,uint64_t,uint64_t,uint32_t,uint32_t)=nullptr;
+ namespace gpupresent{
+ struct Scanout{void *base;size_t bytes,stride;unsigned width,height,rotation;};
+ struct Frame{const void *base;size_t bytes,stride;unsigned width,height,mapping,format;};
+ enum Result{kOk,kBadFrame,kBadScanout,kNoResource,kGpuFailed};
+ std::atomic<bool> gHalfRows{false};
+ struct Presenter{
+  std::mutex lock;std::function<void(Result)> pending;bool refuse=false;
+  Result present(Frame,std::function<void(Result)> fn){std::lock_guard<std::mutex> l(lock);if(refuse)return kNoResource;assert(!pending);pending=std::move(fn);return kOk;}
+  void finish(Result result){std::function<void(Result)> fn;{std::lock_guard<std::mutex> l(lock);fn=std::move(pending);}assert(fn);fn(result);}
+ };}
+ STATS
+ struct Transport{void *context;int (*call)(void*,uint32_t,const void*,size_t,void*,size_t);int (*mapScanout)(void*,uint64_t*,uint64_t*);void (*mark)(void*,uint32_t);};
+ class Client{public:
+  Client(gpupresent::Presenter *p,Transport tr,Stats *s){presenter_=p;transport_=tr;stats_=s;}
+  BODY
+ };
+ struct Backend{
+  std::atomic<unsigned> waits{0},completes{0};std::atomic<uint32_t> lastStatus{0};
+  static int call(void *c,uint32_t method,const void *in,size_t,void *out,size_t){auto &b=*static_cast<Backend*>(c);
+   if(method==NGP_METHOD_WAIT_SWAP){assert(b.waits.load()==b.completes.load());unsigned n=++b.waits;*(NGPSwap*)out=NGPSwap{};((NGPSwap*)out)->sequence=n;return 0;}
+   assert(method==NGP_METHOD_COMPLETE_SWAP);const auto &v=*(const NGPComplete*)in;assert(v.sequence==b.waits);b.lastStatus=v.status;++b.completes;return 0;
+  }
+ };
+ int main(){
+  for(bool gpuFailure:{false,true}){
+   Backend b;Stats s{};auto *p=new gpupresent::Presenter;Client c(p,{&b,Backend::call,nullptr,nullptr},&s);
+   assert(c.serveOne(20)&&b.waits==1&&b.completes==0&&s.frames==0);
+   auto next=std::async(std::launch::async,[&]{return c.serveOne(20);});
+   assert(next.wait_for(std::chrono::milliseconds(15))==std::future_status::timeout&&b.waits==1);
+   p->finish(gpuFailure?gpupresent::kGpuFailed:gpupresent::kOk);
+   assert(next.get()&&b.completes==1&&b.waits==2);
+   assert(gpuFailure?s.failures==1:s.frames==1);
+   p->finish(gpupresent::kOk);
+  }
+  {Backend b;Stats s{};auto *p=new gpupresent::Presenter;p->refuse=true;Client c(p,{&b,Backend::call,nullptr,nullptr},&s);
+   assert(c.serveOne(20)&&b.completes==1&&b.lastStatus!=0);}
+  puts("PASS actual async scanout: source retained until real completion,second submission gated,GPU and encode failures never retire as success");
  }
-};
-int main(){
- for(bool gpuFailure:{false,true}){
-  Backend b;Stats s{};auto *p=new gpupresent::Presenter;Client c(p,{&b,Backend::call,nullptr,nullptr},&s);
-  assert(c.serveOne(20)&&b.waits==1&&b.completes==0&&s.frames==0);
-  auto next=std::async(std::launch::async,[&]{return c.serveOne(20);});
-  assert(next.wait_for(std::chrono::milliseconds(15))==std::future_status::timeout&&b.waits==1);
-  p->finish(gpuFailure?gpupresent::kGpuFailed:gpupresent::kOk);
-  assert(next.get()&&b.completes==1&&b.waits==2);
-  assert(gpuFailure?s.failures==1:s.frames==1);
-  p->finish(gpupresent::kOk);
- }
- {Backend b;Stats s{};auto *p=new gpupresent::Presenter;p->refuse=true;Client c(p,{&b,Backend::call,nullptr,nullptr},&s);
-  assert(c.serveOne(20)&&b.completes==1&&b.lastStatus!=0);}
- puts("PASS actual async scanout: source retained until real completion,second submission gated,GPU and encode failures never retire as success");
-}
-""".replace('STATS',stats).replace('BODY',body)
- f=t/'async.cpp';f.write_text(code)
- subprocess.run(['c++','-std=c++17','-O1','-g','-pthread','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',str(f),'-o',str(t/'async')],check=True)
- subprocess.run([t/'async'],check=True)
+ """.replace('STATS',stats).replace('BODY',body)
+  f=t/'async.cpp';f.write_text(code)
+  subprocess.run(['c++','-std=c++17','-O1','-g','-pthread','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',str(f),'-o',str(t/'async')],check=True)
+  subprocess.run([t/'async'],check=True)
