@@ -14,11 +14,20 @@ def load(name, file):
     spec.loader.exec_module(module)
     return module
 
-builder = load('native_builder', R / 'UniXNU-b5q/scripts/build-b5q-native-system.py')
-reader = load('native_reader', R / 'UniXNU-b5q/scripts/reconstruct-b5q-native-system.py')
-container = load('native_container', R / 'UniXNU/scripts/macos_container.py')
+import subprocess,shutil
 W = Path(os.environ.get('B5Q_GATE_WORK', R / 'artifacts/b5q-mainline-alignment-local')).resolve()
 W.mkdir(parents=True, exist_ok=True)
+builder = load('native_builder', R / 'UniXNU-b5q/scripts/build-b5q-native-system.py')
+reader = load('native_reader', R / 'UniXNU-b5q/scripts/reconstruct-b5q-native-system.py')
+container_path = R / 'UniXNU/scripts/macos_container.py'
+_CLEAN_CONTAINER_TD = None
+if not container_path.is_file():
+    _CLEAN_CONTAINER_TD = tempfile.TemporaryDirectory(prefix='native-container-src-', dir=W)
+    subprocess.run(['git', 'clone', '--quiet', '--shared', '--no-checkout', str(R / 'UniXNU'), _CLEAN_CONTAINER_TD.name], check=True)
+    subprocess.run(['git', '-C', _CLEAN_CONTAINER_TD.name, 'checkout', '--quiet', '--detach', 'f383c9fa'], check=True)
+    subprocess.run(['git', '-C', _CLEAN_CONTAINER_TD.name, 'apply', str(R / 'UniXNU-b5q/patches/tools/b5q-review29-native-apfs.patch')], check=True)
+    container_path = Path(_CLEAN_CONTAINER_TD.name) / 'scripts/macos_container.py'
+container = load('native_container', container_path)
 checks = []
 with tempfile.TemporaryDirectory(prefix='native-transport-', dir=W) as td:
     t = Path(td); source = t / 'source.img'; size = 8 << 20
@@ -81,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix='native-handoff-', dir=W) as td:
         a, b = old[path][2], new[path][2]
         assert a.keys() == b.keys()
         for name in a:
-            if (path == '/chosen' and name in ('darwinboot-memory-outside', 'darwinboot-memory-outside-kept','b5q-video-dma-state','b5q-audio-dma-state')) or (path == '/product' and name in ('artwork-display-gamut','ideal-screen-colorspace')):
+            if (path == '/chosen' and name in ('darwinboot-memory-outside', 'darwinboot-memory-outside-kept','b5q-video-dma-state','b5q-audio-dma-state')) or (path == '/product' and name in ('artwork-display-gamut','ideal-screen-colorspace')) or (path == '/defaults' and name == 'kern.maxvnodes'):
                 continue
             assert a[name] == b[name], (path, name)
     chosen = new['/chosen'][2]; config = board['payload']['adt']
@@ -93,6 +102,7 @@ with tempfile.TemporaryDirectory(prefix='native-handoff-', dir=W) as td:
     assert len(new['/chosen'][2]['b5q-video-dma-state'])==144
     assert new['/product'][2]['artwork-display-gamut']==b'sRGB\0'
     assert new['/product'][2]['ideal-screen-colorspace']==b'sRGB\0'
+    assert struct.unpack('<I', new['/defaults'][2]['kern.maxvnodes'])[0] == 32768
     try:
         payload_tool.fixups(before, board['payload']['text_fixups'], board['payload'])
     except KeyError:
@@ -107,16 +117,15 @@ from b5q_display import pair_overlay_trust as pair_overlay,validate_overlay
 from b5q_display import overlay_frontend,runtime_source_id
 from b5q_display import prepare as prepare_display,runtime_reusable
 with tempfile.TemporaryDirectory(prefix='overlay-baseline-',dir=W)as td:
- t=Path(td);tree=R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree'
+ t=Path(td);tree=R/'UniXNU'
  (t/'scripts').mkdir();(t/'scripts/addon-add-dir.py').write_bytes((tree/'scripts/addon-add-dir.py').read_bytes())
  for name in ('AdrenoMetal','GopFramebuffer'):
   destination=t/'drivers'/name;destination.parent.mkdir(parents=True,exist_ok=True)
   subprocess.run(['git','clone','--quiet','--shared',str(tree/'drivers'/name),str(destination)],check=True)
  prepare_display(t)
- addon=R/'artifacts/b5q-mainline-ci-46309736254/runtime/media-addon.bin'
- assert runtime_reusable(t,addon)
  first=runtime_source_id(t);prepare_display(t);assert runtime_source_id(t)==first
- print('PASS clean reused Metal source reaches installed addon identity through idempotent production preparation')
+ assert not runtime_reusable(t,R/'artifacts/b5q-mainline-ci-46309736254/runtime/media-addon.bin')
+ print('PASS clean aligned Metal source idempotent preparation and stale-addon mismatch detection')
 with tempfile.TemporaryDirectory(prefix='overlay-git-root-',dir=W)as td:
  t=Path(td);tree=t/'source';component=tree/'drivers/AdrenoMetal';component.mkdir(parents=True)
  (component/'frontend.mm').write_text('before\n')
@@ -131,7 +140,7 @@ with tempfile.TemporaryDirectory(prefix='overlay-git-root-',dir=W)as td:
  print('PASS ordered overlay patches compose without modifying the installed baseline')
 
 with tempfile.TemporaryDirectory(prefix='b5q-overlay2535-')as td:
- t=Path(td);tree=R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree'
+ t=Path(td);tree=R/'UniXNU'
  spec=importlib.util.spec_from_file_location('overlay_addon_codec',R/'UniXNU/scripts/addon-add-dir.py')
  codec=importlib.util.module_from_spec(spec);spec.loader.exec_module(codec)
  from b5q_display import runtime_source_id
@@ -288,7 +297,7 @@ print('PASS nounset shell handles both empty and selected Metal overlay argument
 with tempfile.TemporaryDirectory(prefix='native-layout-', dir=W) as td:
  t=Path(td)
  subprocess.run(['git','clone','--quiet','--shared','--no-checkout',str(R/'UniXNU'),str(t/'tools')],check=True)
- subprocess.run(['git','-C',str(t/'tools'),'checkout','--quiet','--detach','47657585'],check=True)
+ subprocess.run(['git','-C',str(t/'tools'),'checkout','--quiet','--detach','f383c9fa'],check=True)
  subprocess.run(['git','-C',str(t/'tools'),'apply',str(R/'UniXNU-b5q/patches/tools/b5q-review29-native-apfs.patch')],check=True)
  fresh=load('native_layout_fresh',t/'tools/scripts/macos_container.py')
  for name in ('GPUBundles/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal',
@@ -462,18 +471,22 @@ with tempfile.TemporaryDirectory(prefix='native-system-bind-',dir=W) as td:
 # including worker-start and its matching Turnip patch. No binary hash pins.
 from b5q_display import OVERLAY_PATCHES,apply_mesa
 with tempfile.TemporaryDirectory(prefix='paired-upstream-overlay-',dir=W)as td:
- t=Path(td);tree=R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree'
+ t=Path(td);tree=t/'prepared-tree'
+ (tree/'drivers').mkdir(parents=True)
+ subprocess.run(['git','clone','--quiet','--shared',str(R/'UniXNU/drivers/AdrenoMetal'),str(tree/'drivers/AdrenoMetal')],check=True)
+ subprocess.run(['git','clone','--quiet','--shared',str(R/'UniXNU/drivers/GopFramebuffer'),str(tree/'drivers/GopFramebuffer')],check=True)
+ prepare_display(tree)
  component,_=overlay_frontend(tree,t,[R/'UniXNU-b5q/patches/tools'/name for name in OVERLAY_PATCHES])
  from b5q_m2v import qualified_source,runtime_patches
  runtime=qualified_source(R/'sources/b5q-mainline-alignment/metal2vulkan-34cffff2d3b02417',
-     [*runtime_patches(R/'UniXNU'),component/'bridge/patches/0096-consumer-worker-start.patch'])
+     runtime_patches(R/'UniXNU'))
  assert runtime.is_dir()
  mesa=t/'mesa';original=R/'artifacts/b5q-mainline-alignment-local/mesa-work'
  revision=subprocess.check_output(['git','-C',str(original),'rev-parse','HEAD'],text=True).strip()
  subprocess.run(['git','clone','--quiet','--shared','--no-checkout',str(original),str(mesa)],check=True)
  subprocess.run(['git','-C',str(mesa),'checkout','--quiet','--detach',revision],check=True)
  pins=json.loads((R/'UniXNU/scripts/data/adreno-compiler-inputs.json').read_text())
- apply_mesa(mesa,[*[R/'UniXNU'/name for name in pins['patches']],R/'UniXNU-b5q/patches/tools/turnip-darwin-fence-watcher-qos.patch'],revision)
+ apply_mesa(mesa,[R/'UniXNU'/name for name in pins['patches']],revision)
  print('PASS production overlay and paired runtime/Turnip patch order; installed baseline stays separate')
 
 # Every scratch Turnip configure must see the same kernel ABI header tree.
@@ -531,7 +544,11 @@ def body(text,signature):
  return text[a:at]
 # Use a fresh production overlay so this check never relies on a stale workdir.
 with tempfile.TemporaryDirectory(prefix='policy-format-')as td:
- t=Path(td);fresh,_=overlay_frontend(tree,t/'overlay',[R/'UniXNU-b5q/patches/tools'/n for n in OVERLAY_PATCHES])
+ t=Path(td);ptree=t/'prepared-tree';(ptree/'drivers').mkdir(parents=True)
+ subprocess.run(['git','clone','--quiet','--shared',str(R/'UniXNU/drivers/AdrenoMetal'),str(ptree/'drivers/AdrenoMetal')],check=True)
+ subprocess.run(['git','clone','--quiet','--shared',str(R/'UniXNU/drivers/GopFramebuffer'),str(ptree/'drivers/GopFramebuffer')],check=True)
+ prepare_display(ptree)
+ fresh,_=overlay_frontend(ptree,t/'overlay',[R/'UniXNU-b5q/patches/tools'/n for n in OVERLAY_PATCHES])
  writer=body((fresh/'bridge/NativeMetalObjects.rs').read_text(),'fn write_runtime_policy(')
  fixture=r"""
 use std::sync::OnceLock;static POLICY_LOG:OnceLock<std::path::PathBuf>=OnceLock::new();

@@ -87,8 +87,8 @@ class Release:
 
     def preflight(self):
         if git('branch','--show-current')!='main':raise ValueError('Use main only')
-        if self.args.reuse_firmware_run is not None and not self.args.reuse_loader_ci:
-            raise ValueError('Firmware reuse requires --reuse-loader-ci from its verified paired build')
+        if self.args.reuse_firmware_run is not None and not self.args.reuse_loader_ci and not getattr(self.args,'fresh_loader',False):
+            raise ValueError('Firmware reuse requires --reuse-loader-ci from its verified paired build (or --fresh-loader)')
         if git('diff','--','AGENTS.md'):raise ValueError('AGENTS.md must remain unchanged')
         import tomllib
         board=tomllib.loads((ROOT/'UniXNU-b5q/board.toml').read_text())
@@ -309,6 +309,7 @@ def main():
     p.add_argument('--prior-audio-hal-package',help='Verified previous HAL package; retain its current HAL only')
     p.add_argument('--reuse-metal-overlay',help='Reuse an existing validated GPUBundle and pair its trust without recompiling Metal')
     p.add_argument('--reuse-loader-ci',help='Reuse a verified standalone loader paired with the selected firmware run')
+    p.add_argument('--fresh-loader',action='store_true',help='Package the freshly built DarwinBoot.efi from CI alongside a reused FD')
     p.add_argument('--reuse-firmware-run',type=int,help='Reuse a digest-verified FD from a run with identical firmware inputs')
     args=p.parse_args();release=Release(args)
     try:release.execute()

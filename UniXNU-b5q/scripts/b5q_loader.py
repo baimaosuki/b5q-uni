@@ -2,7 +2,7 @@
 from pathlib import Path
 import subprocess
 
-REVISION = '98f528dd3c367c22de8635254494b52a0d67e343'
+REVISION = '59fcf5d493a579d1a8a81b758a06686ff23f3910'
 
 
 def prepare(loader):

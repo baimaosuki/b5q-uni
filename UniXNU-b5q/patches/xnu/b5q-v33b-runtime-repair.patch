@@ -119,8 +119,8 @@ diff --git a/osfmk/kern/host.c b/osfmk/kern/host.c
 +	if (*count > HOST_VM_INFO64_COUNT) *count = HOST_VM_INFO64_COUNT;
 +#endif
  	if (*count > HOST_VM_INFO64_COUNT) {
- 		vm_log_error("host_statistics64() count is larger than expected "
- 		    "(actual:%u > HOST_VM_INFO64_COUNT:%u). This is most likely a bug in "
+ 		static uint32_t vm_stats_bad_count_logs = 0;
+ 		if (os_atomic_load(&vm_stats_bad_count_logs, relaxed) < 5 &&
 diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
 --- a/iokit/Kernel/IOUserClient.cpp
 +++ b/iokit/Kernel/IOUserClient.cpp

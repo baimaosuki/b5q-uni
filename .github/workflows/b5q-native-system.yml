@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: UniXNU/UniXNU
-          ref: 47657585ad2b357de7d544e7bd94057d0cef6c13
+          ref: f383c9fad229bee0e9b2161fd05c6eaf78bc858e
           path: UniXNU
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97

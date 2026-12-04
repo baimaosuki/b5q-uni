@@ -21,7 +21,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 UNIXNU = ROOT / 'UniXNU'
 WORK = Path(os.environ.get('B5Q_GATE_WORK', ROOT / 'artifacts/b5q-mainline-alignment-local')) / 'mesa-memory'
-HEAD = '47657585ad2b357de7d544e7bd94057d0cef6c13'
+HEAD = 'f383c9fad229bee0e9b2161fd05c6eaf78bc858e'
 UPSTREAM_PATCH = 'patches/mesa/mesa-darwin-os-misc-sysctl.patch'
 MESA = '85fda3b36405bcaea8bffc64aa4f2651dc90770d'
 MESA_TREE = 'b72ff1eb2138026ed6aba524770899faabf7d7c8'

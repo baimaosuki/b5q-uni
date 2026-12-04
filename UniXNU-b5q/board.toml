@@ -129,7 +129,7 @@ lp-sip0 = 2
 # The device has no implemented suspend path (official device-tree guide).
 [adt.defaults.u32]
 sleep-disabled = 1
-"kern.maxvnodes" = 66560
+"kern.maxvnodes" = 32768
 # macOS guest-platform policy, consumed by kern.hv_vmm_present.
 "vmm-present" = 1
 

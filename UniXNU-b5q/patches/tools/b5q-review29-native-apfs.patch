@@ -713,7 +713,7 @@ index faaeea0..b7bb409 100644
  index 48e9ae6..1cacea2 100644
  --- a/osfmk/arm64/machine_routines.c
 diff --git a/profiles/os/macos-27.3-26C5035r/patches/xnu/series b/profiles/os/macos-27.3-26C5035r/patches/xnu/series
-index cd7bf73..68dbe5a 100644
+index 3c64319..8eb82d4 100644
 --- a/profiles/os/macos-27.3-26C5035r/patches/xnu/series
 +++ b/profiles/os/macos-27.3-26C5035r/patches/xnu/series
 @@ -9,32 +9,20 @@ arch:../../../patches/xnu-12377/darwin26-shared-region.patch
@@ -760,13 +760,18 @@ index cd7bf73..68dbe5a 100644
  ../xnu-12377/payload-radix-root-at-startup.patch
  ../xnu-12377/cssha-digest-time.patch
  ../xnu-12377/gpupool-device-pager-close.patch
-@@ -60,6 +46,6 @@ arch:../../../patches/xnu-12377/darwin26-shared-region.patch
+@@ -60,7 +46,6 @@ arch:../../../patches/xnu-12377/darwin26-shared-region.patch
  ../xnu-12377/macos-swapin-io-priority.patch
  ../xnu-12377/cshash-signed-text-revalidation.patch
  ../xnu-12377/cshash-compressed-text-revalidation.patch
 -../xnu-12377/macos-addon-applications.patch
  ../xnu-12377/macos-vmm-present-proc-filter.patch
  ../xnu-12377/macos-corebrightness-physical-blcontrol.patch
+ ../xnu-12377/host-vm-stats-count-ratelimit.patch
+@@ -68,3 +53,4 @@ arch:../../../patches/xnu-12377/darwin26-shared-region.patch
+ ../xnu-12377/switch-dyld-shared-region-lazy-cow.patch
+ ../xnu-12377/switch-memorystatus-clean-warn.patch
+ ../xnu-12377/xnuconfig-macos-idle-compressor.patch
 +../xnu-12377/macos-native-apfs-container.patch
 diff --git a/profiles/os/macos-27.3-26C5035r/profile.toml b/profiles/os/macos-27.3-26C5035r/profile.toml
 index 702591b..d5e323e 100644

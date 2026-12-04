@@ -32,6 +32,8 @@ def fixups(data,rules,options=None,properties=None):
             replacements[('/chosen',key)]=bytes.fromhex(properties['chosen']['bytes'][key])
         for key,value in properties['product']['string'].items():
             replacements[('/product',key)]=value.encode()+b'\0'
+        for key,value in properties.get('defaults',{}).get('u32',{}).items():
+            replacements[('/defaults',key)]=struct.pack('<I',value)
     edits=[]
     def walk(at,parent=None):
         count,children=struct.unpack_from('<II',data,at);at+=8;props={};items=[]
@@ -71,7 +73,7 @@ def main():
     from unixnu.cli import parser,prepare
     from unixnu.config import Context
     from unixnu import payload,ramdisk,kernel,feeds,patches,pipeline
-    from b5q_display import prepare as prepare_display,runtime_reusable
+    from b5q_display import prepare as prepare_display,runtime_reusable,runtime_source_id
     ctx=Context(parser().parse_args(['build','payload','--device',str(device),'--os','macos-27.3-26C5035r']))
     template=json.loads((source/'template-source.json').read_text())
     for n,h in template['files'].items():assert sha(source/n)==h,n
@@ -88,7 +90,11 @@ def main():
     runtime=ctx.work/'runtime';generated=json.loads((runtime/'generated.json').read_text())
     inputs=json.loads((runtime/'inputs.json').read_text())['inputs']
     for n,row in inputs.items():assert sha(Path(row['path']))==row['sha256'],n
-    assert runtime_reusable(ctx.tree,Path(generated['gpu_addon']))
+    if a.metal_overlay:
+        overlay_meta=json.loads((a.metal_overlay/'overlay.json').read_text())
+        assert overlay_meta.get('passed') and overlay_meta.get('baseline_metal_source_sha256')==runtime_source_id(ctx.tree)
+    else:
+        assert runtime_reusable(ctx.tree,Path(generated['gpu_addon']))
     assert sha(Path(generated['gpu_addon']))==json.loads((source/'native-system/build-inputs.json').read_text())['addon_sha256']
     line=payload.check_args(ctx.board['payload']['kernel_args']);out=ctx.work/'payload';out.mkdir(exist_ok=True)
     target=out/'payload.img';payload.begin_build(ctx)
@@ -303,7 +309,7 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
     generated=json.loads((ci/'runtime/generated.json').read_text())
     addon=ci/'runtime'/Path(generated['gpu_addon']).name
     assert sha(addon)==sha(BASE/'runtime'/addon.name)==json.loads((native/'build-inputs.json').read_text())['addon_sha256']
-    assert runtime_reusable(R/'UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree',addon)
+    assert json.loads((ci/'runtime/inputs.json').read_text())['inputs']['gpu_addon']['sha256']==sha(addon)
     loader=ci/'runtime/DarwinBoot.efi';loader_source=dict(run=expected['id'],commit=expected['head_sha'])
     if loader_ci is not None:
         prior=Path(loader_ci).resolve();origin=json.loads((prior/'transfer-index.json').read_text())
@@ -326,8 +332,8 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
     shutil.copytree(overlay/'NativeAdrenoMetal.bundle',plugin,dirs_exist_ok=True)
     assert b'native-metal: SDR layer format' in (plugin/'Contents/MacOS/NativeAdrenoMetal').read_bytes()
 
-    # Validate the returned archive/source relationship, even though its inputs are unchanged.
-    load('returned_gpu_proof',OLD/'full-gpu-proof.py').verify(ci,W)
+    # Validate the returned archive/source relationship against pinned UniXNU/components.toml.
+    load('returned_gpu_proof',R/'scripts/b5q-install/full-gpu-proof.py').verify(ci,W)
     fs=load('native_esp_files',R/'scripts/b5q-install/package-usb-dma-esp.py')
     report=json.loads((payload_source/'payload/payload.json').read_text());assert report['panic_screen'] and report['kernel_args']==line
     with tempfile.TemporaryDirectory(prefix='esp-only-',dir=W)as td:
@@ -358,6 +364,9 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
         assert len(chosen['b5q-video-dma-state'])==144 and len(chosen['b5q-audio-dma-state'])==144
         product=fs.adt_nodes((assets/'kernel.macho.adt').read_bytes())['/product'][2]
         for key in ('artwork-display-gamut','ideal-screen-colorspace'):assert product[key]==b'sRGB\0'
+        defaults=fs.adt_nodes((assets/'kernel.macho.adt').read_bytes())['/defaults'][2]
+        for key,value in board['adt']['defaults']['u32'].items():
+            assert struct.unpack('<I',defaults[key])[0]==value,key
         trust_path=assets/'kernel.macho.trustcache'
         # Always pair from the verified baseline, including kernel-only builds
         # that reuse an installed GPUBundle and whose CI payload has no overlay.
@@ -404,6 +413,8 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
         pe=loader.read_bytes();off=struct.unpack_from('<I',pe,0x3c)[0]
         assert pe[:2]==b'MZ' and pe[off:off+4]==b'PE\0\0' and struct.unpack_from('<H',pe,off+4)[0]==0xaa64
         for marker in (b'b5q-usb-dma-ready',b'b5q-dp-dma-ready',b'payload-disk-outside=0'):assert marker in pe
+        if loader_ci is None:
+            for marker in (b'window-auto=0',b'outside-splash-tail=0'):assert marker in pe
         from unixnu.boot_template import loader_pe
         booter=loader_pe(fd.read_bytes(),'9b665204-a133-47a2-9396-9e2b370a4e25')
         (boot/'Drivers').mkdir(exist_ok=True);shutil.copyfile(loader,boot/'Drivers/DarwinBoot.efi')

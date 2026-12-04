@@ -6,8 +6,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-UNIXNU_COMMIT = '47657585ad2b357de7d544e7bd94057d0cef6c13'
-METAL_COMMIT = 'a4f768f65f08cd7c1b1e33588a1d600774641049'
+UNIXNU_COMMIT = 'f383c9fad229bee0e9b2161fd05c6eaf78bc858e'
+METAL_COMMIT = 'bfb49d4e7230e03898a51dea0d51c2ba79e69645'
 TRANSLATOR_COMMIT = '87a869f7fc4b73265d4812c40d8cccb6a83c7b17'
 UPSTREAM_PATCHES = (
     '0001-runtime-phase1-observation.patch',
@@ -24,6 +24,7 @@ UPSTREAM_PATCHES = (
     '0012-runtime-m6-wired-memory-reclaim.patch',
     '0013-runtime-m49-over-seed-audit-fixes.patch',
     '0014-runtime-m65-compact-descriptor-pool-and-slabs.patch',
+    '0096-consumer-worker-start.patch',
 )
 RUNTIME_PATCHES = UPSTREAM_PATCHES
 

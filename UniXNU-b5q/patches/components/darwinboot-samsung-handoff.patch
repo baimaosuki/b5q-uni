@@ -626,10 +626,10 @@ index 0000000..a4851a2
 +
 +#endif
 diff --git a/DarwinBootPkg/Driver/DarwinBoot.c b/DarwinBootPkg/Driver/DarwinBoot.c
-index 7cd7cb4..bd0ede1 100644
+index 0d76d14..a2a4e75 100644
 --- a/DarwinBootPkg/Driver/DarwinBoot.c
 +++ b/DarwinBootPkg/Driver/DarwinBoot.c
-@@ -20,6 +20,10 @@
+@@ -21,6 +21,10 @@
  #include "WindowSize.h"
  #include "MemoryWindow.h"
  #include "LoaderInputs.h"
@@ -640,7 +640,7 @@ index 7cd7cb4..bd0ede1 100644
  
  #define WINDOW_SIZE  SIZE_256MB
  #define BLOCK_SIZE   SIZE_2MB
-@@ -286,7 +290,7 @@ ParseKernel (CONST UINT8 *Data, UINTN Size, KERNEL *Kernel)
+@@ -287,7 +291,7 @@ ParseKernel (CONST UINT8 *Data, UINTN Size, KERNEL *Kernel)
  
  STATIC
  BOOLEAN
@@ -649,7 +649,7 @@ index 7cd7cb4..bd0ede1 100644
  {
    UINT32 Properties;
    UINT32 Children;
-@@ -303,6 +307,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
+@@ -304,6 +308,7 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
    UINTN  InputsCandidate;
    CONST UINT8 *Name;
    UINTN  NameLength;
@@ -657,7 +657,7 @@ index 7cd7cb4..bd0ede1 100644
  
    Name = NULL;
    NameLength = 0;
-@@ -368,6 +373,9 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
+@@ -369,6 +374,9 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
            !IsZeroBuffer (Data + *Offset, Length)) { return FALSE; }
        InputsCandidate = *Offset;
      }
@@ -667,7 +667,7 @@ index 7cd7cb4..bd0ede1 100644
      *Offset += Length;
      if (ALIGN_VALUE (*Offset, 4) > Size) { return FALSE; }
      *Offset = ALIGN_VALUE (*Offset, 4);
-@@ -406,9 +414,17 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
+@@ -407,9 +415,17 @@ AdtNode (CONST UINT8 *Data, UINTN Size, UINTN *Offset, UINTN Depth, UINTN Parent
      if ((Path != 1) || (*InputsOffset != MAX_UINTN)) { return FALSE; }
      *InputsOffset = InputsCandidate;
    }
@@ -686,7 +686,7 @@ index 7cd7cb4..bd0ede1 100644
    }
    return TRUE;
  }
-@@ -814,6 +830,14 @@ Boot (
+@@ -982,6 +998,14 @@ Boot (
    UINT64                          Video[6];
    LAYOUT                          Layout;
    UINTN                           ExcludedOffset;
@@ -701,7 +701,7 @@ index 7cd7cb4..bd0ede1 100644
    UINTN                           ExcludedCapacity;
    UINTN                           ExcludedCount;
    UINT8                           *Excluded;
-@@ -893,7 +917,7 @@ Boot (
+@@ -1070,7 +1094,7 @@ Boot (
    OutsideOffset = MAX_UINTN;
    OutsideCapacity = 0;
    if (!FindOutsideTable (Tree, TreeSize, &OutsideOffset, &OutsideCapacity)) { OutsideOffset = MAX_UINTN; }
@@ -710,10 +710,10 @@ index 7cd7cb4..bd0ede1 100644
    if (KeepPacked && (!RamdiskPacked || (RamdiskOffset == MAX_UINTN))) { Status = EFI_COMPROMISED_DATA; goto Fail; }
    if (WindowSize == 0) { WindowSize = WINDOW_SIZE; }
    if (Kernel.Base > MAX_UINT64 - WindowSize) { Status = EFI_LOAD_ERROR; goto Fail; }
-@@ -1029,15 +1053,34 @@ Boot (
+@@ -1250,6 +1274,19 @@ Boot (
+   FreePool (TreePath); TreePath = NULL;
    Root->Close (Root); Root = NULL;
    // Every file is read; the block device is asked once more, and only for a tree that wants the record.
-   if (InputsOffset != MAX_UINTN) { LocateInputs (Request, Inputs); }
 +  UINTN PcieOffset = 0;
 +  if (!FindPcieDmaNode ((CONST UINT8 *)(UINTN)TreeAddress, TreeSize, &PcieOffset, 0, 3, &PcieAdt) || PcieOffset != TreeSize) {
 +    Status = EFI_COMPROMISED_DATA; goto Fail;
@@ -729,6 +729,11 @@ index 7cd7cb4..bd0ede1 100644
 +  if(DpAdt.Ready!=MAX_UINTN)GetDpDmaResult(CommandLine,DpAdt.Features,&DpResult);
    Status = GetMap (&Map, &Capacity, &MapSize, &Key, &Stride);
    if (EFI_ERROR (Status)) { goto Fail; }
+   FirmwareFdt = ((InputsOffset != MAX_UINTN) || (OutsideOffset != MAX_UINTN)) ? LocateFirmwareFdt (Map, MapSize, Stride) : 0;
+@@ -1258,9 +1295,15 @@ Boot (
+     Status = GetMap (&Map, &Capacity, &MapSize, &Key, &Stride);
+     if (EFI_ERROR (Status)) { goto Fail; }
+   }
 +  if (UsbAdt.Ready != MAX_UINTN) {
 +    GetUsbDmaResult (Address, WindowSize, &UsbResult);
 +    DEBUG ((DEBUG_ERROR, "DARWINBOOT: USB DMA prepare=%r table=0x%lx+0x%lx mapped=0x%lx\n",
@@ -740,6 +745,22 @@ index 7cd7cb4..bd0ede1 100644
 -  ReleaseOutsidePayload = (InputsOffset != MAX_UINTN) && (OutsideOffset != MAX_UINTN) &&
 +  ReleaseOutsidePayload = (UsbAdt.Ready == MAX_UINTN) && (InputsOffset != MAX_UINTN) && (OutsideOffset != MAX_UINTN) &&
                            !DarwinBootArgDisabled (CommandLine, "payload-disk-outside=0");
+   OutsideBootServices = (OutsideOffset != MAX_UINTN) &&
+                         !DarwinBootArgDisabled (CommandLine, "outside-bs=0");
+@@ -1268,9 +1311,9 @@ Boot (
+     Print (L"DARWINBOOT: payload disk not located; disabling outside-bs for safety\n");
+     OutsideBootServices = FALSE;
+   }
+-  ReleaseOutsideSplashTail = (OutsideOffset != MAX_UINTN) &&
++  ReleaseOutsideSplashTail = (DpAdt.Ready == MAX_UINTN) && (OutsideOffset != MAX_UINTN) &&
+                              !DarwinBootArgDisabled (CommandLine, "outside-splash-tail=0");
+-  ReleaseOutsideUnusedPil = (OutsideOffset != MAX_UINTN) &&
++  ReleaseOutsideUnusedPil = (UsbAdt.Ready == MAX_UINTN) && (OutsideOffset != MAX_UINTN) &&
+                             DarwinBootArgDisabled (CommandLine, "outside-unused-pil=1");
+   VideoBytes = ((Video[0] != 0) && (Video[2] != 0) && (Video[4] != 0) && (Video[2] <= MAX_UINT64 / Video[4])) ?
+                (Video[2] * Video[4]) : 0;
+@@ -1278,7 +1321,7 @@ Boot (
+                    DarwinFdtUnusedPil ((CONST UINT8 *)(UINTN)FirmwareFdt, UnusedPil, ARRAY_SIZE (UnusedPil)) : 0;
    if (InputsOffset != MAX_UINTN) {
      // The inputs as this map gives them; the records XNU reads come from the map ExitBootServices accepts.
 -    DarwinDescribeInputs (Map, &MapSize, Capacity, Stride, Address, WindowSize, ExcludedOffset != MAX_UINTN, Inputs);
@@ -747,7 +768,7 @@ index 7cd7cb4..bd0ede1 100644
      if (ReleaseOutsidePayload) {
        DarwinReleaseOutsidePayload (Map, &MapSize, Capacity, Stride, Address, WindowSize, Inputs);
      }
-@@ -1118,7 +1161,7 @@ Boot (
+@@ -1384,7 +1427,7 @@ Boot (
      // No boot service runs between this map and ExitBootServices, so the records and the tables describe the
      // memory XNU gets and the free memory outside it.
      if (InputsOffset != MAX_UINTN) {
@@ -756,7 +777,7 @@ index 7cd7cb4..bd0ede1 100644
        if (ReleaseOutsidePayload) {
          DarwinReleaseOutsidePayload (Map, &MapSize, Capacity, Stride, Address, WindowSize, Inputs);
        }
-@@ -1133,6 +1176,21 @@ Boot (
+@@ -1415,6 +1458,21 @@ Boot (
        if (Attempt == 0) { Status = EFI_LOAD_ERROR; goto Fail; }
        CpuDeadLoop ();
      }
@@ -778,7 +799,7 @@ index 7cd7cb4..bd0ede1 100644
      Status = gBS->ExitBootServices (mImage, Key);
      if (!EFI_ERROR (Status)) {
        if (Excluded == NULL) {
-@@ -1169,13 +1227,19 @@ Fail:
+@@ -1451,13 +1509,19 @@ Fail:
  }
  
  STATIC UNIXNU_LOADER_PROTOCOL mLoader = { UNIXNU_LOADER_REVISION, Boot };
@@ -799,7 +820,7 @@ index 7cd7cb4..bd0ede1 100644
  }
  
  EFI_STATUS
-@@ -1187,12 +1251,36 @@ DarwinBootEntry (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
+@@ -1469,12 +1533,36 @@ DarwinBootEntry (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
    VOID                     *Existing;
  
    (VOID)SystemTable;
@@ -840,10 +861,10 @@ index 7cd7cb4..bd0ede1 100644
      Loaded->Unload = Unload;
      Print (L"DARWINBOOT: loader v2 installed EL%u\n", (UINT32)(DarwinCurrentEl () >> 2));
 diff --git a/DarwinBootPkg/Driver/LoaderInputs.h b/DarwinBootPkg/Driver/LoaderInputs.h
-index edc4e01..d5982d6 100644
+index 2d70859..624bb5a 100644
 --- a/DarwinBootPkg/Driver/LoaderInputs.h
 +++ b/DarwinBootPkg/Driver/LoaderInputs.h
-@@ -289,6 +289,8 @@ DarwinBootArgDisabled (CONST CHAR8 *CommandLine, CONST CHAR8 *Token)
+@@ -321,6 +321,8 @@ DarwinBootArgDisabled (CONST CHAR8 *CommandLine, CONST CHAR8 *Token)
  // whether it lies inside the window [Base, Base + Size). With Release, the whole pages of a verified input of a
  // releasable type that lie inside the window become usable memory in the loader's copy of the map, so the
  // excluded-range table written from the copy leaves them out. A range the copy has no room for stays excluded.
