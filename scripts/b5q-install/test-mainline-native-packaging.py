@@ -589,6 +589,21 @@ assert struct.unpack_from('<I',mtlb,fn_at)[0]==2 and fn_at+4+fn_bytes==bc_at
 assert b'scanout_convert\0' in mtlb and b'scanout_opaque\0' in mtlb
 print('PASS V2 Mach-O dependency rejection and shared two-kernel scanout AIR container')
 
+# Exercise an actual env-python generator outside the parent interpreter.
+# A package present only in the Mesa venv must be importable by Ninja jobs.
+from b5q_native_metal import mesa_environment
+with tempfile.TemporaryDirectory(prefix='mesa-generator-env-')as td:
+ t=Path(td);venv=t/'venv'
+ subprocess.run([sys.executable,'-m','venv','--without-pip',str(venv)],check=True)
+ python=venv/'bin/python3'
+ site=Path(subprocess.check_output([str(python),'-c','import site;print(site.getsitepackages()[0])'],text=True).strip())
+ (site/'mesa_generator_fixture.py').write_text('value=42\n')
+ generator=t/'generator.py';generator.write_text('#!/usr/bin/env python3\nfrom mesa_generator_fixture import value\nassert value==42\n')
+ generator.chmod(0o755)
+ subprocess.run([str(generator)],env=mesa_environment(venv),check=True)
+print('PASS Mesa Ninja shebang generator inherits isolated Python dependencies')
+
+
 with tempfile.TemporaryDirectory(prefix='reused-kernel-proof-')as td:
  t=Path(td);(t/'kernel').mkdir();raw=t/'kernel/kernel.macho';raw.write_bytes(b'kernel fixture')
  binary_hash=hashlib.sha256(raw.read_bytes()).hexdigest()

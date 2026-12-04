@@ -26,6 +26,11 @@ def run(*cmd,**kw):
 def read(*cmd):
     return subprocess.check_output(list(map(str,cmd)),text=True).strip()
 
+def mesa_environment(venv):
+    # Meson's executable generators use /usr/bin/env python3 at build time,
+    # independently of the interpreter that ran Meson during configuration.
+    return dict(os.environ,PATH=str(Path(venv)/'bin')+os.pathsep+os.environ['PATH'])
+
 def dependencies(raw):
     magic,cpu,subtype=struct.unpack_from('<III',raw)
     if (magic,cpu,subtype&0xffffff)!=(0xfeedfacf,0x100000c,2):raise ValueError('V2 must be thin arm64e Mach-O')
@@ -114,7 +119,7 @@ def build(tree,out,source=None):
     # targets. The Vulkan ICD is neither compiled nor linked into this plugin.
     run(sys.executable,tree/'scripts/build-turnip-darwin.py','--target','macos27','--configure-only')
     mesa_build=tree/'build/mesa-tu-macos27'
-    run('ninja','-C',mesa_build,'-j6',*MESA_LIBS)
+    run('ninja','-C',mesa_build,'-j6',*MESA_LIBS,env=mesa_environment(venv))
     out.mkdir(parents=True);build_dir=out/'objects';build_dir.mkdir()
     stage_scanout(tree,device,build_dir)
     sdk=read('xcrun','--sdk','macosx','--show-sdk-path')
@@ -153,7 +158,7 @@ def build(tree,out,source=None):
     run(objcopy,*['--redefine-sym='+k+'='+v for k,v in renames.items()],rust,renamed)
     bundle=out/'NativeAdrenoMetal.bundle';code=bundle/'Contents/MacOS';code.mkdir(parents=True)
     plist=dict(CFBundleExecutable='NativeAdrenoMetal',CFBundleIdentifier='org.blu-sharky.NativeAdrenoMetal',
-        CFBundlePackageType='BNDL',CFBundleVersion='2',CFBundleShortVersionString='2.0',NSPrincipalClass='NativeAdrenoMetalDevice')
+        CFBundlePackageType='BNDL',CFBundleVersion='2',CFBundleShortVersionString='2.0',LSMinimumSystemVersion='27.0',NSPrincipalClass='NativeAdrenoMetalDevice')
     (bundle/'Contents/Info.plist').write_bytes(plistlib.dumps(plist))
     exe=code/'NativeAdrenoMetal';linkmap=out/'NativeAdrenoMetal.map'
     run(*base,'-bundle',*objects,boundary,renamed,*[mesa_build/p for p in MESA_LIBS],'-lz',
@@ -176,5 +181,5 @@ def build(tree,out,source=None):
     (out/'overlay.json').write_text(json.dumps(dict(passed=True,hardware_verified=False,driver_arch='NativeAdrenoMetalV2',
         native_metal_commit=NATIVE_METAL_COMMIT,mesa_commit=MESA_COMMIT,files=files,cdhashes=sorted({d['cdhash']for d in dirs}),
         library_cdhashes=[],CodeDirectories=dirs,dependencies=deps,
-        baseline_metal_source_sha256=runtime_source_id(tree),target='/Library/GPUBundles/NativeAdrenoMetal.bundle'),indent=2)+'\n')
+        baseline_metal_source_sha256=runtime_source_id(tree),target='/System/Library/Extensions/NativeAdrenoMetal.bundle',storage_target='/System/Volumes/Data/Library/GPUBundles/NativeAdrenoMetal.bundle'),indent=2)+'\n')
     print('PASS NativeMetal V2 arm64e single executable, static IR3, PAC and signed page hashes')
