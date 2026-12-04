@@ -330,6 +330,16 @@ def overlay_sources(tree):
     return translator
 
 
+def share_runtime_target(tree, temporary):
+    """Share Cargo output with both cold and populated compiler caches."""
+    target=Path(tree)/'build/m2v-target'
+    target.mkdir(parents=True,exist_ok=True)
+    link=Path(temporary)/'build/m2v-target'
+    link.parent.mkdir(parents=True,exist_ok=True)
+    link.symlink_to(target.resolve(),target_is_directory=True)
+    return link
+
+
 def build_overlay():
     p = argparse.ArgumentParser(description="Relink the qualified Metal frontend overlay")
     p.add_argument('--tree', type=Path, required=True)
@@ -392,7 +402,7 @@ def build_overlay():
         (temp/'drivers/Adreno740').symlink_to(tree/'drivers/Adreno740',target_is_directory=True)
         (temp/'kits').symlink_to(tree/'kits',target_is_directory=True)
         (temp/'build').mkdir()
-        (temp/'build/m2v-target').symlink_to(tree/'build/m2v-target',target_is_directory=True)
+        share_runtime_target(tree,temp)
         builder=temp/'scripts/build-adreno-metal-bridge.py'
         from b5q_m2v import qualified_source
         translator=qualified_source(translator_base,runtime_patches(tree))

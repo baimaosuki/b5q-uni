@@ -470,6 +470,14 @@ with tempfile.TemporaryDirectory(prefix='native-system-bind-',dir=W) as td:
 # The production overlay sequence must apply against the installed base,
 # including worker-start and its matching Turnip patch. No binary hash pins.
 from b5q_display import OVERLAY_PATCHES,apply_mesa
+from b5q_display import share_runtime_target
+with tempfile.TemporaryDirectory(prefix='cold-cargo-cache-')as td:
+ t=Path(td);tree=t/'tree';first=share_runtime_target(tree,t/'first')
+ (first/'arm64e/debug').mkdir(parents=True);(first/'arm64e/debug/progress').write_text('valid build progress')
+ second=share_runtime_target(tree,t/'second')
+ assert (second/'arm64e/debug/progress').read_text()=='valid build progress'
+ assert first.is_dir() and second.is_dir() and first.resolve()==second.resolve()
+ print('PASS cold Cargo target can create outputs and warm consumer shares existing build progress')
 with tempfile.TemporaryDirectory(prefix='paired-upstream-overlay-',dir=W)as td:
  t=Path(td);tree=t/'prepared-tree'
  (tree/'drivers').mkdir(parents=True)
