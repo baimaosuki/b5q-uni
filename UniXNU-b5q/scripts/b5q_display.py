@@ -188,6 +188,9 @@ def validate_overlay(tree, overlay):
         dependencies(raw)
         if libraries or {p.name for p in (bundle/'Contents/MacOS').iterdir()}!={'NativeAdrenoMetal'}:
             raise ValueError('V2 bundle must contain only one executable')
+        publish=overlay/'NativeAdrenoMetal.publish'
+        if not publish.is_file() or not publish.read_text().strip():
+            raise ValueError('V2 overlay is missing NativeAdrenoMetal.publish')
     elif libraries or report.get('Turnip_unchanged') is False:
         library=bundle/'Contents/MacOS/libvulkan_freedreno.dylib'
         raw=library.read_bytes();ldirs=inspect_code_directories(raw)

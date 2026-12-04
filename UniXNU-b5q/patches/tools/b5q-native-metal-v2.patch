@@ -12,7 +12,18 @@ index cb11113..6dcbf97 100644
          return YES;
      }
      // Also honor explicit env override for standalone CLI harness testing on macOS.
-@@ -33957,6 +33958,8 @@ static id nm_v2_make_metal_device(NMV2DeviceState *state) {
+@@ -28676,6 +28677,10 @@
+ - (BOOL)supportsTextureSampleCount:(NSUInteger)sampleCount {
+     return sampleCount == 1 || sampleCount == 2 || sampleCount == 4;
+ }
+ 
++- (BOOL)supportsExtendedXR10Formats {
++    return NO;
++}
++
+ - (NSUInteger)minimumLinearTextureAlignmentForPixelFormat:(MTLPixelFormat)format {
+     const uint16_t fmt = nm_v2_map_mtl_pixel_format((uint64_t)format);
+@@ -33957,6 +33962,8 @@ static id nm_v2_make_metal_device(NMV2DeviceState *state) {
      return deviceObj;
  }
  
@@ -21,7 +32,7 @@ index cb11113..6dcbf97 100644
  @implementation NativeAdrenoMetalDevice
  
  - (instancetype)initWithAcceleratorPort:(io_service_t)port {
-@@ -33979,7 +33982,9 @@ static id nm_v2_make_metal_device(NMV2DeviceState *state) {
+@@ -33979,7 +33986,9 @@ static id nm_v2_make_metal_device(NMV2DeviceState *state) {
      if (!state) {
          return nil;
      }

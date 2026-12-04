@@ -252,6 +252,14 @@ with tempfile.TemporaryDirectory(prefix='overlay-trust-lifecycle-') as td:
  report['files'].pop(library_name);report['library_cdhashes']=[]
  report.pop('Turnip_unchanged');report['driver_arch']='NativeAdrenoMetalV2'
  (overlay/'overlay.json').write_text(json.dumps(report))
+ publish=overlay/'NativeAdrenoMetal.publish'
+ for bad_publish in (None,'   \n'):
+  if bad_publish is None:publish.unlink(missing_ok=True)
+  else:publish.write_text(bad_publish)
+  try:pair_overlay(R/'UniXNU',tree,overlay,trust,keep_prior_plugin_cdhash=[old,current])
+  except ValueError:pass
+  else:raise AssertionError('V2 overlay without NativeAdrenoMetal.publish was accepted')
+ publish.write_text('NativeAdrenoMetalV2\n')
  actual=pair_overlay(R/'UniXNU',tree,overlay,trust,keep_prior_plugin_cdhash=[old,current])
  modules,known=trust_codec.modules(trust.read_bytes())
  assert modules[:-1]==originals and set(actual['overlay_cdhashes'])=={main_hash,old,current}
@@ -588,6 +596,41 @@ assert total==len(mtlb) and bc_bytes==len(bitcode) and mtlb[bc_at:]==bitcode
 assert struct.unpack_from('<I',mtlb,fn_at)[0]==2 and fn_at+4+fn_bytes==bc_at
 assert b'scanout_convert\0' in mtlb and b'scanout_opaque\0' in mtlb
 print('PASS V2 Mach-O dependency rejection and shared two-kernel scanout AIR container')
+
+# Verify V2 SDR XR10 downgrade behavior on the real helper in B5qMetalV2.h and
+# confirm NMV2DeviceMethods explicitly refuses supportsExtendedXR10Formats.
+v2_patch=(R/'UniXNU-b5q/patches/tools/b5q-native-metal-v2.patch').read_text()
+assert '- (BOOL)supportsExtendedXR10Formats {\n+    return NO;\n+}' in v2_patch or '+- (BOOL)supportsExtendedXR10Formats {\n+    return NO;\n+}' in v2_patch
+metal_v2_header=(R/'UniXNU-b5q/package/B5qMetalV2.h').read_text()
+sdr_start=metal_v2_header.index('static inline NSUInteger b5qSdrPixelFormat(')
+sdr_end=metal_v2_header.index('\nstatic void b5qPixelFormatSetter(',sdr_start)
+sdr_fn=metal_v2_header[sdr_start:sdr_end]
+cxx=shutil.which('clang++') or shutil.which('c++')
+with tempfile.TemporaryDirectory(prefix='v2-sdr-xr10-')as td:
+ src=Path(td)/'sdr.cpp'
+ src.write_text(f"""#include <cassert>
+#include <cstddef>
+#include <initializer_list>
+using NSUInteger = unsigned long;
+{sdr_fn}
+int main() {{
+    const NSUInteger xr[] = {{550, 552, 553, 554, 555}};
+    for (NSUInteger f : xr) {{
+        assert(b5qSdrPixelFormat(f, false, false, false) == 80);
+        assert(b5qSdrPixelFormat(f, true, false, false) == 80);
+        assert(b5qSdrPixelFormat(f, true, true, false) == 80);
+        assert(b5qSdrPixelFormat(f, true, true, true) == f);
+    }}
+    for (NSUInteger f : {{80ul, 81ul, 115ul}}) {{
+        assert(b5qSdrPixelFormat(f, false, false, false) == f);
+        assert(b5qSdrPixelFormat(f, true, true, false) == f);
+    }}
+    return 0;
+}}
+""")
+ subprocess.run([cxx,'-std=c++17','-O1','-g','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',str(src),'-o',str(Path(td)/'sdr')],check=True)
+ subprocess.run([str(Path(td)/'sdr')],check=True)
+print('PASS V2 SDR XR10 downgrade helper and NMV2DeviceMethods capability refusal')
 
 # Exercise an actual env-python generator outside the parent interpreter.
 # A package present only in the Mesa venv must be importable by Ninja jobs.

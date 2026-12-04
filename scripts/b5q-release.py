@@ -315,6 +315,13 @@ class Release:
         executable=overlay/'Contents/MacOS/NativeAdrenoMetal'
         self.state['GPUBundle']=dict(path=str(overlay),executable_sha256=sha(executable),
             files={str(p.relative_to(overlay)):dict(bytes=p.stat().st_size,sha256=sha(p)) for p in sorted(overlay.rglob('*')) if p.is_file()})
+        packaged=json.loads((self.work/'package.json').read_text())
+        if packaged.get('GPUBundle_driver_arch')=='NativeAdrenoMetalV2':
+            publish_marker=self.work/'NativeAdrenoMetal.publish'
+            if not publish_marker.is_file() or not publish_marker.read_text().strip():
+                raise ValueError('V2 package is missing NativeAdrenoMetal.publish')
+            self.state['GPUBundle']['publish']=dict(path=str(publish_marker),
+                bytes=publish_marker.stat().st_size,sha256=sha(publish_marker))
         save(self.work/'release.json',self.state);print(json.dumps(self.state['outputs'],indent=2),flush=True)
 
     def execute(self):

@@ -184,6 +184,9 @@ def build(tree,out,source=None):
     run(sys.executable,tree/'scripts/rust-pac-rewrite.py',exe,linkmap,renamed.name)
     run(sys.executable,tree/'scripts/rust-pac-rewrite.py','--audit-only',exe,linkmap,renamed.name)
     run('strip','-x',exe)
+    exe_bytes=exe.read_bytes()
+    if b'native-metal: SDR layer format' not in exe_bytes or b'supportsExtendedXR10Formats' not in exe_bytes:
+        raise ValueError('Linked V2 frontend lacks SDR XR10 guard')
     resources=bundle/'Contents/Resources';resources.mkdir()
     (resources/'gpu-build.json').write_text(json.dumps(dict(target='macos27',driver_arch='NativeAdrenoMetalV2',
         native_metal_commit=NATIVE_METAL_COMMIT,mesa_commit=MESA_COMMIT),indent=2)+'\n')
@@ -192,7 +195,7 @@ def build(tree,out,source=None):
     dirs=inspect_code_directories(exe.read_bytes())
     if not dirs or any(not d['page_hashes_valid'] or exe.read_bytes()[d['offset']+39]!=12 for d in dirs):raise ValueError('V2 CodeDirectory failed')
     deps=dependencies(exe.read_bytes());run('otool','-L',exe)
-    files={str(p.relative_to(out)):dict(sha256=sha(p),bytes=p.stat().st_size)for p in bundle.rglob('*')if p.is_file()}
+    files={str(p.relative_to(out)):dict(sha256=sha(p),bytes=p.stat().st_size)for p in sorted(bundle.rglob('*'))if p.is_file()}
     (out/'NativeAdrenoMetal.publish').write_text('NativeAdrenoMetalV2\n')
     (out/'overlay.json').write_text(json.dumps(dict(passed=True,hardware_verified=False,driver_arch='NativeAdrenoMetalV2',
         native_metal_commit=NATIVE_METAL_COMMIT,mesa_commit=MESA_COMMIT,files=files,cdhashes=sorted({d['cdhash']for d in dirs}),
