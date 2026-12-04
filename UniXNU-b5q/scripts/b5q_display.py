@@ -383,6 +383,10 @@ def build_overlay():
         # tree. Share the Cargo cache, qualify the runtime and rebuild Turnip.
         component,new_id=overlay_frontend(tree,temp,[device/'patches/tools'/name for name in OVERLAY_PATCHES])
         shutil.copytree(tree/'scripts',temp/'scripts')
+        # Keep Rust indirect calls visible to the upstream fail-closed PAC
+        # classifier; do not loosen its handling of outlined register jumps.
+        run('patch','--batch','--forward','-p1','-d',temp,'-i',
+            device/'patches/tools/b5q-rust-pac-codegen.patch')
         # Keep the installed baseline cache intact: this overlay adds the
         # official worker-start ABI and rebuilds only its paired userspace.
         cache=temp/'.cache';cache.mkdir()

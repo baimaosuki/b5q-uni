@@ -142,7 +142,8 @@ def main():
 
 def validate_kernel_reuse(root,reuse,ci):
     """Keep CI-verified source provenance without hardcoding a historical run."""
-    allowed={'UniXNU-b5q/scripts/b5q_display.py','UniXNU-b5q/scripts/rebuild-b5q-native-payload.py',
+    allowed={'UniXNU-b5q/patches/tools/b5q-rust-pac-codegen.patch',
+             'UniXNU-b5q/scripts/b5q_display.py','UniXNU-b5q/scripts/rebuild-b5q-native-payload.py',
              'UniXNU-b5q/porting.toml','.github/workflows/b5q-p0-p5.yml',
              'scripts/b5q-release.py','scripts/b5q-install/test-mainline-native-packaging.py',
              'scripts/b5q-install/check-returned-cache.py','scripts/b5q-install/check-stage-returned-objects.py'}
@@ -162,7 +163,8 @@ def stage_kernel(source,work):
     root=Path(__file__).resolve().parents[2]
     transfer=json.loads((source/'transfer-index.json').read_text())
     if not transfer['artifact']['github_digest_verified']:raise ValueError('Unverified kernel artifact')
-    allowed={'UniXNU-b5q/scripts/b5q_display.py','UniXNU-b5q/scripts/rebuild-b5q-native-payload.py',
+    allowed={'UniXNU-b5q/patches/tools/b5q-rust-pac-codegen.patch',
+             'UniXNU-b5q/scripts/b5q_display.py','UniXNU-b5q/scripts/rebuild-b5q-native-payload.py',
              'UniXNU-b5q/porting.toml','.github/workflows/b5q-p0-p5.yml',
              'scripts/b5q-release.py','scripts/b5q-install/test-mainline-native-packaging.py',
              'scripts/b5q-install/check-returned-cache.py','scripts/b5q-install/check-stage-returned-objects.py'}

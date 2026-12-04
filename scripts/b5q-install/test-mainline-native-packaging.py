@@ -467,6 +467,34 @@ with tempfile.TemporaryDirectory(prefix='native-system-bind-',dir=W) as td:
  subprocess.run([llvm/'clang','-target','arm64e-apple-macos27.0','-isysroot',sdk,'-O2','-Wall','-Wextra','-Werror','-c',t/'target.c','-o',t/'view.o'],env=dict(os.environ,LD_LIBRARY_PATH=str(R/'tools/llvm21/usr/lib/x86_64-linux-gnu')),check=True)
  print('PASS native GPU System-view helpers arm64e SDK compile; full private VFS translation units validated by CI')
 
+# The overlay's arm64e codegen keeps indirect calls inside their owning symbol,
+# and its cache identity must describe the actual flags passed to Cargo.
+import ast
+with tempfile.TemporaryDirectory(prefix='overlay-pac-codegen-',dir=W)as td:
+ t=Path(td);scripts=t/'scripts';scripts.mkdir()
+ build_script=scripts/'build-adreno-metal-bridge.py'
+ shutil.copyfile(R/'UniXNU/scripts/build-adreno-metal-bridge.py',build_script)
+ subprocess.run(['patch','--batch','--forward','-p1','-d',str(t),'-i',str(R/'UniXNU-b5q/patches/tools/b5q-rust-pac-codegen.patch')],check=True)
+ module=ast.parse(build_script.read_text())
+ flags=next(n for n in module.body if isinstance(n,ast.Assign)and any(isinstance(v,ast.Name)and v.id=='codegen_flags'for v in n.targets))
+ identity=next(n.value for n in module.body if isinstance(n,ast.Assign)and any(isinstance(v,ast.Name)and v.id=='identity'for v in n.targets))
+ identity_flags=next(v.value for v in identity.keywords if v.arg=='codegen_flags')
+ environment=next(n for n in module.body if isinstance(n,ast.If)and isinstance(n.test,ast.Name)and n.test.id=='ARM64E')
+ for arm64e in (False,True):
+  scope={'ARM64E':arm64e,'env':{}}
+  exec(compile(ast.Module(body=[flags,environment],type_ignores=[]),str(build_script),'exec'),scope)
+  recorded=eval(compile(ast.Expression(identity_flags),str(build_script),'eval'),scope)
+  assert recorded==scope['codegen_flags']
+  if arm64e:
+   assert scope['env']['CARGO_ENCODED_RUSTFLAGS'].split('\x1f')==recorded
+   source=t/'fixture.rs';source.write_text('#![feature(no_core,lang_items)]\n#![allow(internal_features)]\n#![no_core]\n#[lang="pointee_sized"] pub trait PointeeSized {}\n#[lang="meta_sized"] pub trait MetaSized: PointeeSized {}\n#[lang="sized"] pub trait Sized: MetaSized {}\n#[unsafe(no_mangle)] pub extern "C" fn fixture() {}\n')
+   subprocess.run([str(Path.home()/'.cargo/bin/rustc'),'+1.98','-Dwarnings','--crate-type=lib','--target=arm64e-apple-darwin','--emit=obj',*recorded,str(source),'-o',str(t/'fixture.o')],env=dict(os.environ,RUSTC_BOOTSTRAP='1'),check=True)
+   magic,cpu,subtype=struct.unpack_from('<III',(t/'fixture.o').read_bytes())
+   assert (magic,cpu,subtype&0xffffff)==(0xfeedfacf,0x100000c,2)
+  else:assert not recorded and 'CARGO_ENCODED_RUSTFLAGS'not in scope['env']
+ print('PASS arm64e PAC codegen flags compile and match the archive cache identity; host stays native')
+subprocess.run([os.sys.executable,str(R/'UniXNU/scripts/test-rust-pac-rewrite.py')],check=True)
+
 # The production overlay sequence must apply against the installed base,
 # including worker-start and its matching Turnip patch. No binary hash pins.
 from b5q_display import OVERLAY_PATCHES,apply_mesa

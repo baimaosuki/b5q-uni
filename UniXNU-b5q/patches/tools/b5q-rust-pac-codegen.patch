@@ -1,0 +1,22 @@
+--- a/scripts/build-adreno-metal-bridge.py
++++ b/scripts/build-adreno-metal-bridge.py
+@@ -130,7 +130,11 @@
+ runtime_input = PIN + '\n' + states[-1] + ('\nchecked-draws' if args.check_runtime_draws else '')
+ runtime_id = hashlib.sha256(runtime_input.encode()).hexdigest()[:32]
+ component_id = subprocess.check_output(['git', '-C', str(ROOT / 'drivers/AdrenoMetal'), 'rev-parse', 'HEAD'], text=True).strip()
++# Machine outlining can move a pointer load out of an indirect tail-call's
++# symbol. Keep each arm64e call locally provable by rust-pac-rewrite.py.
++codegen_flags = ['-C', 'llvm-args=-enable-machine-outliner=never'] if ARM64E else []
+ identity = dict(target=args.target, translator=PIN, source_tree=states[-1], component=component_id,
++                codegen_flags=codegen_flags,
+                 runtime=runtime_id,
+                 manifest=hashlib.sha256(manifest.read_text().replace(str(SOURCE), '<translator>').replace(str(ROOT), '<tree>').encode()).hexdigest(),
+                 inputs={name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in {
+@@ -144,6 +148,7 @@
+ env = dict(os.environ, NMB_COMPONENT_ID=component_id, NMB_RUNTIME_ID=runtime_id, NMB_FIXTURE_AIR=str(air), NMB_FC_AIR=str(fc_air), NMB_SCANOUT_AIR=str(scanout_air), NMB_YCBCR_AIR=str(ycbcr_air), IPHONEOS_DEPLOYMENT_TARGET='27.0' if args.target == 'ios27' else '17.0', MACOSX_DEPLOYMENT_TARGET='27.0' if args.target == 'macos27' else '14.0')
+ if ARM64E:
+     env['RUSTC_BOOTSTRAP'] = '1'
++    env['CARGO_ENCODED_RUSTFLAGS'] = '\x1f'.join(codegen_flags)
+ if args.check_only:
+     target_dir = ROOT / 'build/m2v-target'
+     log = out / ('check-%s.log' % args.target)
