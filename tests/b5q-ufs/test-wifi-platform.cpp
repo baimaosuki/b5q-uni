@@ -43,6 +43,19 @@ int main() {
         if(i>=32 && i<40)continue;if(i>=56 && i<64)continue;
         assert(!B5qWifiDma::ready(1,bad));
     }
+    for(uint64_t step:{4096ULL,16384ULL,0x100000ULL,0x4000000ULL}) {
+        unsigned calls=0;
+        assert(B5qWifiDma::contiguous(state.poolBase,state.poolBytes,[&](uint64_t off,uint64_t &n){
+            ++calls;n=step;return state.poolBase+off;}));
+        assert(calls==state.poolBytes/step);
+    }
+    for(unsigned mode:{0u,1u,2u,3u}) {
+        assert(!B5qWifiDma::contiguous(state.poolBase,state.poolBytes,[&](uint64_t off,uint64_t &n){
+            n=4096;if(off==0x2000000){if(mode==0)n=0;if(mode==1)return state.poolBase+off+4096;
+            if(mode==2)return state.poolBase+off-4096;if(mode==3)n=state.poolBytes;}
+            return state.poolBase+off;}));
+    }
+    assert(!B5qWifiDma::contiguous(UINT64_MAX-4095,8192,[](uint64_t,uint64_t &n){n=8192;return 1ULL;}));
     assert(B5qPcieInputs::phy[0].offset==0x240 && B5qPcieInputs::phy[0].value==3);
     printf("PASS production Wi-Fi names %u cases, allocator ownership/alignment/exhaustion/reuse, firmware DMA status/bounds, original PHY table\n",cases);
 }

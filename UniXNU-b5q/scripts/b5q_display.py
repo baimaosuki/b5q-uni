@@ -183,7 +183,12 @@ def validate_overlay(tree, overlay):
     if not dirs or not all(d['page_hashes_valid'] for d in dirs) or hashes != report['cdhashes']:
         raise ValueError('Overlay signature identity differs')
     libraries=report.get('library_cdhashes',[])
-    if libraries or report.get('Turnip_unchanged') is False:
+    if report.get('driver_arch')=='NativeAdrenoMetalV2':
+        from b5q_native_metal import dependencies
+        dependencies(raw)
+        if libraries or {p.name for p in (bundle/'Contents/MacOS').iterdir()}!={'NativeAdrenoMetal'}:
+            raise ValueError('V2 bundle must contain only one executable')
+    elif libraries or report.get('Turnip_unchanged') is False:
         library=bundle/'Contents/MacOS/libvulkan_freedreno.dylib'
         raw=library.read_bytes();ldirs=inspect_code_directories(raw)
         if (struct.unpack_from('<III',raw)[0:2]!=(0xfeedfacf,0x100000c) or
@@ -195,7 +200,7 @@ def validate_overlay(tree, overlay):
 
 
 def pair_overlay_trust(core, tree, overlay, trust, keep_prior_plugin_cdhash=()):
-    """Trust the current two-file bundle and at most one previous bundle.
+    """Trust the current V1/V2 bundle and at most one previous bundle.
 
     The prior argument accepts a string or list/tuple of 40-digit hex strings.
     A reserved UUID identifies our replaceable v1 module across generations;
@@ -206,7 +211,7 @@ def pair_overlay_trust(core, tree, overlay, trust, keep_prior_plugin_cdhash=()):
     report = validate_overlay(tree, overlay)
     plugin=report['cdhashes'];libraries=report.get('library_cdhashes',[])
     if len(plugin)!=1 or len(libraries)>1:
-        raise ValueError('Expected one current plugin/Turnip pair')
+        raise ValueError('Expected one plugin and at most one V1 library')
     paired=pair_code_trust(trust,plugin+libraries,keep_prior_plugin_cdhash,
         'org.unixnu.b5q.NativeAdrenoMetal.overlay.v1',2,2)
     return dict(report, appended_cdhashes=paired['appended_cdhashes'],
@@ -344,6 +349,7 @@ def build_overlay():
     p = argparse.ArgumentParser(description="Relink the qualified Metal frontend overlay")
     p.add_argument('--tree', type=Path, required=True)
     p.add_argument('--addon', type=Path, required=True)
+    p.add_argument('--native-metal-source',type=Path,help='Clean pinned NativeMetal checkout')
     p.add_argument('--out', type=Path, required=True)
     a = p.parse_args(); tree, out = a.tree.resolve(), a.out.resolve()
     device = Path(__file__).resolve().parents[1]
@@ -354,148 +360,8 @@ def build_overlay():
     prepare(tree)
     if out.exists():
         raise ValueError('Use a new overlay output directory')
-    translator_base=overlay_sources(tree)
-    out.mkdir(parents=True)
-    codec = load(tree/'scripts/addon-add-dir.py')
-    bundle = out/'NativeAdrenoMetal.bundle'
-    prefix = 'NativeAdrenoMetal.bundle/'
-    for name, mode, data in codec.read(a.addon):
-        if prefix not in name:
-            continue
-        rel = Path(name.split(prefix, 1)[1])
-        if rel.is_absolute() or '..' in rel.parts:
-            raise ValueError('Invalid addon member')
-        target = bundle/rel; target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data); target.chmod(mode & 0o777)
-    resources = bundle/'Contents/Resources'
-    old = json.loads((resources/'gpu-build.json').read_text())
-    if old.get('target') != 'macos27':
-        raise ValueError('Installed addon template is not for macos27')
-    code = bundle/'Contents/MacOS'; turnip = code/'libvulkan_freedreno.dylib'
-    turnip_hash = sha(turnip)
-    def run(*args, **kw):
-        return subprocess.run(list(map(str, args)), check=True, **kw)
-    sdk = subprocess.check_output(['xcrun','--sdk','macosx','--show-sdk-path'], text=True).strip()
-    baseline = runtime_source_id(tree)
-    with tempfile.TemporaryDirectory(prefix='b5q-metal-overlay-', dir=out) as td:
-        temp = Path(td)
-        # Build the observed bridge through the official builder in an isolated
-        # tree. Share the Cargo cache, qualify the runtime and rebuild Turnip.
-        component,new_id=overlay_frontend(tree,temp,[device/'patches/tools'/name for name in OVERLAY_PATCHES])
-        shutil.copytree(tree/'scripts',temp/'scripts')
-        # Keep Rust indirect calls visible to the upstream fail-closed PAC
-        # classifier; do not loosen its handling of outlined register jumps.
-        run('patch','--batch','--forward','-p1','-d',temp,'-i',
-            device/'patches/tools/b5q-rust-pac-codegen.patch')
-        # Keep the installed baseline cache intact: this overlay adds the
-        # official worker-start ABI and rebuilds only its paired userspace.
-        cache=temp/'.cache';cache.mkdir()
-        for source in (tree/'.cache').iterdir():
-            if source.name=='mesa-work':continue
-            (cache/source.name).symlink_to(source.resolve(),target_is_directory=source.is_dir())
-        mesa=cache/'mesa-work';original=tree/'.cache/mesa-work'
-        revision=subprocess.check_output(['git','-C',str(original),'rev-parse','HEAD'],text=True).strip()
-        run('git','clone','--quiet','--shared','--no-checkout',original,mesa)
-        run('git','-C',mesa,'checkout','--quiet','--detach',revision)
-        pins_path=temp/'scripts/data/adreno-compiler-inputs.json'
-        pins=json.loads(pins_path.read_text())
-        (temp/'patches/mesa').mkdir(parents=True)
-        for name in pins['patches']:
-            shutil.copyfile(tree/name,temp/name)
-        apply_mesa(mesa,[temp/name for name in pins['patches']],revision)
-        (temp/'drivers/Adreno740').symlink_to(tree/'drivers/Adreno740',target_is_directory=True)
-        (temp/'kits').symlink_to(tree/'kits',target_is_directory=True)
-        (temp/'build').mkdir()
-        share_runtime_target(tree,temp)
-        builder=temp/'scripts/build-adreno-metal-bridge.py'
-        from b5q_m2v import qualified_source
-        translator=qualified_source(translator_base,runtime_patches(tree))
-        run(sys.executable,builder,'--target','macos27','--source',translator,'--reuse-current')
-        # Official UniXNU#346 QoS inheritance needs the matching Turnip
-        # dylib; never pair a new frontend with a stale cache identity.
-        run(sys.executable,temp/'scripts/build-turnip-darwin.py','--target','macos27')
-        new_turnip=temp/'build/mesa-tu-macos27/src/freedreno/vulkan/libvulkan_freedreno.dylib'
-        shutil.copyfile(new_turnip,turnip)
-        run('codesign','--force','--sign','-','--pagesize','4096',
-            '--identifier','org.blu-sharky.NativeAdrenoMetal.Turnip',turnip)
-        run('codesign','--verify','--strict',turnip)
-        library_dirs=inspect_code_directories(turnip.read_bytes())
-        if len(library_dirs)!=1 or not all(d['page_hashes_valid'] for d in library_dirs):
-            raise ValueError('Paired Turnip signature failed')
-        turnip_hash=sha(turnip)
-        bridge=temp/'build/adreno-metal-bridge/macos27/libadreno_metal_bridge.a'
-        bridge_record=json.loads(bridge.with_suffix('.a.json').read_text());identity=bridge_record['identity']
-        if identity['translator']!=TRANSLATOR_COMMIT:
-            raise ValueError('Overlay changed the translator pin')
-        old['bridge_component']=identity['component']
-        expected_runtime=hashlib.sha256((TRANSLATOR_COMMIT+'\n'+identity['source_tree']).encode()).hexdigest()[:32]
-        if identity['runtime']!=expected_runtime:raise ValueError('Invalid paired runtime identity')
-        bridge_hash=sha(bridge)
-        shutil.copyfile(bridge.with_suffix('.a.json'),out/'bridge-build.json')
-        base = ['xcrun','clang','-target','arm64e-apple-macos27.0','-isysroot',sdk,
-                '-O2','-g','-Wall','-Wextra','-Werror','-fstack-protector-strong',
-                '-DNATIVE_METAL_BUILD_ID="'+new_id+'"']
-        vk = tree/'.cache/mesa-work/include'
-        objcopy = shutil.which('llvm-objcopy') or '/opt/homebrew/opt/llvm/bin/llvm-objcopy'
-        renamed = temp/'libadreno_metal_bridge_pac.a'
-        renames = {'_pthread_create':'_nmb_pac_pthread_create','__tlv_atexit':'_nmb_pac_tlv_atexit',
-                   '_atexit':'_nmb_pac_atexit','___cxa_atexit':'_nmb_pac_cxa_atexit',
-                   '__dyld_register_func_for_add_image':'_nmb_pac_dyld_register_func_for_add_image',
-                   '__Unwind_Backtrace':'_nmb_pac_Unwind_Backtrace','_dlsym':'_nmb_pac_dlsym'}
-        run(objcopy,*['--redefine-sym='+k+'='+v for k,v in renames.items()],bridge,renamed)
-        boundary = temp/'RustPacBoundary.o'; pm4 = temp/'AdrenoPM4.o'
-        run(*base,'-std=c11','-I',vk,'-c',component/'bridge/RustPacBoundary.c','-o',boundary)
-        run(*base,'-std=c11','-c',tree/'kits/AdrenoPM4/AdrenoPM4.c','-o',pm4)
-        run(sys.executable,tree/'scripts/gen-turnip-smoke-shaders.py')
-        (tree/'build/turnip-smoke/TurnipReplay.h').unlink(missing_ok=True)
-        exe = code/'NativeAdrenoMetal'; linkmap = out/'NativeAdrenoMetal.map'
-        run(*['xcrun','clang++',*base[2:]],'-std=c++17','-fobjc-arc','-Wno-deprecated-declarations','-bundle',
-            '-I',tree/'drivers/Adreno740','-I',tree/'kits/AdrenoPM4','-I',vk,'-I',tree/'build/turnip-smoke',
-            '-x','objective-c++',component/'NativeAdrenoMetalPlugin.mm',component/'NativeBridgeMetalFrontend.mm',
-            '-x','none',pm4,renamed,boundary,'-Wl,-map,'+str(linkmap),'-Wl,-dead_strip',
-            '-lobjc','-framework','Foundation','-framework','Metal','-framework','IOSurface',
-            '-F',sdk+'/System/Library/PrivateFrameworks','-framework','IOGPU','-framework','IOKit','-o',exe)
-        if b'native-metal: SDR layer format' not in exe.read_bytes():
-            raise ValueError('Linked frontend lacks the SDR format fallback')
-        if b'YCobj c='not in exe.read_bytes() or b'SIrefs r1='not in exe.read_bytes():
-            raise ValueError('Linked frontend lacks the observation counters')
-        run(sys.executable,tree/'scripts/rust-pac-rewrite.py',exe,linkmap,renamed.name)
-        run('strip','-x',exe)
-        # Match the upstream builder: debug symbols are build evidence, not
-        # executable members of the signed GPUBundle.
-        symbols=code/'NativeAdrenoMetal.dSYM'
-        if symbols.exists():
-            shutil.move(symbols,out/'NativeAdrenoMetal.dSYM')
-        assert runtime_source_id(tree) == baseline
-        uuid_text=subprocess.check_output(['xcrun','dwarfdump','--uuid',str(turnip)],text=True)
-        turnip_uuid=re.search(r'UUID:\s+([0-9a-fA-F-]{36})',uuid_text)
-        if not turnip_uuid:raise ValueError('Paired Turnip has no Mach-O UUID')
-        old.update(metal_source_sha256=new_id, baseline_metal_source_sha256=baseline,
-            upstream_metal_commit='bfb49d4e7230e03898a51dea0d51c2ba79e69645',
-            upstream_unixnu_commit='f383c9fad229bee0e9b2161fd05c6eaf78bc858e',
-            turnip=json.loads((temp/'build/mesa-tu-macos27/builtin-build-profile.json').read_text()),
-            runtime=identity['runtime'],turnip_uuid=turnip_uuid[1].replace('-','').lower(),
-            cache_build=identity['runtime']+'-'+turnip_uuid[1].replace('-','').lower())
-        (resources/'gpu-build.json').write_text(json.dumps(old,indent=2)+'\n')
-        run('codesign','--force','--sign','-','--pagesize','4096','--identifier','org.blu-sharky.NativeAdrenoMetal',bundle)
-        run('codesign','--verify','--strict',bundle)
-        detail = subprocess.run(['codesign','--display','--verbose=4',str(bundle)],capture_output=True,text=True,check=True).stderr
-        assert re.search(r'^Page size=4096$',detail,re.M)
-        dirs = inspect_code_directories(exe.read_bytes())
-        assert dirs and all(d['page_hashes_valid'] for d in dirs)
-        assert sha(turnip) == turnip_hash
-    files = {str(f.relative_to(out)):dict(sha256=sha(f),bytes=f.stat().st_size)
-             for f in sorted(bundle.rglob('*')) if f.is_file()}
-    (out/'overlay.json').write_text(json.dumps(dict(passed=True,hardware_verified=False,
-        target='/Library/GPUBundles/NativeAdrenoMetal.bundle',files=files,
-        cdhashes=sorted({d['cdhash'] for d in dirs}),CodeDirectories=dirs,
-        library_cdhashes=sorted({d['cdhash'] for d in library_dirs}),
-        baseline_metal_source_sha256=baseline,metal_source_sha256=new_id,
-        bridge_sha256=bridge_hash,runtime=identity['runtime'],
-        Turnip_unchanged=False,turnip_sha256=turnip_hash,
-        upstream_metal_commit='bfb49d4e7230e03898a51dea0d51c2ba79e69645',
-        upstream_unixnu_commit='f383c9fad229bee0e9b2161fd05c6eaf78bc858e'),indent=2)+'\n')
-    print('PASS signed paired Metal/runtime/Turnip overlay; kernel ABI and base addon unchanged')
+    from b5q_native_metal import build
+    build(tree,out,source=getattr(a,'native_metal_source',None))
 
 
 if __name__ == "__main__":

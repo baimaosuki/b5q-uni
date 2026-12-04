@@ -54,13 +54,22 @@ def verified_previous_package(path):
         return sha(source)
     if record.get('GPUBundle_cdhashes'):
         expected=set(record['GPUBundle_cdhashes']);actual=set()
-        for name in ['NativeAdrenoMetal','libvulkan_freedreno.dylib']:
+        code=path.parent/'NativeAdrenoMetal.bundle/Contents/MacOS'
+        names={'NativeAdrenoMetal'}
+        architecture=record.get('GPUBundle_driver_arch') or record.get('GPUBundle_trust',{}).get('driver_arch')
+        if architecture!='NativeAdrenoMetalV2':
+            names.add('libvulkan_freedreno.dylib')
+        if {p.name for p in code.iterdir()}!=names:raise ValueError('Unexpected previous GPUBundle executable member')
+        if architecture=='NativeAdrenoMetalV2':
+            from b5q_native_metal import dependencies
+            dependencies((code/'NativeAdrenoMetal').read_bytes())
+        for name in sorted(names):
             relative='NativeAdrenoMetal.bundle/Contents/MacOS/'+name
             raw=(path.parent/relative).read_bytes();dirs=inspect_code_directories(raw)
             hashes={d['cdhash']for d in dirs}
             binary(relative,hashes);actual.update(hashes)
-        if actual!=expected:raise ValueError('Previous Metal/Turnip pair differs from its package')
-    else:raise ValueError('Previous package has no Metal/Turnip identity')
+        if actual!=expected:raise ValueError('Previous GPUBundle differs from its package')
+    else:raise ValueError('Previous package has no GPUBundle identity')
     if record.get('AudioHAL'):
         hal=record['AudioHAL'];digest=binary('B5qAudio.driver/Contents/MacOS/B5qAudio',[hal['cdhash']])
         if digest!=hal['executable']['sha256']:raise ValueError('Previous HAL hash differs')

@@ -4297,6 +4297,7 @@ result = "PASS actualGPT-derived4checkswithASanUBSan; no deployableimage/hardwar
 [[area]]
 id = "mainline-alignment"
 status = "implemented"
+native_metal_v2 = "NativeMetal b17c4b77 replaces V1 with static IR3 and one arm64e executable; retain b5q rotation/SDR, prior V1/V2/HAL trust and full 64MiB Wi-Fi DMA segment validation. Host checks pass; physical V2 validation pending."
 components = ["XNU", "QcomDwc3", "Adreno740", "AdrenoMetal", "GopFramebuffer", "RamBlock", "ShengUfs", "ArmDTPlatform", "DarwinBoot", "SoftwareAES", "AppleKeyStoreState", "XnuPrelink"]
 paths = ["reports/mainline-alignment-source-audit.json", "reports/mainline-alignment-ledgers.md", "package/QcomDwc3.cpp", "package/B5qDaily.cpp"]
 inputs = ["Owner selected UniXNU47657585ad2b357de7d544e7bd94057d0cef6c13 and reference sheng9a69dc2de2a8aade744b2187693e9c69c03625a0; each acquired by full commit", "Samsung core.c/core.h/dwc3-qcom.c and captured b5q-runtime.fdt; SHA256 in mainline-alignment-source-audit.json"]

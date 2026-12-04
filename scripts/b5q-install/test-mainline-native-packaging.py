@@ -246,6 +246,31 @@ with tempfile.TemporaryDirectory(prefix='overlay-trust-lifecycle-') as td:
  except ValueError:assert trust.read_bytes()==prior_modules
  else:raise AssertionError('unverified Turnip accepted')
  print('PASS current plugin/Turnip pair and previous pair trusted; original modules unchanged, corrupt library refused')
+ # V1 -> V2 -> V2 transitions have one current executable, retaining only
+ # the installed preceding generation and preserving upstream module bytes.
+ (overlay/library_name).unlink()
+ report['files'].pop(library_name);report['library_cdhashes']=[]
+ report.pop('Turnip_unchanged');report['driver_arch']='NativeAdrenoMetalV2'
+ (overlay/'overlay.json').write_text(json.dumps(report))
+ actual=pair_overlay(R/'UniXNU',tree,overlay,trust,keep_prior_plugin_cdhash=[old,current])
+ modules,known=trust_codec.modules(trust.read_bytes())
+ assert modules[:-1]==originals and set(actual['overlay_cdhashes'])=={main_hash,old,current}
+ next_hash=signed_overlay(9)
+ report=json.loads((overlay/'overlay.json').read_text());report.update(driver_arch='NativeAdrenoMetalV2',library_cdhashes=[])
+ (overlay/'overlay.json').write_text(json.dumps(report))
+ actual=pair_overlay(R/'UniXNU',tree,overlay,trust,keep_prior_plugin_cdhash=[main_hash])
+ modules,known=trust_codec.modules(trust.read_bytes())
+ assert modules[:-1]==originals and set(actual['overlay_cdhashes'])=={main_hash,next_hash}
+ assert old not in known and current not in known
+ v2_package=overlay/'package.json'
+ v2_package.write_text(json.dumps(dict(passed=True,GPUBundle_driver_arch='NativeAdrenoMetalV2',GPUBundle_cdhashes=[next_hash])))
+ release_v2=load('release_v2_transition',R/'scripts/b5q-release.py')
+ release_v2.verified_previous_package(v2_package)
+ (overlay/library_name).write_bytes(library_raw)
+ try:release_v2.verified_previous_package(v2_package)
+ except ValueError:pass
+ else:raise AssertionError('V2 previous package with stale Turnip was accepted')
+ print('PASS V1-to-V2 and V2-to-V2 signed single-executable trust transitions, stale Turnip rejected')
  print('PASS bounded current/prior plugin trust lifecycle, upstream module bytes, idempotence and invalid-input rejection')
 
 # The existing release entry must carry only the explicitly selected previous
@@ -547,19 +572,22 @@ with tempfile.TemporaryDirectory(prefix='paired-upstream-overlay-',dir=W)as td:
  apply_mesa(mesa,[R/'UniXNU'/name for name in pins['patches']],revision)
  print('PASS production overlay and paired runtime/Turnip patch order; installed baseline stays separate')
 
-# Every scratch Turnip configure must see the same kernel ABI header tree.
-import ast
-module=ast.parse((R/'UniXNU-b5q/scripts/b5q_display.py').read_text())
-function=next(n for n in module.body if isinstance(n,ast.FunctionDef)and n.name=='build_overlay')
-links=[n for n in ast.walk(function)if isinstance(n,ast.Expr)and isinstance(n.value,ast.Call)and isinstance(n.value.func,ast.Attribute)and n.value.func.attr=='symlink_to']
-with tempfile.TemporaryDirectory(prefix='overlay-abi-layout-')as td:
- temp=Path(td)/'scratch';tree=R/'UniXNU';(temp/'drivers').mkdir(parents=True)
- # Execute production symlink expressions; the missing KMD include path
- # must fail locally rather than waiting for a hosted Meson configure.
- for node in links:
-  if 'drivers/Adreno740' in ast.unparse(node):exec(compile(ast.Module(body=[node],type_ignores=[]),'<production link>','exec'))
- assert (temp/'drivers/Adreno740/NativeAdrenoABI.h').is_file()
- print('PASS production scratch Turnip sees pinned Adreno740 ABI headers')
+# V2 dependency gate checks the linked Mach-O commands, not source text.
+from b5q_native_metal import dependencies,scanout_metallib
+for library in ('/usr/lib/libSystem.B.dylib','@rpath/libvulkan_freedreno.dylib','/usr/lib/libLLVM.dylib','@rpath/metal2vulkan.dylib'):
+ command=struct.pack('<6I',12,24+len(library)+1,24,0,0,0)+library.encode()+b'\0'
+ raw=struct.pack('<8I',0xfeedfacf,0x100000c,2,8,1,len(command),0,0)+command
+ if library=='/usr/lib/libSystem.B.dylib':assert dependencies(raw)==[library]
+ else:
+  try:dependencies(raw)
+  except ValueError:pass
+  else:raise AssertionError('forbidden V1 dependency accepted')
+bitcode=b'BC\xc0\xde'+bytes(range(128));mtlb=scanout_metallib(bitcode)
+total,fn_at,fn_bytes,_,_,_,_,bc_at,bc_bytes=struct.unpack_from('<9Q',mtlb,16)
+assert total==len(mtlb) and bc_bytes==len(bitcode) and mtlb[bc_at:]==bitcode
+assert struct.unpack_from('<I',mtlb,fn_at)[0]==2 and fn_at+4+fn_bytes==bc_at
+assert b'scanout_convert\0' in mtlb and b'scanout_opaque\0' in mtlb
+print('PASS V2 Mach-O dependency rejection and shared two-kernel scanout AIR container')
 
 with tempfile.TemporaryDirectory(prefix='reused-kernel-proof-')as td:
  t=Path(td);(t/'kernel').mkdir();raw=t/'kernel/kernel.macho';raw.write_bytes(b'kernel fixture')

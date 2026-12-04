@@ -109,11 +109,12 @@ jobs:
             UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree/build/adreno-metal-bridge
             UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree/build/m2v-target
             UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree/build/turnip-smoke
+            UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree/build/native-metal-v2-cargo
             ~/.cargo/registry
             ~/.cargo/git/db
-          key: ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v3-${{ hashFiles('UniXNU/scripts/data/adreno-compiler-inputs.json', 'UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/components.toml', 'UniXNU-b5q/patches/tools/**', 'UniXNU-b5q/scripts/b5q_m2v.py', 'UniXNU-b5q/scripts/b5q_display.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v2-native-${{ hashFiles('UniXNU/scripts/data/adreno-compiler-inputs.json', 'UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/components.toml', 'UniXNU-b5q/patches/tools/**', 'UniXNU-b5q/scripts/b5q_m2v.py', 'UniXNU-b5q/scripts/b5q_display.py', 'UniXNU-b5q/scripts/b5q_native_metal.py', 'UniXNU-b5q/package/B5qMetalV2.h') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v3-${{ hashFiles('UniXNU/scripts/data/adreno-compiler-inputs.json', 'UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/components.toml', 'UniXNU-b5q/patches/tools/**', 'UniXNU-b5q/scripts/b5q_m2v.py', 'UniXNU-b5q/scripts/b5q_display.py') }}-
+            ${{ runner.os }}-${{ runner.arch }}-xcode26.6-b5q-macos27-gpu-v2-native-${{ hashFiles('UniXNU/scripts/data/adreno-compiler-inputs.json', 'UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/components.toml', 'UniXNU-b5q/patches/tools/**', 'UniXNU-b5q/scripts/b5q_m2v.py', 'UniXNU-b5q/scripts/b5q_display.py', 'UniXNU-b5q/scripts/b5q_native_metal.py', 'UniXNU-b5q/package/B5qMetalV2.h') }}-
       - name: Restore Homebrew downloads
         id: brew-cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
@@ -308,13 +309,21 @@ jobs:
           path: font-reference
           sparse-checkout: Silicon/Silicium/SiliciumPkg/Library/FrameBufferSerialPortLib
           persist-credentials: false
-      - name: Relink signed Photos frontend overlay
+      - name: Check out pinned NativeMetal V2
+        if: ${{ success() && inputs.build_metal_overlay }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: UniXNU/NativeMetal
+          ref: b17c4b77bed15a6de105e2e8712ad1bd095e19e8
+          path: NativeMetal
+          persist-credentials: false
+      - name: Build signed NativeMetal V2 single executable
         if: ${{ success() && inputs.build_metal_overlay }}
         run: |
           set -euo pipefail
           work=UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos
           addon=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["gpu_addon"])' "$work/runtime/generated.json")
-          python3 UniXNU-b5q/scripts/b5q_display.py --tree "$work/tree" --addon "$addon" --out "$GITHUB_WORKSPACE/$work/metal-overlay" 2>&1 | tee "$RUNNER_TEMP/b5q-metal-overlay-console.log"
+          python3 UniXNU-b5q/scripts/b5q_display.py --tree "$work/tree" --native-metal-source "$GITHUB_WORKSPACE/NativeMetal" --addon "$addon" --out "$GITHUB_WORKSPACE/$work/metal-overlay" 2>&1 | tee "$RUNNER_TEMP/b5q-metal-overlay-console.log"
       - name: Build signed stereo HAL with stable playback latency
         if: success()
         run: |
@@ -507,6 +516,7 @@ jobs:
             UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree/build/adreno-metal-bridge
             UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree/build/m2v-target
             UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree/build/turnip-smoke
+            UniXNU/out/b5q/macos-27.3-26C5035r/b5q_macos/tree/build/native-metal-v2-cargo
             ~/.cargo/registry
             ~/.cargo/git/db
           key: ${{ steps.gpu-cache.outputs.cache-primary-key }}

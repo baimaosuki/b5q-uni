@@ -332,6 +332,9 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
     overlay_report=validate_overlay(tree,overlay)
     plugin=W/'NativeAdrenoMetal.bundle'
     shutil.copytree(overlay/'NativeAdrenoMetal.bundle',plugin,dirs_exist_ok=True)
+    if overlay_report.get('driver_arch')=='NativeAdrenoMetalV2':
+        assert not (plugin/'Contents/MacOS/libvulkan_freedreno.dylib').exists()
+        shutil.copyfile(overlay/'NativeAdrenoMetal.publish',W/'NativeAdrenoMetal.publish')
     assert b'native-metal: SDR layer format' in (plugin/'Contents/MacOS/NativeAdrenoMetal').read_bytes()
 
     # Validate the returned archive/source relationship against pinned UniXNU/components.toml.
@@ -449,7 +452,7 @@ def package_return(ci,work,fd,loader_ci=None,keep_prior_plugin_cdhash=(),reuse_m
     result=dict(passed=True,status='HOST_VERIFIED_PENDING_HARDWARE',ci_run=expected['id'],commit=expected['head_sha'],esp=rec(esp),members=members,
         current_and_previous_executables_trusted=True,upstream_trust_modules_unchanged=True,
         fixups=board['payload']['text_fixups'],kernel_args_bytes=len(line.encode()),linked_boot_policy_verified=True,backlight_source_identity_verified=True,
-        GPUBundle=str(plugin),GPUBundle_cdhashes=sorted(set(overlay_report['cdhashes']+overlay_report.get('library_cdhashes',[]))),GPUBundle_transition_cdhashes=overlay_report.get('kept_prior_plugin_cdhashes',[]),GPUBundle_trust=overlay_report,GPUBundle_rebuilt=reuse_metal_overlay is None,firmware_rebuilt=any(j['name']=='b5q UEFI source build' and j['conclusion']=='success' for j in json.loads((W/'ci-jobs.json').read_text())),firmware=rec(fd),loader=rec(loader),loader_source=loader_source,runtime_rebuilt=False,system_Data_rebuilt=False,system_partition_written=False,GPT_written=False,
+        GPUBundle=str(plugin),GPUBundle_driver_arch=overlay_report.get('driver_arch','AdrenoMetalV1'),GPUBundle_cdhashes=sorted(set(overlay_report['cdhashes']+overlay_report.get('library_cdhashes',[]))),GPUBundle_transition_cdhashes=overlay_report.get('kept_prior_plugin_cdhashes',[]),GPUBundle_trust=overlay_report,GPUBundle_rebuilt=reuse_metal_overlay is None,firmware_rebuilt=any(j['name']=='b5q UEFI source build' and j['conclusion']=='success' for j in json.loads((W/'ci-jobs.json').read_text())),firmware=rec(fd),loader=rec(loader),loader_source=loader_source,runtime_rebuilt=False,system_Data_rebuilt=False,system_partition_written=False,GPT_written=False,
         native_UUID_preserved=True,hardware_verified=False,payload_built_locally=payload_template_ci is not None or audio_report is not None,CI_conclusion=expected['conclusion'])
     if audio_report:
         result['AudioHAL']=dict(path=str(W/'B5qAudio.driver'),cdhash=audio_report['cdhash'],

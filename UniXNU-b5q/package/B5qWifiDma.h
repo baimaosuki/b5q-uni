@@ -17,5 +17,16 @@ constexpr bool ready(uint32_t flag,const State &s) {
         s.tableBase>=0x80000000ULL && s.tableBase<=0x100000000ULL-s.tableBytes && !(s.tableBase&4095) &&
         (s.tableBase+s.tableBytes<=s.poolBase || s.tableBase>=s.poolBase+s.poolBytes);
 }
+// Walk every descriptor segment, including segment boundaries inside a UPL.
+// Firmware reserved this pool contiguously; do not accept a partial mapping.
+template<class Segment> bool contiguous(uint64_t base,uint64_t bytes,Segment segment) {
+    if(!base || !bytes || bytes>UINT64_MAX-base)return false;
+    for(uint64_t offset=0;offset<bytes;) {
+        uint64_t length=0;const uint64_t address=segment(offset,length);
+        if(!length || address!=base+offset || length>bytes-offset)return false;
+        offset+=length;
+    }
+    return true;
+}
 }
 #endif

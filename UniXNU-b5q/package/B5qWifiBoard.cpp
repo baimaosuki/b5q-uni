@@ -91,6 +91,18 @@ bool readHandoff() {
     // Only retained, firmware-owned low memory; never a second mapping of
     // XNU allocator memory. PCIe is dma-coherent in the original b5q DTS.
     if(!dma.open(dmaState.poolBase,dmaState.poolBytes,kIOMapCopybackCache))return false;
+    auto *descriptor=dma.mapping->getMemoryDescriptor();
+    if(dma.mapping->getLength()!=dmaState.poolBytes || !descriptor ||
+       !B5qWifiDma::contiguous(dmaState.poolBase,dmaState.poolBytes,
+         [descriptor](uint64_t offset,uint64_t &length)->uint64_t {
+             IOByteCount segment=0;
+             const uint64_t address=descriptor->getPhysicalSegment(offset,&segment,kIOMemoryMapperNone);
+             length=segment;return address;
+         })) {
+        native_wifi_logf(3,"stage=dma-contiguity rejected bytes=%llu",dmaState.poolBytes);
+        dma.va=nullptr;OSSafeReleaseNULL(dma.mapping);return false;
+    }
+    native_wifi_logf(6,"stage=dma-contiguity verified bytes=%llu",dmaState.poolBytes);
     arena=static_cast<DmaArena*>(IOMallocData(sizeof(DmaArena)));arenaLock=IOLockAlloc();
     if(!arena || !arenaLock)return false;
     memset(arena,0,sizeof(*arena));
